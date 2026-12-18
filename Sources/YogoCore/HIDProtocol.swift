@@ -1,0 +1,98 @@
+import Foundation
+
+public enum YogoTransport: String, CaseIterable, Codable, Sendable {
+    case wired
+    case wireless
+
+    public static let vendorID = 0x373B
+    public static let usagePage = 0xFF60
+    public static let usage = 0x61
+
+    public var productID: Int { self == .wired ? 0x119B : 0x11FF }
+    public var reportSize: Int { self == .wired ? 64 : 32 }
+    public var payloadCapacity: Int { reportSize - 8 }
+    public var label: String { self == .wired ? "有线 USB" : "2.4G 接收器" }
+}
+
+public enum YogoProtocolError: Error, LocalizedError, Equatable {
+    case invalidRequest
+    case malformedResponse
+    case unexpectedResponse
+    case rejected(command: UInt8, status: UInt8)
+    case shortPayload
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidRequest: "HID 请求参数无效"
+        case .malformedResponse: "HID 回包格式无效"
+        case .unexpectedResponse: "HID 回包与请求不匹配"
+        case let .rejected(command, status): String(format: "指令 0x%02X 被拒绝，状态 0x%02X", command, status)
+        case .shortPayload: "HID 数据长度不足"
+        }
+    }
+}
+
+public struct HIDRequest: Sendable, Equatable {
+    public let command: UInt8
+    public let offset: Int
+    public let length: Int
+    public let sequence: UInt8
+    public let payload: [UInt8]
+
+    public init(command: UInt8, offset: Int = 0, length: Int = 0, sequence: UInt8, payload: [UInt8] = []) {
+        self.command = command
+        self.offset = offset
+        self.length = length
+        self.sequence = sequence
+        self.payload = payload
+    }
+
+    public func bytes(for transport: YogoTransport) throws -> [UInt8] {
+        guard (0...0xFFFF).contains(offset), (0...transport.payloadCapacity).contains(length),
+              payload.isEmpty || payload.count == length else { throw YogoProtocolError.invalidRequest }
+        var bytes = [UInt8](repeating: 0, count: transport.reportSize)
+        bytes[0] = 0xAA
+        bytes[1] = command
+        bytes[2] = UInt8(truncatingIfNeeded: offset)
+        bytes[3] = UInt8(truncatingIfNeeded: offset >> 8)
+        bytes[4] = UInt8(length)
+        bytes[5] = sequence
+        bytes.replaceSubrange(8..<(8 + payload.count), with: payload)
+        return bytes
+    }
+
+    public func responsePayload(from raw: [UInt8]) throws -> [UInt8] {
+        let bytes = raw.count >= 9 && raw[0] != 0xAA && raw[1] == 0xAA ? Array(raw.dropFirst()) : raw
+        guard bytes.count >= 8, bytes[0] == 0xAA else { throw YogoProtocolError.malformedResponse }
+        guard bytes[1] == command, bytes[5] == sequence,
+              Int(bytes[2]) | (Int(bytes[3]) << 8) == offset else { throw YogoProtocolError.unexpectedResponse }
+        guard bytes[7] == 0x55 else { throw YogoProtocolError.rejected(command: command, status: bytes[7]) }
+        guard Int(bytes[4]) == length, bytes.count >= 8 + length else { throw YogoProtocolError.shortPayload }
+        return Array(bytes[8..<(8 + length)])
+    }
+
+    public static func fragments(command: UInt8, payload: [UInt8], transport: YogoTransport, startingSequence: UInt8) -> [HIDRequest] {
+        stride(from: 0, to: payload.count, by: transport.payloadCapacity).enumerated().map { index, offset in
+            let chunk = Array(payload[offset..<min(payload.count, offset + transport.payloadCapacity)])
+            return HIDRequest(command: command, offset: offset, length: chunk.count,
+                              sequence: startingSequence &+ UInt8(truncatingIfNeeded: index), payload: chunk)
+        }
+    }
+}
+
+public struct RGBColor: Codable, Equatable, Sendable {
+    public let red: UInt8
+    public let green: UInt8
+    public let blue: UInt8
+
+    public init(red: UInt8, green: UInt8, blue: UInt8) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    public var rgb565: [UInt8] {
+        let value = UInt16(red >> 3) << 11 | UInt16(green >> 2) << 5 | UInt16(blue >> 3)
+        return [UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8)]
+    }
+}

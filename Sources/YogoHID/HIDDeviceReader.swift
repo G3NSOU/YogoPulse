@@ -1,0 +1,159 @@
+import Foundation
+import IOKit.hid
+import YogoCore
+
+public enum YogoHIDError: Error, LocalizedError {
+    case managerOpen(Int32)
+    case unavailable(YogoTransport)
+    case ambiguous(YogoTransport)
+    case deviceOpen(Int32)
+    case reportSize(expected: Int, actual: Int)
+    case sendFailed(Int32)
+    case timeout(UInt8)
+    case mismatchedDevice
+
+    public var errorDescription: String? {
+        switch self {
+        case .managerOpen(let code): "HID 管理器打开失败 (\(code))"
+        case .unavailable(let transport): "未发现 \(transport.label) 接口"
+        case .ambiguous(let transport): "发现多个 \(transport.label) 设备，无法确定目标"
+        case .deviceOpen(let code): "HID 设备打开失败 (\(code))"
+        case .reportSize(let expected, let actual): "HID 报文长度异常（预期 \(expected)，实际 \(actual)）"
+        case .sendFailed(let code): "HID 发送失败 (\(code))"
+        case .timeout(let command): String(format: "HID 指令 0x%02X 未收到回包", command)
+        case .mismatchedDevice: "设备返回的 VID/PID 与所选设备不匹配"
+        }
+    }
+}
+
+private final class HIDSession {
+    let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+    let input = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
+    let transport: YogoTransport
+    var device: IOHIDDevice?
+    var response: [UInt8]?
+    var expected: HIDRequest?
+    var sequence: UInt8 = 0
+    var reportID: CFIndex = 0
+    var managerOpened = false
+
+    init(transport: YogoTransport) {
+        self.transport = transport
+        input.initialize(repeating: 0, count: 128)
+    }
+
+    deinit {
+        close()
+        input.deallocate()
+    }
+
+    func open() throws {
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey: YogoTransport.vendorID,
+            kIOHIDProductIDKey: transport.productID,
+            kIOHIDPrimaryUsagePageKey: YogoTransport.usagePage,
+            kIOHIDPrimaryUsageKey: YogoTransport.usage
+        ] as CFDictionary)
+        let managerResult = IOHIDManagerOpen(manager, 0)
+        guard managerResult == kIOReturnSuccess else { throw YogoHIDError.managerOpen(managerResult) }
+        managerOpened = true
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        guard !devices.isEmpty else { throw YogoHIDError.unavailable(transport) }
+        guard devices.count == 1, let selected = devices.first else { throw YogoHIDError.ambiguous(transport) }
+        let result = IOHIDDeviceOpen(selected, 0)
+        guard result == kIOReturnSuccess else { throw YogoHIDError.deviceOpen(result) }
+        device = selected
+        let actualSize = (IOHIDDeviceGetProperty(selected, kIOHIDMaxOutputReportSizeKey as CFString) as? NSNumber)?.intValue ?? 0
+        guard actualSize == transport.reportSize else { throw YogoHIDError.reportSize(expected: transport.reportSize, actual: actualSize) }
+        let elements = IOHIDDeviceCopyMatchingElements(selected, [kIOHIDElementTypeKey: kIOHIDElementTypeOutput] as CFDictionary, 0) as? [IOHIDElement] ?? []
+        reportID = elements.map { CFIndex(IOHIDElementGetReportID($0)) }.first(where: { $0 != 0 }) ?? 0
+        IOHIDDeviceRegisterInputReportCallback(selected, input, 128, { context, _, _, _, _, bytes, count in
+            guard let context else { return }
+            let session = Unmanaged<HIDSession>.fromOpaque(context).takeUnretainedValue()
+            let raw = Array(UnsafeBufferPointer(start: bytes, count: count))
+            guard let expected = session.expected else { return }
+            let normalized = raw.count >= 9 && raw[0] != 0xAA && raw[1] == 0xAA ? Array(raw.dropFirst()) : raw
+            guard normalized.count >= 8, normalized[0] == 0xAA, normalized[1] == expected.command,
+                  normalized[5] == expected.sequence else { return }
+            session.response = raw
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceScheduleWithRunLoop(selected, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+    }
+
+    func close() {
+        if let device {
+            IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+            IOHIDDeviceClose(device, 0)
+            self.device = nil
+        }
+        if managerOpened {
+            IOHIDManagerClose(manager, 0)
+            managerOpened = false
+        }
+    }
+
+    @discardableResult
+    func request(command: UInt8, offset: Int = 0, length: Int = 0) throws -> [UInt8] {
+        guard let device else { throw YogoHIDError.unavailable(transport) }
+        let request = HIDRequest(command: command, offset: offset, length: length, sequence: sequence)
+        sequence &+= 1
+        let bytes = try request.bytes(for: transport)
+        expected = request
+        response = nil
+        let result = bytes.withUnsafeBufferPointer { IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, reportID, $0.baseAddress!, $0.count) }
+        guard result == kIOReturnSuccess else { throw YogoHIDError.sendFailed(result) }
+        let deadline = Date().addingTimeInterval(0.8)
+        while response == nil && Date() < deadline {
+            CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0.01, true)
+        }
+        guard let response else { throw YogoHIDError.timeout(command) }
+        return try request.responsePayload(from: response)
+    }
+
+    func read(command: UInt8, count: Int) throws -> [UInt8] {
+        var data: [UInt8] = []
+        for offset in stride(from: 0, to: count, by: transport.payloadCapacity) {
+            let length = min(transport.payloadCapacity, count - offset)
+            data += try request(command: command, offset: offset, length: length)
+        }
+        return data
+    }
+}
+
+public enum YogoDeviceReader {
+    /// Only vendor-interface enumeration, with no HID messages sent.
+    public static func availableTransports() -> [YogoTransport] {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey: YogoTransport.vendorID,
+            kIOHIDPrimaryUsagePageKey: YogoTransport.usagePage,
+            kIOHIDPrimaryUsageKey: YogoTransport.usage
+        ] as CFDictionary)
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        return YogoTransport.allCases.filter { transport in
+            devices.contains { device in
+                (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue == transport.productID
+            }
+        }
+    }
+
+    /// Reads explicit device information. Only wired configuration length is verified on hardware.
+    public static func snapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
+        let session = HIDSession(transport: transport)
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        do {
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.vendorID == YogoTransport.vendorID, info.productID == transport.productID else {
+                throw YogoHIDError.mismatchedDevice
+            }
+            let configuration = transport == .wired ? try session.read(command: 0x14, count: 56) : nil
+            try session.request(command: 0x11)
+            return YogoDeviceSnapshot(transport: transport, info: info, configuration: configuration)
+        } catch {
+            _ = try? session.request(command: 0x11)
+            throw error
+        }
+    }
+}
