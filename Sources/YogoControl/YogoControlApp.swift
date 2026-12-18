@@ -47,6 +47,12 @@ struct DeviceView: View {
                         LabeledContent("点阵模式", value: snapshot.dotDisplayMode.map(String.init) ?? "未读取")
                     }
                 }
+                if selected == .wired, snapshot != nil {
+                    Section("灯效验证") {
+                        Button("预览双灯效（2 秒）", action: preview)
+                            .disabled(busy)
+                    }
+                }
                 if let message {
                     Section { Text(message).foregroundStyle(.secondary) }
                 }
@@ -80,4 +86,22 @@ struct DeviceView: View {
             }
         }
     }
+
+    private func preview() {
+        busy = true
+        message = nil
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await Task.detached {
+                    try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2)
+                }.value
+                message = "灯效预览结束，原始配置恢复已验证（背光 \(result.originalKeyMode)，点阵 \(result.originalDotMode)）。"
+            } catch {
+                snapshot = nil
+                message = error.localizedDescription
+            }
+        }
+    }
+
 }

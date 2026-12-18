@@ -1,0 +1,80 @@
+import Foundation
+import YogoCore
+
+public enum WiredLightingController {
+    /// A bounded, explicitly invoked preview. Captures the current settings before sending
+    /// any frame and verifies their restoration when the preview ends or fails.
+    public static func preview(_ frame: LightingFrame, duration: TimeInterval = 2) throws -> LightingPreviewResult {
+        guard duration.isFinite, duration > 0, duration <= 10 else { throw LightingFrameError.invalidDuration }
+        return try DeviceOperationLock.withLock {
+            let session = HIDSession(transport: .wired)
+            try session.open()
+            defer { session.close() }
+            try session.request(command: 0x10)
+            defer { _ = try? session.request(command: 0x11) }
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.vendorID == YogoTransport.vendorID, info.productID == YogoTransport.wired.productID else {
+                throw YogoHIDError.mismatchedDevice
+            }
+            let original = try session.read(command: 0x14, count: 56)
+            var pixelStarted = false
+            var keysStarted = false
+            var playbackError: Error?
+            do {
+                if let pixels = frame.pixelPayload {
+                    pixelStarted = true
+                    try send(session, command: 0x3C, payload: pixels)
+                }
+                if let keys = frame.keyPayload {
+                    keysStarted = true
+                    try send(session, command: 0x2E, payload: keys)
+                }
+                let end = Date().addingTimeInterval(duration)
+                while Date() < end {
+                    Thread.sleep(forTimeInterval: min(2, max(0, end.timeIntervalSinceNow)))
+                    if Date() < end { try session.request(command: 0x10) }
+                }
+            } catch { playbackError = error }
+
+            var cleanupErrors: [String] = []
+            if keysStarted {
+                do { try session.request(command: 0x2F) }
+                catch { cleanupErrors.append(error.localizedDescription) }
+            }
+            if pixelStarted {
+                do { try session.request(command: 0x3D) }
+                catch { cleanupErrors.append(error.localizedDescription) }
+            }
+            // If a request failed or another client changed something, do not blindly
+            // overwrite unrelated configuration. Both stream-end mode resets are verified.
+            do { try restore(session, original: original, keysStarted: keysStarted, pixelsStarted: pixelStarted) }
+            catch { cleanupErrors.append(error.localizedDescription) }
+            if !cleanupErrors.isEmpty { throw YogoHIDError.recoveryRequired(cleanupErrors.joined(separator: "；")) }
+            if let playbackError { throw playbackError }
+            return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: original[2], originalDotMode: original[30])
+        }
+    }
+
+    private static func send(_ session: HIDSession, command: UInt8, payload: [UInt8]) throws {
+        for offset in stride(from: 0, to: payload.count, by: session.transport.payloadCapacity) {
+            let chunk = Array(payload[offset..<min(payload.count, offset + session.transport.payloadCapacity)])
+            try session.request(command: command, offset: offset, length: chunk.count, payload: chunk)
+        }
+    }
+
+    private static func restore(_ session: HIDSession, original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {
+        let current = try session.read(command: 0x14, count: 56)
+        guard current != original else { return }
+        guard LightingConfigurationRestore.permitsRestore(original: original, current: current,
+            keysStarted: keysStarted, pixelsStarted: pixelsStarted) else { throw YogoHIDError.externalConfigurationChanged }
+        try session.request(command: 0x15, length: 56, payload: original)
+        // The official wired write procedure has a separate eight-byte completion packet.
+        try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline {
+            if try session.read(command: 0x14, count: 56) == original { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        throw YogoHIDError.restorationFailed
+    }
+}

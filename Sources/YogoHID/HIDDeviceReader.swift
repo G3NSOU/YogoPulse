@@ -11,6 +11,11 @@ public enum YogoHIDError: Error, LocalizedError {
     case sendFailed(Int32)
     case timeout(UInt8)
     case mismatchedDevice
+    case busy
+    case lockUnavailable
+    case externalConfigurationChanged
+    case restorationFailed
+    case recoveryRequired(String)
 
     public var errorDescription: String? {
         switch self {
@@ -22,11 +27,16 @@ public enum YogoHIDError: Error, LocalizedError {
         case .sendFailed(let code): "HID 发送失败 (\(code))"
         case .timeout(let command): String(format: "HID 指令 0x%02X 未收到回包", command)
         case .mismatchedDevice: "设备返回的 VID/PID 与所选设备不匹配"
+        case .busy: "另一个 YogoControl 设备操作正在执行"
+        case .lockUnavailable: "无法创建设备操作锁"
+        case .externalConfigurationChanged: "检测到其他配置变化，未覆盖当前键盘设置"
+        case .restorationFailed: "未能验证原始灯效配置恢复"
+        case .recoveryRequired(let detail): "灯效预览清理失败：\(detail)"
         }
     }
 }
 
-private final class HIDSession {
+final class HIDSession {
     let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
     let input = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
     let transport: YogoTransport
@@ -93,9 +103,9 @@ private final class HIDSession {
     }
 
     @discardableResult
-    func request(command: UInt8, offset: Int = 0, length: Int = 0) throws -> [UInt8] {
+    func request(command: UInt8, offset: Int = 0, length: Int = 0, payload: [UInt8] = []) throws -> [UInt8] {
         guard let device else { throw YogoHIDError.unavailable(transport) }
-        let request = HIDRequest(command: command, offset: offset, length: length, sequence: sequence)
+        let request = HIDRequest(command: command, offset: offset, length: length, sequence: sequence, payload: payload)
         sequence &+= 1
         let bytes = try request.bytes(for: transport)
         expected = request
@@ -139,6 +149,12 @@ public enum YogoDeviceReader {
 
     /// Reads explicit device information. Only wired configuration length is verified on hardware.
     public static func snapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
+        try DeviceOperationLock.withLock {
+            try readSnapshot(transport: transport)
+        }
+    }
+
+    private static func readSnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
         let session = HIDSession(transport: transport)
         try session.open()
         defer { session.close() }

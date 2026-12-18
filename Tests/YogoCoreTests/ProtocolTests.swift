@@ -41,3 +41,26 @@ import YogoCore
     #expect(info.productID == 0x119B)
     #expect(info.hasDotDisplay)
 }
+
+@Test func lightingFrameGeometry() throws {
+    let color = RGBColor(red: 0, green: 255, blue: 0)
+    let frame = try LightingFrame(pixels: Array(repeating: color, count: 36), keys: Array(repeating: color, count: 84))
+    #expect(frame.pixelPayload?.count == 72)
+    #expect(frame.keyPayload?.count == 170)
+    #expect(frame.keyPayload?.suffix(2) == [0, 0])
+    #expect(throws: LightingFrameError.invalidPixelCount(35)) { try LightingFrame(pixels: Array(repeating: color, count: 35)) }
+    #expect(throws: LightingFrameError.invalidKeyCount(85)) { try LightingFrame(keys: Array(repeating: color, count: 85)) }
+}
+
+@Test func configurationRestoreAcceptsOnlyObservedModeTransitions() {
+    var original = [UInt8](repeating: 0, count: 56)
+    original[2] = 6
+    original[30] = 5
+    var current = original
+    current[2] = 4
+    current[30] = 0
+    #expect(LightingConfigurationRestore.permitsRestore(original: original, current: current, keysStarted: true, pixelsStarted: true))
+    #expect(!LightingConfigurationRestore.permitsRestore(original: original, current: current, keysStarted: true, pixelsStarted: false))
+    current[3] = 50
+    #expect(!LightingConfigurationRestore.permitsRestore(original: original, current: current, keysStarted: true, pixelsStarted: true))
+}
