@@ -16,6 +16,9 @@ public enum YogoHIDError: Error, LocalizedError {
     case externalConfigurationChanged
     case restorationFailed
     case recoveryRequired(String)
+    case recoveryPending
+    case recoveryDeviceMismatch
+    case invalidRecovery
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +35,9 @@ public enum YogoHIDError: Error, LocalizedError {
         case .externalConfigurationChanged: "检测到其他配置变化，未覆盖当前键盘设置"
         case .restorationFailed: "未能验证原始灯效配置恢复"
         case .recoveryRequired(let detail): "灯效预览清理失败：\(detail)"
+        case .recoveryPending: "存在未恢复的灯效会话，请先恢复原始配置"
+        case .recoveryDeviceMismatch: "连接设备与待恢复快照不匹配"
+        case .invalidRecovery: "恢复快照格式无效"
         }
     }
 }

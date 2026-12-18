@@ -7,6 +7,7 @@ public enum WiredLightingController {
     public static func preview(_ frame: LightingFrame, duration: TimeInterval = 2) throws -> LightingPreviewResult {
         guard duration.isFinite, duration > 0, duration <= 10 else { throw LightingFrameError.invalidDuration }
         return try DeviceOperationLock.withLock {
+            guard try PreviewRecovery.load() == nil else { throw YogoHIDError.recoveryPending }
             let session = HIDSession(transport: .wired)
             try session.open()
             defer { session.close() }
@@ -17,16 +18,19 @@ public enum WiredLightingController {
                 throw YogoHIDError.mismatchedDevice
             }
             let original = try session.read(command: 0x14, count: 56)
-            var pixelStarted = false
-            var keysStarted = false
+            var recovery = PreviewRecovery(session: session, info: info, original: original)
+            guard recovery.serialNumber != nil || recovery.locationID != nil else { throw YogoHIDError.recoveryDeviceMismatch }
+            try recovery.save()
             var playbackError: Error?
             do {
                 if let pixels = frame.pixelPayload {
-                    pixelStarted = true
+                    recovery.pixelsStarted = true
+                    try recovery.save()
                     try send(session, command: 0x3C, payload: pixels)
                 }
                 if let keys = frame.keyPayload {
-                    keysStarted = true
+                    recovery.keysStarted = true
+                    try recovery.save()
                     try send(session, command: 0x2E, payload: keys)
                 }
                 let end = Date().addingTimeInterval(duration)
@@ -36,23 +40,50 @@ public enum WiredLightingController {
                 }
             } catch { playbackError = error }
 
-            var cleanupErrors: [String] = []
-            if keysStarted {
-                do { try session.request(command: 0x2F) }
-                catch { cleanupErrors.append(error.localizedDescription) }
-            }
-            if pixelStarted {
-                do { try session.request(command: 0x3D) }
-                catch { cleanupErrors.append(error.localizedDescription) }
-            }
-            // If a request failed or another client changed something, do not blindly
-            // overwrite unrelated configuration. Both stream-end mode resets are verified.
-            do { try restore(session, original: original, keysStarted: keysStarted, pixelsStarted: pixelStarted) }
-            catch { cleanupErrors.append(error.localizedDescription) }
-            if !cleanupErrors.isEmpty { throw YogoHIDError.recoveryRequired(cleanupErrors.joined(separator: "；")) }
+            try finish(session, recovery: recovery)
+            try PreviewRecovery.clear()
             if let playbackError { throw playbackError }
             return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: original[2], originalDotMode: original[30])
         }
+    }
+
+    /// Reports whether a previous session needs explicit recovery; never sends HID reports.
+    public static func hasPendingRecovery() -> Bool {
+        guard let url = try? PreviewRecovery.url() else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// User-invoked recovery after an interruption. The persisted device identity must match.
+    public static func recover() throws -> LightingPreviewResult? {
+        try DeviceOperationLock.withLock {
+            guard let recovery = try PreviewRecovery.load() else { return nil }
+            let session = HIDSession(transport: .wired)
+            try session.open()
+            defer { session.close() }
+            try session.request(command: 0x10)
+            defer { _ = try? session.request(command: 0x11) }
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard recovery.matches(session: session, info: info) else { throw YogoHIDError.recoveryDeviceMismatch }
+            try finish(session, recovery: recovery)
+            try PreviewRecovery.clear()
+            return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: recovery.original[2], originalDotMode: recovery.original[30])
+        }
+    }
+
+    private static func finish(_ session: HIDSession, recovery: PreviewRecovery) throws {
+        var cleanupErrors: [String] = []
+        if recovery.keysStarted {
+            do { try session.request(command: 0x2F) }
+            catch { cleanupErrors.append(error.localizedDescription) }
+        }
+        if recovery.pixelsStarted {
+            do { try session.request(command: 0x3D) }
+            catch { cleanupErrors.append(error.localizedDescription) }
+        }
+        // Only restore the mode differences proven to be caused by stream termination.
+        do { try restore(session, original: recovery.original, keysStarted: recovery.keysStarted, pixelsStarted: recovery.pixelsStarted) }
+        catch { cleanupErrors.append(error.localizedDescription) }
+        if !cleanupErrors.isEmpty { throw YogoHIDError.recoveryRequired(cleanupErrors.joined(separator: "；")) }
     }
 
     private static func send(_ session: HIDSession, command: UInt8, payload: [UInt8]) throws {

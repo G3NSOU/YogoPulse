@@ -18,6 +18,7 @@ struct DeviceView: View {
     @State private var selected: YogoTransport = .wired
     @State private var snapshot: YogoDeviceSnapshot?
     @State private var busy = false
+    @State private var recoveryPending = false
     @State private var message: String?
 
     var body: some View {
@@ -47,10 +48,16 @@ struct DeviceView: View {
                         LabeledContent("点阵模式", value: snapshot.dotDisplayMode.map(String.init) ?? "未读取")
                     }
                 }
+                if recoveryPending {
+                    Section("灯效恢复") {
+                        Text("检测到上次未完成的灯效会话。")
+                        Button("恢复原始设置", action: recover).disabled(busy || !available.contains(.wired))
+                    }
+                }
                 if selected == .wired, snapshot != nil {
                     Section("灯效验证") {
                         Button("预览双灯效（2 秒）", action: preview)
-                            .disabled(busy)
+                            .disabled(busy || recoveryPending)
                     }
                 }
                 if let message {
@@ -66,6 +73,7 @@ struct DeviceView: View {
 
     private func scan() {
         available = YogoDeviceReader.availableTransports()
+        recoveryPending = WiredLightingController.hasPendingRecovery()
         if !available.contains(selected), let first = available.first { selected = first }
         snapshot = nil
         message = nil
@@ -87,11 +95,24 @@ struct DeviceView: View {
         }
     }
 
+    private func recover() {
+        busy = true
+        message = nil
+        Task {
+            defer { busy = false; recoveryPending = WiredLightingController.hasPendingRecovery() }
+            do {
+                _ = try await Task.detached { try WiredLightingController.recover() }.value
+                message = "待恢复灯效会话已清理。"
+                snapshot = nil
+            } catch { message = error.localizedDescription }
+        }
+    }
+
     private func preview() {
         busy = true
         message = nil
         Task {
-            defer { busy = false }
+            defer { busy = false; recoveryPending = WiredLightingController.hasPendingRecovery() }
             do {
                 let result = try await Task.detached {
                     try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2)
