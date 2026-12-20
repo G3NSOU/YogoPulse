@@ -55,3 +55,14 @@ import YogoCore
     #expect(reducer.visibleTasks(now: now).count == 2)
     #expect(try JSONDecoder().decode(AIEvent.self, from: JSONEncoder().encode(one)) == one)
 }
+
+@Test func statusLightingProducesBothValidatedChannels() throws {
+    for state in AITaskState.allCases {
+        let event = AIEvent(id: "test", task: AITaskID(source: .codex, identifier: "task"),
+                            state: state, occurredAt: Date())
+        let playback = try AIStatusLighting.playback(for: event)
+        #expect(playback.frames.count == 6)
+        #expect(playback.frames.allSatisfy { $0.pixelPayload?.count == 72 && $0.keyPayload?.count == 170 })
+        #expect(playback.duration == 6)
+    }
+}

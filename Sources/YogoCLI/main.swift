@@ -4,7 +4,22 @@ import YogoHID
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 do {
-    if arguments == ["input-status"] {
+    if arguments == ["codex-status"] {
+        let watcher = CodexSessionWatcher()
+        var aggregator = AITaskAggregator()
+        let now = Date()
+        var accepted = 0
+        for _ in 0..<6 {
+            for event in await watcher.poll(now: now) {
+                if aggregator.ingest(event, now: now) { accepted += 1 }
+            }
+        }
+        print("已识别生命周期事件：\(accepted)")
+        for state in AITaskState.allCases {
+            let count = aggregator.visibleTasks(now: now).filter { $0.state == state }.count
+            print("\(state.rawValue): \(count)")
+        }
+    } else if arguments == ["input-status"] {
         print(DeviceInputMonitor.isAuthorized ? "输入监控已授权" : "尚未授予输入监控")
     } else if arguments == ["list"] {
         for transport in YogoDeviceReader.availableTransports() { print(transport.rawValue + "\t" + transport.label) }
@@ -34,7 +49,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogoctl input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogoctl codex-status | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
