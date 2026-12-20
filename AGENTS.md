@@ -1,6 +1,6 @@
 # YOGO 75 PRO 开发协作
 
-主仓库：`/Users/g3nsou/Documents/Codex/Yogo75Driver`。
+主仓库：`/Volumes/PS2000-2T/AI-Workspaces/Antigravity/Yogo75Driver`（原 Codex 移交快照位于 `/Users/g3nsou/Documents/Codex/Yogo75Driver`）。
 
 自 2026-12-20 起，用户已将本项目完整交由 Antigravity（AGY）负责。AGY 从主仓库 `main` 的最新提交继续开发、测试、集成及最终交付。Codex 已停止主动开发，除非用户另行指派。
 
