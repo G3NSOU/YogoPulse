@@ -20,7 +20,7 @@ public enum LightingFrameError: Error, LocalizedError, Equatable {
     }
 }
 
-public struct LightingFrame: Equatable, Sendable {
+public struct LightingFrame: Codable, Equatable, Sendable {
     public let pixels: [RGBColor]?
     public let keys: [RGBColor]?
 
@@ -30,6 +30,14 @@ public struct LightingFrame: Equatable, Sendable {
         if let keys, keys.count != 84 { throw LightingFrameError.invalidKeyCount(keys.count) }
         self.pixels = pixels
         self.keys = keys
+    }
+
+    private enum CodingKeys: String, CodingKey { case pixels, keys }
+
+    public init(from decoder: Decoder) throws {
+        let body = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(pixels: body.decodeIfPresent([RGBColor].self, forKey: .pixels),
+                      keys: body.decodeIfPresent([RGBColor].self, forKey: .keys))
     }
 
     public var pixelPayload: [UInt8]? { pixels?.flatMap(\.rgb565) }
