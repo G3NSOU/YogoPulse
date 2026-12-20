@@ -47,13 +47,15 @@ public struct ActionRule: Codable, Equatable, Identifiable, Sendable {
 public enum ActionMappingError: Error, LocalizedError, Equatable {
     case duplicateRule
     case invalidIdentifier
+    case unsupportedTrigger
     case invalidVersion(Int)
 
     public var errorDescription: String? {
         switch self {
         case .duplicateRule: "存在重复 ID 或同一控件、场景和优先级的规则"
         case .invalidIdentifier: "应用或场景标识不能为空"
-        case .invalidVersion(let version): "不支持的动作配置版本：\\(version)"
+        case .unsupportedTrigger: "当前动作触发键需为 F13–F24"
+        case .invalidVersion(let version): "不支持的动作配置版本：\(version)"
         }
     }
 }
@@ -110,5 +112,60 @@ public struct ActionMapping: Codable, Equatable, Sendable {
             return rule
         }
         return candidates.filter { $0.scope == .global }.max { $0.priority < $1.priority }
+    }
+}
+
+/// Dedicated host triggers for the initial launch feature. F13–F24 can be
+/// assigned to controls using the original keyboard configuration software.
+public struct ActionTrigger: Codable, Hashable, Sendable {
+    public let usage: UInt16
+
+    public init(usage: UInt16) throws {
+        guard (0x68...0x73).contains(usage) else { throw ActionMappingError.unsupportedTrigger }
+        self.usage = usage
+    }
+
+    public var label: String { "F\(Int(usage) - 0x68 + 13)" }
+
+    private enum CodingKeys: String, CodingKey { case usage }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(usage: container.decode(UInt16.self, forKey: .usage))
+    }
+}
+
+public struct ControlTrigger: Codable, Equatable, Sendable {
+    public let control: KeyboardControl
+    public let trigger: ActionTrigger
+
+    public init(control: KeyboardControl, trigger: ActionTrigger) {
+        self.control = control
+        self.trigger = trigger
+    }
+}
+
+public struct ActionConfiguration: Codable, Equatable, Sendable {
+    public let mapping: ActionMapping
+    public let triggers: [ControlTrigger]
+
+    public init(mapping: ActionMapping, triggers: [ControlTrigger]) throws {
+        guard Set(triggers.map(\.control)).count == triggers.count,
+              Set(triggers.map(\.trigger)).count == triggers.count else {
+            throw ActionMappingError.duplicateRule
+        }
+        self.mapping = mapping
+        self.triggers = triggers
+    }
+
+    private enum CodingKeys: String, CodingKey { case mapping, triggers }
+    public init(from decoder: Decoder) throws {
+        let body = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(mapping: body.decode(ActionMapping.self, forKey: .mapping),
+                      triggers: body.decode([ControlTrigger].self, forKey: .triggers))
+    }
+
+    public func resolve(trigger: ActionTrigger, foregroundBundleID: String?) -> ActionRule? {
+        guard let control = triggers.first(where: { $0.trigger == trigger })?.control else { return nil }
+        return mapping.resolve(control: control, foregroundBundleID: foregroundBundleID)
     }
 }

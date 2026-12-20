@@ -24,3 +24,18 @@ import YogoCore
     let empty = ActionRule(control: .sideLower, action: .openApplication(bundleIdentifier: " "))
     #expect(throws: ActionMappingError.invalidIdentifier) { try ActionMapping(rules: [empty]) }
 }
+
+@Test func learnedTriggersResolveOnlyDedicatedFunctionKeys() throws {
+    let trigger = try ActionTrigger(usage: 0x68)
+    #expect(trigger.label == "F13")
+    #expect(throws: ActionMappingError.unsupportedTrigger) { try ActionTrigger(usage: 0x04) }
+    let rule = ActionRule(control: .sideUpper, action: .openApplication(bundleIdentifier: "com.openai.codex"))
+    let binding = ControlTrigger(control: .sideUpper, trigger: trigger)
+    let mapping = try ActionMapping(rules: [rule])
+    let configuration = try ActionConfiguration(mapping: mapping, triggers: [binding])
+    let restored = try JSONDecoder().decode(ActionConfiguration.self, from: JSONEncoder().encode(configuration))
+    #expect(restored.resolve(trigger: trigger, foregroundBundleID: nil) == rule)
+    #expect(throws: ActionMappingError.duplicateRule) {
+        try ActionConfiguration(mapping: mapping, triggers: [binding, ControlTrigger(control: .sideLower, trigger: trigger)])
+    }
+}

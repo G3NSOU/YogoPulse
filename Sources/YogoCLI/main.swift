@@ -4,7 +4,9 @@ import YogoHID
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 do {
-    if arguments == ["list"] {
+    if arguments == ["input-status"] {
+        print(DeviceInputMonitor.isAuthorized ? "输入监控已授权" : "尚未授予输入监控")
+    } else if arguments == ["list"] {
         for transport in YogoDeviceReader.availableTransports() { print(transport.rawValue + "\t" + transport.label) }
     } else if arguments.count == 2, arguments[0] == "info", let transport = YogoTransport(rawValue: arguments[1]) {
         let device = try YogoDeviceReader.snapshot(transport: transport)
@@ -32,7 +34,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogoctl list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogoctl input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))

@@ -6,7 +6,10 @@ import YogoHID
 struct YogoControlApp: App {
     var body: some Scene {
         WindowGroup("YOGO 75 PRO") {
-            DeviceView()
+            TabView {
+                DeviceView().tabItem { Label("设备", systemImage: "keyboard") }
+                ActionView().tabItem { Label("动作", systemImage: "command") }
+            }
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 820, height: 520)
