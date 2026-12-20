@@ -37,7 +37,7 @@ struct ActionView: View {
                 LabeledContent("输入监控", value: authorized ? "已授权" : "未授权")
                 HStack {
                     if !authorized {
-                        Button("请求输入监控权限") { DeviceInputMonitor.requestAuthorization() }
+                        Button("打开输入监控设置", action: openInputSettings)
                     }
                     Button("刷新权限与连接", action: refresh).disabled(running)
                     Button(running ? "停止监听" : "开始监听", action: toggleMonitor)
@@ -94,6 +94,16 @@ struct ActionView: View {
             catch { message = error.localizedDescription }
         }
         .onDisappear { stop() }
+    }
+
+    private func openInputSettings() {
+        DeviceInputMonitor.requestAuthorization()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"),
+           NSWorkspace.shared.open(url) {
+            message = "在输入监控中添加 /Applications/YogoControl.app，授权后重新打开本应用。"
+        } else {
+            message = "请打开系统设置 → 隐私与安全性 → 输入监控，并添加 YogoControl。"
+        }
     }
 
     private func refresh() {

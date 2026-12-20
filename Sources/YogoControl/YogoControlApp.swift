@@ -9,6 +9,7 @@ struct YogoControlApp: App {
             TabView {
                 DeviceView().tabItem { Label("设备", systemImage: "keyboard") }
                 ActionView().tabItem { Label("动作", systemImage: "command") }
+                LightingStudioView().tabItem { Label("灯效", systemImage: "lightbulb") }
             }
                 .frame(minWidth: 640, minHeight: 420)
         }
