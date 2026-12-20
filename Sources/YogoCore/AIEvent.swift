@@ -1,0 +1,129 @@
+import Foundation
+
+public enum AIEventSource: String, Codable, Hashable, Sendable {
+    case codex
+    case antigravity
+}
+
+public enum AITaskState: String, Codable, CaseIterable, Sendable {
+    case working
+    case awaitingUser
+    case completed
+    case failed
+    case cancelled
+
+    /// Higher-priority visible notifications win while concurrent tasks remain tracked.
+    public var priority: Int {
+        switch self {
+        case .awaitingUser: 4
+        case .failed: 3
+        case .completed: 2
+        case .working: 1
+        case .cancelled: 0
+        }
+    }
+
+    public var isTerminal: Bool {
+        switch self {
+        case .completed, .failed, .cancelled: true
+        case .working, .awaitingUser: false
+        }
+    }
+}
+
+public struct AITaskID: Codable, Hashable, Sendable {
+    public let source: AIEventSource
+    public let identifier: String
+
+    public init(source: AIEventSource, identifier: String) {
+        self.source = source
+        self.identifier = identifier
+    }
+}
+
+public struct AIEvent: Codable, Equatable, Sendable, Identifiable {
+    /// Stable, adapter-assigned ID. The same source event must produce the same ID on replay.
+    public let id: String
+    public let task: AITaskID
+    public let state: AITaskState
+    public let occurredAt: Date
+    public let title: String?
+
+    public init(id: String, task: AITaskID, state: AITaskState, occurredAt: Date, title: String? = nil) {
+        self.id = id
+        self.task = task
+        self.state = state
+        self.occurredAt = occurredAt
+        self.title = title
+    }
+}
+
+public struct AIEventDisplayPolicy: Sendable {
+    public let terminalVisibility: TimeInterval
+    public let activeTimeout: TimeInterval
+    public let historyRetention: TimeInterval
+
+    public init(terminalVisibility: TimeInterval = 12, activeTimeout: TimeInterval = 60 * 60,
+                historyRetention: TimeInterval = 24 * 60 * 60) {
+        self.terminalVisibility = max(0, terminalVisibility)
+        self.activeTimeout = max(0, activeTimeout)
+        self.historyRetention = max(self.terminalVisibility, self.activeTimeout, historyRetention)
+    }
+}
+
+/// Pure deterministic state reducer. One task may update independently of all others.
+/// Older events do not replace newer state, duplicated events never re-alert.
+public struct AITaskAggregator: Sendable {
+    private struct SeenEvent: Hashable, Sendable {
+        let source: AIEventSource
+        let id: String
+    }
+
+    private var latest: [AITaskID: AIEvent] = [:]
+    private var seen: [SeenEvent: Date] = [:]
+    public let policy: AIEventDisplayPolicy
+
+    public init(policy: AIEventDisplayPolicy = AIEventDisplayPolicy()) { self.policy = policy }
+
+    @discardableResult
+    public mutating func ingest(_ event: AIEvent, now: Date) -> Bool {
+        guard !event.id.isEmpty, !event.task.identifier.isEmpty,
+              event.occurredAt.timeIntervalSinceReferenceDate.isFinite,
+              event.occurredAt <= now,
+              now.timeIntervalSince(event.occurredAt) <= policy.historyRetention else { return false }
+        prune(now: now)
+        let key = SeenEvent(source: event.task.source, id: event.id)
+        guard seen[key] == nil else { return false }
+        seen[key] = event.occurredAt
+        if let previous = latest[event.task] {
+            guard event.occurredAt >= previous.occurredAt else { return false }
+            // A completed run must not return to working in response to a replay.
+            guard !previous.state.isTerminal || event.state.isTerminal else { return false }
+            if event.occurredAt == previous.occurredAt && event.state.priority < previous.state.priority {
+                return false
+            }
+        }
+        latest[event.task] = event
+        return true
+    }
+
+    public mutating func prune(now: Date) {
+        seen = seen.filter { now.timeIntervalSince($0.value) <= policy.historyRetention }
+        latest = latest.filter { now.timeIntervalSince($0.value.occurredAt) <= policy.historyRetention }
+    }
+
+    public func visibleTasks(now: Date) -> [AIEvent] {
+        latest.values.filter { event in
+            let age = now.timeIntervalSince(event.occurredAt)
+            guard age >= 0 else { return false }
+            return age <= (event.state.isTerminal ? policy.terminalVisibility : policy.activeTimeout)
+        }.sorted { left, right in
+            if left.state.priority != right.state.priority { return left.state.priority > right.state.priority }
+            if left.occurredAt != right.occurredAt { return left.occurredAt > right.occurredAt }
+            if left.task.source != right.task.source { return left.task.source.rawValue < right.task.source.rawValue }
+            return left.task.identifier < right.task.identifier
+        }
+    }
+
+    public func prominentTask(now: Date) -> AIEvent? { visibleTasks(now: now).first }
+}
