@@ -60,9 +60,14 @@ import YogoCore
     for state in AITaskState.allCases {
         let event = AIEvent(id: "test", task: AITaskID(source: .codex, identifier: "task"),
                             state: state, occurredAt: Date())
-        let playback = try AIStatusLighting.playback(for: event)
-        #expect(playback.frames.count == 6)
-        #expect(playback.frames.allSatisfy { $0.pixelPayload?.count == 72 && $0.keyPayload?.count == 170 })
-        #expect(playback.duration == 6)
+        let candidate = try AILightingPresetLibrary.playback(for: event)
+        if state == .cancelled {
+            #expect(candidate == nil)
+        } else {
+            let playback = try #require(candidate)
+            #expect(!playback.frames.isEmpty)
+            #expect(playback.frames.allSatisfy { $0.pixelPayload?.count == 72 && $0.keyPayload?.count == 170 })
+            #expect((playback.duration ?? 0) > 0 && (playback.duration ?? 0) <= 6)
+        }
     }
 }

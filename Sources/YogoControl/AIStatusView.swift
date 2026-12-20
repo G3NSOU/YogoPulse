@@ -93,9 +93,19 @@ struct AIStatusView: View {
     private func show(_ event: AIEvent) {
         guard playback == nil else { return }
         let selectedTransport = transport
+        let preset: LightingPlayback
+        do {
+            guard let resolved = try AILightingPresetLibrary.playback(for: event) else {
+                message = "任务已取消，保留原始灯效。"
+                return
+            }
+            preset = resolved
+        } catch {
+            message = error.localizedDescription
+            return
+        }
         let task = Task.detached {
-            try LightingController.play(AIStatusLighting.playback(for: event), transport: selectedTransport,
-                                        shouldStop: { Task.isCancelled })
+            try LightingController.play(preset, transport: selectedTransport, shouldStop: { Task.isCancelled })
         }
         let id = UUID()
         playbackID = id

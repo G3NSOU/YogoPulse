@@ -20,8 +20,9 @@ do {
             let count = visible.filter { $0.state == state }.count
             print("\(state.rawValue): \(count)")
         }
-        if arguments[0] == "codex-preview", let transport = YogoTransport(rawValue: arguments[1]), let event = visible.first {
-            let result = try LightingController.play(AIStatusLighting.playback(for: event, duration: 3),
+        if arguments[0] == "codex-preview", let transport = YogoTransport(rawValue: arguments[1]), let event = visible.first,
+           let playback = try AILightingPresetLibrary.playback(for: event, previewDuration: 3) {
+            let result = try LightingController.play(playback,
                                                      transport: transport, shouldStop: { false })
             print("实际 Codex 状态灯效：\(event.state.rawValue)，帧数 \(result.framesSent)，配置恢复 \(result.configurationWasRestored)")
         }
