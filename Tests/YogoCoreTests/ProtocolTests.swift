@@ -78,3 +78,19 @@ import YogoCore
     changed[63] = 1
     #expect(!LightingConfigurationRestore.permitsRestore(original: original, current: changed, keysStarted: true, pixelsStarted: true))
 }
+
+@Test func playbackRequiresConsistentChannelsAndValidCadence() throws {
+    let color = RGBColor(red: 1, green: 2, blue: 3)
+    let pixel = try LightingFrame(pixels: Array(repeating: color, count: 36))
+    let key = try LightingFrame(keys: Array(repeating: color, count: 84))
+    #expect(throws: LightingFrameError.inconsistentChannels) {
+        try LightingPlayback(frames: [pixel, key])
+    }
+    #expect(throws: LightingFrameError.invalidPlayback) {
+        try LightingPlayback(frames: [pixel], framesPerSecond: 0)
+    }
+    let animation = try LightingPlayback.diagnosticAnimation()
+    #expect(animation.frames.count == 6)
+    #expect(animation.frames[0] != animation.frames[1])
+    #expect(animation.framesPerSecond == 3)
+}

@@ -52,6 +52,7 @@ final class HIDSession {
     var sequence: UInt8 = 0
     var reportID: CFIndex = 0
     var managerOpened = false
+    var removed = false
 
     init(transport: YogoTransport) {
         self.transport = transport
@@ -93,6 +94,10 @@ final class HIDSession {
                   normalized[5] == expected.sequence else { return }
             session.response = raw
         }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceRegisterRemovalCallback(selected, { context, _, _ in
+            guard let context else { return }
+            Unmanaged<HIDSession>.fromOpaque(context).takeUnretainedValue().removed = true
+        }, Unmanaged.passUnretained(self).toOpaque())
         IOHIDDeviceScheduleWithRunLoop(selected, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
     }
 
@@ -110,7 +115,7 @@ final class HIDSession {
 
     @discardableResult
     func request(command: UInt8, offset: Int = 0, length: Int = 0, payload: [UInt8] = []) throws -> [UInt8] {
-        guard let device else { throw YogoHIDError.unavailable(transport) }
+        guard let device, !removed else { throw YogoHIDError.unavailable(transport) }
         let request = HIDRequest(command: command, offset: offset, length: length, sequence: sequence, payload: payload)
         sequence &+= 1
         let bytes = try request.bytes(for: transport)
@@ -119,9 +124,10 @@ final class HIDSession {
         let result = bytes.withUnsafeBufferPointer { IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, reportID, $0.baseAddress!, $0.count) }
         guard result == kIOReturnSuccess else { throw YogoHIDError.sendFailed(result) }
         let deadline = Date().addingTimeInterval(0.8)
-        while response == nil && Date() < deadline {
+        while response == nil && !removed && Date() < deadline {
             CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0.01, true)
         }
+        guard !removed else { throw YogoHIDError.unavailable(transport) }
         guard let response else { throw YogoHIDError.timeout(command) }
         return try request.responsePayload(from: response)
     }

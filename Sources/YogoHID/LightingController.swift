@@ -6,7 +6,20 @@ public enum LightingController {
     /// any frame and verifies their restoration when the preview ends or fails.
     public static func preview(_ frame: LightingFrame, duration: TimeInterval = 2, transport: YogoTransport = .wired) throws -> LightingPreviewResult {
         guard duration.isFinite, duration > 0, duration <= 10 else { throw LightingFrameError.invalidDuration }
-        return try DeviceOperationLock.withLock {
+        return try run(frames: [frame], framesPerSecond: nil, duration: duration, transport: transport, shouldStop: { false })
+    }
+
+    /// Serial streaming with cancellation at frame boundaries and verified restoration.
+    /// Calling from a detached task keeps the IOKit callback run loop off the UI thread.
+    public static func play(_ playback: LightingPlayback, transport: YogoTransport,
+                            shouldStop: @Sendable () -> Bool) throws -> LightingPreviewResult {
+        try run(frames: playback.frames, framesPerSecond: playback.framesPerSecond, duration: playback.duration,
+                transport: transport, shouldStop: shouldStop)
+    }
+
+    private static func run(frames: [LightingFrame], framesPerSecond: Double?, duration: TimeInterval?,
+                            transport: YogoTransport, shouldStop: @Sendable () -> Bool) throws -> LightingPreviewResult {
+        try DeviceOperationLock.withLock {
             guard try PreviewRecovery.load() == nil else { throw YogoHIDError.recoveryPending }
             let session = HIDSession(transport: transport)
             try session.open()
@@ -22,28 +35,54 @@ public enum LightingController {
             guard recovery.serialNumber != nil || recovery.locationID != nil else { throw YogoHIDError.recoveryDeviceMismatch }
             try recovery.save()
             var playbackError: Error?
+            var framesSent = 0
+            var cancelled = false
             do {
-                if let pixels = frame.pixelPayload {
-                    recovery.pixelsStarted = true
-                    try recovery.save()
-                    try send(session, command: 0x3C, payload: pixels)
-                }
-                if let keys = frame.keyPayload {
-                    recovery.keysStarted = true
-                    try recovery.save()
-                    try send(session, command: 0x2E, payload: keys)
-                }
-                let end = Date().addingTimeInterval(duration)
-                while Date() < end {
-                    Thread.sleep(forTimeInterval: min(2, max(0, end.timeIntervalSinceNow)))
-                    if Date() < end { try session.request(command: 0x10) }
+                let start = ProcessInfo.processInfo.systemUptime
+                let end = duration.map { start + $0 }
+                var nextFrame = start
+                var nextKeepalive = start + 2
+                while true {
+                    if shouldStop() { cancelled = true; break }
+                    guard !session.removed else { throw YogoHIDError.unavailable(transport) }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if let end, now >= end { break }
+                    if now >= nextKeepalive {
+                        try session.request(command: 0x10)
+                        nextKeepalive = ProcessInfo.processInfo.systemUptime + 2
+                    }
+                    if now >= nextFrame {
+                        let frame = frames[framesSent % frames.count]
+                        if let pixels = frame.pixelPayload {
+                            if !recovery.pixelsStarted {
+                                recovery.pixelsStarted = true
+                                try recovery.save()
+                            }
+                            try send(session, command: 0x3C, payload: pixels)
+                        }
+                        if let keys = frame.keyPayload {
+                            if !recovery.keysStarted {
+                                recovery.keysStarted = true
+                                try recovery.save()
+                            }
+                            try send(session, command: 0x2E, payload: keys)
+                        }
+                        framesSent += 1
+                        // Skip backlog rather than burst stale frames after a slow packet.
+                        if let framesPerSecond {
+                            nextFrame = max(now + 1 / framesPerSecond, ProcessInfo.processInfo.systemUptime)
+                        } else { nextFrame = .infinity }
+                    }
+                    let nextWake = min(nextFrame, nextKeepalive, end ?? .infinity)
+                    let wait = min(0.05, max(0, nextWake - ProcessInfo.processInfo.systemUptime))
+                    if wait > 0 { CFRunLoopRunInMode(CFRunLoopMode.defaultMode, wait, false) }
                 }
             } catch { playbackError = error }
 
             try finish(session, recovery: recovery)
             try PreviewRecovery.clear()
             if let playbackError { throw playbackError }
-            return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: original[2], originalDotMode: original[30])
+            return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: original[2], originalDotMode: original[30], framesSent: framesSent, cancelled: cancelled)
         }
     }
 

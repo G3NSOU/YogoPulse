@@ -5,6 +5,8 @@ public enum LightingFrameError: Error, LocalizedError, Equatable {
     case invalidKeyCount(Int)
     case emptyFrame
     case invalidDuration
+    case invalidPlayback
+    case inconsistentChannels
 
     public var errorDescription: String? {
         switch self {
@@ -12,6 +14,8 @@ public enum LightingFrameError: Error, LocalizedError, Equatable {
         case .invalidKeyCount(let count): "背光需要 84 个按键颜色（当前 \(count)）"
         case .emptyFrame: "没有用于预览的灯效"
         case .invalidDuration: "预览应持续 0 到 10 秒"
+        case .invalidPlayback: "播放需包含帧，帧率应为 1 到 6 FPS，时长须为正数"
+        case .inconsistentChannels: "同一播放会话中的所有帧必须使用相同灯效通道"
         }
     }
 }
@@ -37,11 +41,15 @@ public struct LightingPreviewResult: Equatable, Sendable {
     public let configurationWasRestored: Bool
     public let originalKeyMode: UInt8
     public let originalDotMode: UInt8
+    public let framesSent: Int
+    public let cancelled: Bool
 
-    public init(configurationWasRestored: Bool, originalKeyMode: UInt8, originalDotMode: UInt8) {
+    public init(configurationWasRestored: Bool, originalKeyMode: UInt8, originalDotMode: UInt8, framesSent: Int = 0, cancelled: Bool = false) {
         self.configurationWasRestored = configurationWasRestored
         self.originalKeyMode = originalKeyMode
         self.originalDotMode = originalDotMode
+        self.framesSent = framesSent
+        self.cancelled = cancelled
     }
 }
 
@@ -69,5 +77,40 @@ extension LightingFrame {
         let pixels = (0..<36).map { i in i / 6 == i % 6 || i / 6 + i % 6 == 5 ? green : black }
         let keys = (0..<84).map { $0.isMultiple(of: 2) ? red : blue }
         return try LightingFrame(pixels: pixels, keys: keys)
+    }
+}
+
+
+/// A looping sequence, delivered as complete frames. Every frame owns the same
+/// channels for the lifetime of the session so cleanup is deterministic.
+public struct LightingPlayback: Sendable {
+    public let frames: [LightingFrame]
+    public let framesPerSecond: Double
+    public let duration: TimeInterval?
+
+    public init(frames: [LightingFrame], framesPerSecond: Double = 3, duration: TimeInterval? = nil) throws {
+        guard let first = frames.first, framesPerSecond.isFinite,
+              (1...6).contains(framesPerSecond),
+              duration.map({ $0.isFinite && $0 > 0 }) ?? true else {
+            throw LightingFrameError.invalidPlayback
+        }
+        guard frames.allSatisfy({ ($0.pixels != nil) == (first.pixels != nil) && ($0.keys != nil) == (first.keys != nil) }) else {
+            throw LightingFrameError.inconsistentChannels
+        }
+        self.frames = frames
+        self.framesPerSecond = framesPerSecond
+        self.duration = duration
+    }
+
+    public static func diagnosticAnimation(duration: TimeInterval = 12) throws -> LightingPlayback {
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        let colors = [RGBColor(red: 0, green: 100, blue: 180), RGBColor(red: 100, green: 0, blue: 180),
+                      RGBColor(red: 0, green: 150, blue: 70)]
+        let frames = try (0..<6).map { step in
+            let pixels = (0..<36).map { $0 % 6 == step ? colors[step % colors.count] : black }
+            let keys = (0..<84).map { colors[($0 / 7 + step) % colors.count] }
+            return try LightingFrame(pixels: pixels, keys: keys)
+        }
+        return try LightingPlayback(frames: frames, duration: duration)
     }
 }

@@ -18,11 +18,21 @@ do {
         } else {
             print("没有待恢复的灯效会话")
         }
+    } else if arguments.count == 2, ["animate", "animate-cancel"].contains(arguments[0]), let transport = YogoTransport(rawValue: arguments[1]) {
+        let task = Task.detached {
+            try LightingController.play(LightingPlayback.diagnosticAnimation(), transport: transport, shouldStop: { Task.isCancelled })
+        }
+        if arguments[0] == "animate-cancel" {
+            try await Task.sleep(for: .seconds(2))
+            task.cancel()
+        }
+        let result = try await task.value
+        print("动画完成；帧数 \(result.framesSent)，取消 \(result.cancelled)，配置恢复 \(result.configurationWasRestored)")
     } else if arguments.count == 2, arguments[0] == "preview", let transport = YogoTransport(rawValue: arguments[1]) {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogoctl list | info wired | info wireless | preview wired|wireless | recover wired|wireless")
+        print("Usage: yogoctl list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
