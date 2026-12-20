@@ -42,7 +42,7 @@ public enum YogoHIDError: Error, LocalizedError {
     }
 }
 
-final class HIDSession {
+final class HIDSession: HIDTransportSession {
     let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
     let input = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
     let transport: YogoTransport
@@ -53,6 +53,7 @@ final class HIDSession {
     var reportID: CFIndex = 0
     var managerOpened = false
     var removed = false
+    var isRemoved: Bool { removed }
 
     init(transport: YogoTransport) {
         self.transport = transport
@@ -111,6 +112,19 @@ final class HIDSession {
             IOHIDManagerClose(manager, 0)
             managerOpened = false
         }
+    }
+
+    func deviceIdentity(info: YogoDeviceInfo) -> HIDDeviceIdentity {
+        let serial = device.flatMap { IOHIDDeviceGetProperty($0, kIOHIDSerialNumberKey as CFString) as? String }
+        let location = device.flatMap { IOHIDDeviceGetProperty($0, kIOHIDLocationIDKey as CFString) as? NSNumber }.map(\.intValue)
+        return HIDDeviceIdentity(
+            transport: transport,
+            vendorID: info.vendorID,
+            productID: info.productID,
+            firmwareVersion: info.firmwareVersion,
+            serialNumber: serial,
+            locationID: location
+        )
     }
 
     @discardableResult

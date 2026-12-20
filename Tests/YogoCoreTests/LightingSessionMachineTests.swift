@@ -1,0 +1,267 @@
+import Foundation
+import Testing
+import YogoCore
+
+private final class InMemoryRecoveryStore: RecoveryStore {
+    var record: SessionRecoveryRecord?
+
+    func load() throws -> SessionRecoveryRecord? { record }
+    func save(_ record: SessionRecoveryRecord) throws { self.record = record }
+    func clear() throws { record = nil }
+}
+
+private final class MockHIDSession: HIDTransportSession {
+    struct RecordedRequest: Equatable {
+        let command: UInt8
+        let offset: Int
+        let length: Int
+    }
+
+    let transport: YogoTransport
+    var isRemoved = false
+    var identity: HIDDeviceIdentity
+    var config: [UInt8]
+    var simulateModeSideEffects = true
+    var externalMutationAfterStop = false
+    var failCommand: (command: UInt8, error: Error)?
+    var requests: [RecordedRequest] = []
+    var openCount = 0
+    var closeCount = 0
+    var configReadCount = 0
+    var configWriteCount = 0
+    var keepaliveCount = 0
+    var pixelPackets = 0
+    var keyPackets = 0
+    var completionPacketSeen = false
+    private var readPollsAfterWrite = 0
+
+    init(transport: YogoTransport, serial: String = "YOGO-TEST-01", config: [UInt8]? = nil) {
+        self.transport = transport
+        self.identity = HIDDeviceIdentity(
+            transport: transport,
+            vendorID: YogoTransport.vendorID,
+            productID: YogoTransport.wired.productID,
+            firmwareVersion: "1.26",
+            serialNumber: serial,
+            locationID: 0x1000
+        )
+        var initial = config ?? [UInt8](repeating: 0, count: transport.configurationSize)
+        initial[2] = 6
+        initial[30] = 5
+        self.config = initial
+    }
+
+    func open() throws {
+        guard !isRemoved else { throw LightingSessionError.unavailable(transport) }
+        openCount += 1
+    }
+
+    func close() {
+        closeCount += 1
+    }
+
+    func deviceIdentity(info: YogoDeviceInfo) -> HIDDeviceIdentity {
+        identity
+    }
+
+    @discardableResult
+    func request(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8] {
+        guard !isRemoved else { throw LightingSessionError.unavailable(transport) }
+        if let fail = failCommand, fail.command == command {
+            throw fail.error
+        }
+        requests.append(RecordedRequest(command: command, offset: offset, length: length))
+        switch command {
+        case 0x10:
+            keepaliveCount += 1
+        case 0x3C:
+            pixelPackets += 1
+        case 0x2E:
+            keyPackets += 1
+        case 0x2F:
+            if simulateModeSideEffects { config[2] = 4 }
+            if externalMutationAfterStop { config[3] = 99 }
+        case 0x3D:
+            if simulateModeSideEffects { config[30] = 0 }
+        case 0x15:
+            configWriteCount += 1
+            if transport == .wired && offset == 56 && length == 8 {
+                completionPacketSeen = true
+            } else {
+                for (idx, byte) in payload.enumerated() where offset + idx < config.count {
+                    config[offset + idx] = byte
+                }
+            }
+            readPollsAfterWrite = 0
+        default:
+            break
+        }
+        return []
+    }
+
+    func read(command: UInt8, count: Int) throws -> [UInt8] {
+        guard !isRemoved else { throw LightingSessionError.unavailable(transport) }
+        if command == 0x12 {
+            return [0xAA, 0xBB, 0x3B, 0x37, 0x9B, 0x11, 0x26, 0x01, 0x03, 0x01,
+                    0, 0x02, 0x80, 0x04, 0x01, 0x15, 0x5A, 0x04, 0x01, 0,
+                    0x04, 0x21, 0x5A, 0x04, 0, 0, 0x04, 0x0C, 0x5A, 0x04,
+                    0, 0x01, 0x0C, 0x06, 0x06, 0x5A, 0x04, 0x01, 0]
+        }
+        if command == 0x14 {
+            configReadCount += 1
+            readPollsAfterWrite += 1
+            return Array(config.prefix(count))
+        }
+        return [UInt8](repeating: 0, count: count)
+    }
+}
+
+@Test func longLivedSessionReadsSnapshotOnceDeduplicatesStaticFramesAndRestoresOnce() throws {
+    let wired = MockHIDSession(transport: .wired)
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wired, recoveryStore: store, sleepAction: { _ in })
+
+    let green = RGBColor(red: 0, green: 180, blue: 0)
+    let blue = RGBColor(red: 0, green: 80, blue: 200)
+    let frame1 = try LightingFrame(pixels: Array(repeating: green, count: 36), keys: Array(repeating: blue, count: 84))
+    let frame2 = try LightingFrame(pixels: Array(repeating: blue, count: 36), keys: Array(repeating: blue, count: 84))
+
+    #expect(try machine.apply(frame: frame1, now: 0) == true)
+    #expect(wired.configReadCount == 1)
+    let initialPixels = wired.pixelPackets
+    let initialKeys = wired.keyPackets
+
+    // Exact duplicate frame transmits zero packets.
+    #expect(try machine.apply(frame: frame1, now: 0.5) == false)
+    #expect(wired.pixelPackets == initialPixels)
+    #expect(wired.keyPackets == initialKeys)
+
+    // Changing only pixels sends only pixel packets (keys untouched).
+    #expect(try machine.apply(frame: frame2, now: 1.0) == true)
+    #expect(wired.pixelPackets == initialPixels + 2)
+    #expect(wired.keyPackets == initialKeys)
+
+    // Keepalive waits until 2s elapse.
+    let beforeKeepalive = wired.keepaliveCount
+    try machine.sendKeepaliveIfNeeded(now: 1.5)
+    #expect(wired.keepaliveCount == beforeKeepalive)
+    try machine.sendKeepaliveIfNeeded(now: 2.1)
+    #expect(wired.keepaliveCount == beforeKeepalive + 1)
+
+    // Ending restores configuration once (including wired 8-byte completion packet) and clears recovery.
+    try machine.endAndRestore()
+    #expect(wired.completionPacketSeen)
+    #expect(wired.config[2] == 6)
+    #expect(wired.config[30] == 5)
+    #expect(store.record == nil)
+    #expect(!machine.isActive)
+}
+
+@Test func skipsConfigWriteWhenFirmwareDidNotAlterModes() throws {
+    let wireless = MockHIDSession(transport: .wireless)
+    wireless.simulateModeSideEffects = false
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wireless, recoveryStore: store, sleepAction: { _ in })
+
+    let frame = try LightingFrame(pixels: Array(repeating: RGBColor(red: 10, green: 20, blue: 30), count: 36))
+    try machine.apply(frame: frame, now: 0)
+    try machine.endAndRestore()
+    #expect(wireless.configWriteCount == 0)
+    #expect(store.record == nil)
+}
+
+@Test func externalConfigChangePreservesRecoveryAndRefusesOverwrite() throws {
+    let wireless = MockHIDSession(transport: .wireless)
+    wireless.externalMutationAfterStop = true
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wireless, recoveryStore: store, sleepAction: { _ in })
+
+    let frame = try LightingFrame(
+        pixels: Array(repeating: RGBColor(red: 1, green: 2, blue: 3), count: 36),
+        keys: Array(repeating: RGBColor(red: 4, green: 5, blue: 6), count: 84)
+    )
+    try machine.apply(frame: frame, now: 0)
+    #expect(throws: LightingSessionError.self) {
+        try machine.endAndRestore()
+    }
+    #expect(wireless.configWriteCount == 0)
+    #expect(wireless.config[3] == 99)
+    #expect(store.record != nil)
+}
+
+@Test func disconnectTimeoutAndNakPreserveRecoveryRecord() throws {
+    let wireless = MockHIDSession(transport: .wireless)
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wireless, recoveryStore: store, sleepAction: { _ in })
+    let frame = try LightingFrame(pixels: Array(repeating: RGBColor(red: 10, green: 200, blue: 10), count: 36))
+
+    try machine.apply(frame: frame, now: 0)
+    wireless.isRemoved = true
+    #expect(throws: LightingSessionError.unavailable(.wireless)) {
+        try machine.sendKeepaliveIfNeeded(now: 3.0)
+    }
+    machine.handleDisconnect()
+    #expect(store.record != nil)
+
+    // New session blocked until pending recovery is resolved.
+    wireless.isRemoved = false
+    #expect(throws: LightingSessionError.recoveryPending) {
+        try machine.beginIfNeeded(now: 4.0)
+    }
+
+    // Wrong device rejected.
+    wireless.identity = HIDDeviceIdentity(
+        transport: .wireless,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: "OTHER-DEVICE",
+        locationID: 0x2000
+    )
+    #expect(throws: LightingSessionError.recoveryDeviceMismatch) {
+        try machine.recoverPending()
+    }
+    #expect(store.record != nil)
+
+    // Matching device recovers and clears record.
+    wireless.identity = HIDDeviceIdentity(
+        transport: .wireless,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: "YOGO-TEST-01",
+        locationID: 0x1000
+    )
+    let recovered = try machine.recoverPending()
+    #expect(recovered != nil)
+    #expect(store.record == nil)
+
+    // NAK / timeout paths preserve record.
+    wireless.failCommand = (0x3C, LightingSessionError.rejected(command: 0x3C, status: 0x0F))
+    #expect(throws: LightingSessionError.rejected(command: 0x3C, status: 0x0F)) {
+        try machine.apply(frame: frame, now: 5.0)
+    }
+    #expect(store.record != nil)
+}
+
+@Test func shrinkingChannelsEndsAndRestoresBeforeOpeningNarrowerSession() throws {
+    let wireless = MockHIDSession(transport: .wireless)
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wireless, recoveryStore: store, sleepAction: { _ in })
+
+    let color = RGBColor(red: 100, green: 100, blue: 100)
+    let both = try LightingFrame(pixels: Array(repeating: color, count: 36), keys: Array(repeating: color, count: 84))
+    let pixelsOnly = try LightingFrame(pixels: Array(repeating: color, count: 36))
+
+    try machine.apply(frame: both, now: 0)
+    try machine.apply(frame: pixelsOnly, now: 1)
+
+    #expect(wireless.openCount == 2)
+    #expect(wireless.closeCount == 1)
+    #expect(wireless.configWriteCount == 3) // 24 + 24 + 16 wireless restore
+    #expect(store.record?.keysStarted == false)
+    #expect(store.record?.pixelsStarted == true)
+
+    try machine.endAndRestore()
+    #expect(store.record == nil)
+}

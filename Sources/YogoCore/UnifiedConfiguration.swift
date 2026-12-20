@@ -1,0 +1,405 @@
+import Foundation
+
+public enum KeyGesture: String, CaseIterable, Codable, Hashable, Sendable {
+    case singlePress
+    case doublePress
+    case longPress
+
+    public var label: String {
+        switch self {
+        case .singlePress: "单击"
+        case .doublePress: "双击"
+        case .longPress: "长按"
+        }
+    }
+}
+
+public struct GestureActionRule: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var control: KeyboardControl
+    public var gesture: KeyGesture
+    public var scope: ActionScope
+    public var action: KeyboardAction
+    public var priority: Int
+    public var enabled: Bool
+
+    public init(
+        id: UUID = UUID(),
+        control: KeyboardControl,
+        gesture: KeyGesture = .singlePress,
+        scope: ActionScope = .global,
+        action: KeyboardAction,
+        priority: Int = 0,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.control = control
+        self.gesture = gesture
+        self.scope = scope
+        self.action = action
+        self.priority = priority
+        self.enabled = enabled
+    }
+}
+
+public struct SceneProfile: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var name: String
+    public var appBundleIdentifiers: [String]
+    public var actionRules: [GestureActionRule]
+    public var ambientAnimationID: UUID?
+    public var disturbanceOverride: LightingDisturbancePolicy?
+
+    public init(
+        id: String,
+        name: String,
+        appBundleIdentifiers: [String] = [],
+        actionRules: [GestureActionRule] = [],
+        ambientAnimationID: UUID? = nil,
+        disturbanceOverride: LightingDisturbancePolicy? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.appBundleIdentifiers = appBundleIdentifiers
+        self.actionRules = actionRules
+        self.ambientAnimationID = ambientAnimationID
+        self.disturbanceOverride = disturbanceOverride
+    }
+}
+
+public struct SavedLightingAnimation: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var animation: LightingAnimation
+    public var updatedAt: Date
+
+    public init(id: UUID = UUID(), animation: LightingAnimation, updatedAt: Date = Date()) {
+        self.id = id
+        self.animation = animation
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct AppPreferences: Codable, Equatable, Sendable {
+    public var preferredTransport: YogoTransport
+    public var disturbancePolicy: LightingDisturbancePolicy
+    public var enableAIMonitoring: Bool
+    public var enableInputActions: Bool
+    public var enableKnobFeedback: Bool
+    public var enableInputMethodIndicator: Bool
+    public var enableMultiTaskDashboard: Bool
+    public var launchAtLogin: Bool
+
+    public init(
+        preferredTransport: YogoTransport = .wireless,
+        disturbancePolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
+        enableAIMonitoring: Bool = true,
+        enableInputActions: Bool = false,
+        enableKnobFeedback: Bool = true,
+        enableInputMethodIndicator: Bool = true,
+        enableMultiTaskDashboard: Bool = true,
+        launchAtLogin: Bool = false
+    ) {
+        self.preferredTransport = preferredTransport
+        self.disturbancePolicy = disturbancePolicy
+        self.enableAIMonitoring = enableAIMonitoring
+        self.enableInputActions = enableInputActions
+        self.enableKnobFeedback = enableKnobFeedback
+        self.enableInputMethodIndicator = enableInputMethodIndicator
+        self.enableMultiTaskDashboard = enableMultiTaskDashboard
+        self.launchAtLogin = launchAtLogin
+    }
+}
+
+public enum YogoConfigurationError: Error, LocalizedError, Equatable, Sendable {
+    case unsupportedVersion(Int)
+    case emptyScenes
+    case duplicateSceneID(String)
+    case missingDefaultScene(String)
+    case duplicateAnimationID(UUID)
+    case missingAnimationReference(UUID)
+    case duplicateRule
+    case duplicateTrigger
+    case invalidIdentifier
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedVersion(let version): "不支持的配置版本：\(version)"
+        case .emptyScenes: "配置至少需要包含一个场景"
+        case .duplicateSceneID(let id): "存在重复的场景标识：\(id)"
+        case .missingDefaultScene(let id): "默认场景不存在：\(id)"
+        case .duplicateAnimationID(let id): "存在重复的动画标识：\(id.uuidString)"
+        case .missingAnimationReference(let id): "场景引用的动画不存在：\(id.uuidString)"
+        case .duplicateRule: "存在重复 ID 或同一控件、手势、作用域和优先级的规则"
+        case .duplicateTrigger: "存在重复的控件或触发键绑定"
+        case .invalidIdentifier: "场景或应用标识不能为空"
+        }
+    }
+}
+
+/// Versioned single source of truth for preferences, control triggers, scenes,
+/// gesture action rules, and the user's lighting animation library.
+public struct YogoConfiguration: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let defaultSceneID = "default"
+
+    public let version: Int
+    public var preferences: AppPreferences
+    public var triggers: [ControlTrigger]
+    public var animations: [SavedLightingAnimation]
+    public var scenes: [SceneProfile]
+    public var defaultSceneID: String
+
+    private enum CodingKeys: String, CodingKey {
+        case version, preferences, triggers, animations, scenes, defaultSceneID
+    }
+
+    private struct RuleKey: Hashable {
+        let control: KeyboardControl
+        let gesture: KeyGesture
+        let scope: ActionScope
+        let priority: Int
+    }
+
+    public init(
+        preferences: AppPreferences = AppPreferences(),
+        triggers: [ControlTrigger] = [],
+        animations: [SavedLightingAnimation] = [],
+        scenes: [SceneProfile],
+        defaultSceneID: String = Self.defaultSceneID
+    ) throws {
+        guard !scenes.isEmpty else { throw YogoConfigurationError.emptyScenes }
+        guard Set(triggers.map(\.control)).count == triggers.count,
+              Set(triggers.map(\.trigger)).count == triggers.count else {
+            throw YogoConfigurationError.duplicateTrigger
+        }
+
+        var animationIDs = Set<UUID>()
+        for saved in animations {
+            guard animationIDs.insert(saved.id).inserted else {
+                throw YogoConfigurationError.duplicateAnimationID(saved.id)
+            }
+        }
+
+        var sceneIDs = Set<String>()
+        for scene in scenes {
+            try Self.validateIdentifier(scene.id)
+            try Self.validateIdentifier(scene.name)
+            guard sceneIDs.insert(scene.id).inserted else {
+                throw YogoConfigurationError.duplicateSceneID(scene.id)
+            }
+            for bundleID in scene.appBundleIdentifiers {
+                try Self.validateIdentifier(bundleID)
+            }
+            if let refID = scene.ambientAnimationID, !animationIDs.contains(refID) {
+                throw YogoConfigurationError.missingAnimationReference(refID)
+            }
+            var ruleIDs = Set<UUID>()
+            var ruleKeys = Set<RuleKey>()
+            for rule in scene.actionRules {
+                let key = RuleKey(control: rule.control, gesture: rule.gesture, scope: rule.scope, priority: rule.priority)
+                guard ruleIDs.insert(rule.id).inserted, ruleKeys.insert(key).inserted else {
+                    throw YogoConfigurationError.duplicateRule
+                }
+                if case .application(let bundleID) = rule.scope {
+                    try Self.validateIdentifier(bundleID)
+                }
+                switch rule.action {
+                case .openApplication(let bundleID): try Self.validateIdentifier(bundleID)
+                case .switchScene(let identifier): try Self.validateIdentifier(identifier)
+                case .shortcut: break
+                }
+            }
+        }
+
+        guard sceneIDs.contains(defaultSceneID) else {
+            throw YogoConfigurationError.missingDefaultScene(defaultSceneID)
+        }
+
+        self.version = Self.currentVersion
+        self.preferences = preferences
+        self.triggers = triggers
+        self.animations = animations
+        self.scenes = scenes
+        self.defaultSceneID = defaultSceneID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let body = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try body.decode(Int.self, forKey: .version)
+        guard version == Self.currentVersion else {
+            throw YogoConfigurationError.unsupportedVersion(version)
+        }
+        try self.init(
+            preferences: body.decode(AppPreferences.self, forKey: .preferences),
+            triggers: body.decode([ControlTrigger].self, forKey: .triggers),
+            animations: body.decode([SavedLightingAnimation].self, forKey: .animations),
+            scenes: body.decode([SceneProfile].self, forKey: .scenes),
+            defaultSceneID: body.decode(String.self, forKey: .defaultSceneID)
+        )
+    }
+
+    private static func validateIdentifier(_ value: String) throws {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw YogoConfigurationError.invalidIdentifier
+        }
+    }
+
+    public static func defaultConfiguration() -> YogoConfiguration {
+        let defaultScene = SceneProfile(id: Self.defaultSceneID, name: "默认场景")
+        return try! YogoConfiguration(scenes: [defaultScene], defaultSceneID: Self.defaultSceneID)
+    }
+
+    public func resolveScene(foregroundBundleID: String?) -> SceneProfile {
+        if let foregroundBundleID,
+           let matched = scenes.first(where: { $0.appBundleIdentifiers.contains(foregroundBundleID) }) {
+            return matched
+        }
+        return scenes.first { $0.id == defaultSceneID } ?? scenes[0]
+    }
+
+    public func resolveAction(
+        control: KeyboardControl,
+        gesture: KeyGesture = .singlePress,
+        foregroundBundleID: String?
+    ) -> GestureActionRule? {
+        let activeScene = resolveScene(foregroundBundleID: foregroundBundleID)
+        let fallbackScene = scenes.first { $0.id == defaultSceneID }
+
+        func pick(in scene: SceneProfile) -> GestureActionRule? {
+            let candidates = scene.actionRules.filter {
+                $0.enabled && $0.control == control && $0.gesture == gesture
+            }
+            if let foregroundBundleID,
+               let scoped = candidates
+                .filter({ $0.scope == .application(bundleIdentifier: foregroundBundleID) })
+                .max(by: { $0.priority < $1.priority }) {
+                return scoped
+            }
+            return candidates.filter { $0.scope == .global }.max { $0.priority < $1.priority }
+        }
+
+        if let rule = pick(in: activeScene) {
+            return rule
+        }
+        if let fallbackScene, fallbackScene.id != activeScene.id {
+            return pick(in: fallbackScene)
+        }
+        return nil
+    }
+
+    /// Migrates legacy `actions.json` and single `lighting-animation.json` files losslessly.
+    public static func migrate(
+        legacyActions: ActionConfiguration?,
+        legacyAnimation: LightingAnimation?,
+        now: Date = Date()
+    ) throws -> YogoConfiguration {
+        let migratedRules: [GestureActionRule] = legacyActions?.mapping.rules.map { rule in
+            GestureActionRule(
+                id: rule.id,
+                control: rule.control,
+                gesture: .singlePress,
+                scope: rule.scope,
+                action: rule.action,
+                priority: rule.priority,
+                enabled: rule.enabled
+            )
+        } ?? []
+
+        let animations: [SavedLightingAnimation] = legacyAnimation.map {
+            [SavedLightingAnimation(animation: $0, updatedAt: now)]
+        } ?? []
+
+        let defaultScene = SceneProfile(
+            id: Self.defaultSceneID,
+            name: "默认场景",
+            actionRules: migratedRules
+        )
+
+        return try YogoConfiguration(
+            preferences: AppPreferences(),
+            triggers: legacyActions?.triggers ?? [],
+            animations: animations,
+            scenes: [defaultScene],
+            defaultSceneID: Self.defaultSceneID
+        )
+    }
+}
+
+public struct YogoConfigurationStore: Sendable {
+    public let fileURL: URL
+
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    public func load() throws -> YogoConfiguration? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(YogoConfiguration.self, from: Data(contentsOf: fileURL))
+    }
+
+    public func save(_ configuration: YogoConfiguration) throws {
+        let directory = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(configuration).write(to: fileURL, options: .atomic)
+    }
+
+    /// Loads the unified config file; if missing, migrates any legacy files without deleting
+    /// them. If the unified file is corrupted, backs it up before returning defaults.
+    public func loadOrMigrate(
+        legacyActionsURL: URL? = nil,
+        legacyAnimationURL: URL? = nil,
+        now: Date = Date()
+    ) throws -> (configuration: YogoConfiguration, backedUpCorruptFile: URL?) {
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            do {
+                if let loaded = try load() {
+                    return (loaded, nil)
+                }
+            } catch {
+                let backupURL = try backupCorruptFile(now: now)
+                let fallback = YogoConfiguration.defaultConfiguration()
+                try save(fallback)
+                return (fallback, backupURL)
+            }
+        }
+
+        let decoder = JSONDecoder()
+        let legacyActions: ActionConfiguration? = legacyActionsURL.flatMap { url in
+            guard FileManager.default.fileExists(atPath: url.path),
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return try? decoder.decode(ActionConfiguration.self, from: data)
+        }
+        let legacyAnimation: LightingAnimation? = legacyAnimationURL.flatMap { url in
+            guard FileManager.default.fileExists(atPath: url.path),
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return try? decoder.decode(LightingAnimation.self, from: data)
+        }
+
+        let migrated = try YogoConfiguration.migrate(
+            legacyActions: legacyActions,
+            legacyAnimation: legacyAnimation,
+            now: now
+        )
+        return (migrated, nil)
+    }
+
+    private func backupCorruptFile(now: Date) throws -> URL {
+        let stamp = Int64(now.timeIntervalSince1970)
+        let baseName = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension.isEmpty ? "json" : fileURL.pathExtension
+        let directory = fileURL.deletingLastPathComponent()
+        var candidate = directory.appendingPathComponent("\(baseName).corrupt-\(stamp).\(ext)")
+        var suffix = 1
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(baseName).corrupt-\(stamp)-\(suffix).\(ext)")
+            suffix += 1
+        }
+        try FileManager.default.moveItem(at: fileURL, to: candidate)
+        return candidate
+    }
+}

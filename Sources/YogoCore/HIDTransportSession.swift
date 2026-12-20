@@ -1,0 +1,354 @@
+import Foundation
+
+public struct HIDDeviceIdentity: Codable, Equatable, Sendable {
+    public let transport: YogoTransport
+    public let vendorID: Int
+    public let productID: Int
+    public let firmwareVersion: String
+    public let serialNumber: String?
+    public let locationID: Int?
+
+    public init(
+        transport: YogoTransport,
+        vendorID: Int,
+        productID: Int,
+        firmwareVersion: String,
+        serialNumber: String? = nil,
+        locationID: Int? = nil
+    ) {
+        self.transport = transport
+        self.vendorID = vendorID
+        self.productID = productID
+        self.firmwareVersion = firmwareVersion
+        self.serialNumber = serialNumber.flatMap { $0.isEmpty ? nil : $0 }
+        self.locationID = locationID
+    }
+}
+
+/// Wire-compatible recovery snapshot schema matching legacy `PreviewRecovery`.
+public struct SessionRecoveryRecord: Codable, Equatable, Sendable {
+    private let recordedTransport: YogoTransport?
+    public var transport: YogoTransport { recordedTransport ?? .wired }
+    public let vendorID: Int
+    public let productID: Int
+    public let firmwareVersion: String
+    public let serialNumber: String?
+    public let locationID: Int?
+    public let original: [UInt8]
+    public var pixelsStarted: Bool
+    public var keysStarted: Bool
+
+    public init(identity: HIDDeviceIdentity, original: [UInt8], pixelsStarted: Bool = false, keysStarted: Bool = false) {
+        self.recordedTransport = identity.transport
+        self.vendorID = identity.vendorID
+        self.productID = identity.productID
+        self.firmwareVersion = identity.firmwareVersion
+        self.serialNumber = identity.serialNumber
+        self.locationID = identity.locationID
+        self.original = original
+        self.pixelsStarted = pixelsStarted
+        self.keysStarted = keysStarted
+    }
+
+    public func matches(identity: HIDDeviceIdentity) -> Bool {
+        guard transport == identity.transport,
+              vendorID == identity.vendorID,
+              productID == identity.productID,
+              firmwareVersion == identity.firmwareVersion else {
+            return false
+        }
+        if let serialNumber {
+            return serialNumber == identity.serialNumber
+        }
+        return locationID != nil && locationID == identity.locationID
+    }
+}
+
+public enum LightingSessionError: Error, LocalizedError, Equatable, Sendable {
+    case unavailable(YogoTransport)
+    case timeout(UInt8)
+    case rejected(command: UInt8, status: UInt8)
+    case mismatchedDevice
+    case externalConfigurationChanged
+    case restorationFailed
+    case recoveryRequired(String)
+    case recoveryPending
+    case recoveryDeviceMismatch
+    case invalidRecovery
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable(let transport): "未发现 \(transport.label) 接口"
+        case .timeout(let command): String(format: "HID 指令 0x%02X 未收到回包", command)
+        case .rejected(let command, let status): String(format: "指令 0x%02X 被拒绝，状态 0x%02X", command, status)
+        case .mismatchedDevice: "设备返回的 VID/PID 与所选设备不匹配"
+        case .externalConfigurationChanged: "检测到其他配置变化，未覆盖当前键盘设置"
+        case .restorationFailed: "未能验证原始灯效配置恢复"
+        case .recoveryRequired(let detail): "灯效会话清理失败：\(detail)"
+        case .recoveryPending: "存在未恢复的灯效会话，请先恢复原始配置"
+        case .recoveryDeviceMismatch: "连接设备与待恢复快照不匹配"
+        case .invalidRecovery: "恢复快照格式无效"
+        }
+    }
+}
+
+public protocol RecoveryStore: AnyObject {
+    func load() throws -> SessionRecoveryRecord?
+    func save(_ record: SessionRecoveryRecord) throws
+    func clear() throws
+}
+
+/// Abstract vendor HID transport session enabling deterministic offline state-machine tests.
+public protocol HIDTransportSession: AnyObject {
+    var transport: YogoTransport { get }
+    var isRemoved: Bool { get }
+    func open() throws
+    func close()
+    func deviceIdentity(info: YogoDeviceInfo) -> HIDDeviceIdentity
+    @discardableResult
+    func request(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8]
+    func read(command: UInt8, count: Int) throws -> [UInt8]
+}
+
+public extension HIDTransportSession {
+    @discardableResult
+    func request(command: UInt8) throws -> [UInt8] {
+        try request(command: command, offset: 0, length: 0, payload: [])
+    }
+}
+
+/// Long-lived lighting session state machine. Captures the hardware configuration
+/// snapshot once on `idle -> active`, suppresses duplicate static channel writes,
+/// keeps the vendor session alive every 2 seconds, and writes `0x15` at most once
+/// during `endAndRestore()` only if the firmware changed known mode bytes.
+public final class LightingSessionStateMachine {
+    private let session: HIDTransportSession
+    private let recoveryStore: RecoveryStore
+    private let sleepInterval: TimeInterval
+    private let maxRestorePolls: Int
+    private let sleepAction: (TimeInterval) -> Void
+
+    private var activeRecovery: SessionRecoveryRecord?
+    private var sessionOpened = false
+    private var lastPixelsPayload: [UInt8]?
+    private var lastKeysPayload: [UInt8]?
+    private var lastKeepaliveTime: TimeInterval?
+
+    public var isActive: Bool { activeRecovery != nil }
+    public var hasOpenSession: Bool { sessionOpened }
+
+    public init(
+        session: HIDTransportSession,
+        recoveryStore: RecoveryStore,
+        sleepInterval: TimeInterval = 0.1,
+        maxRestorePolls: Int = 15,
+        sleepAction: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) {
+        self.session = session
+        self.recoveryStore = recoveryStore
+        self.sleepInterval = sleepInterval
+        self.maxRestorePolls = max(1, maxRestorePolls)
+        self.sleepAction = sleepAction
+    }
+
+    public func beginIfNeeded(now: TimeInterval = 0) throws {
+        guard activeRecovery == nil else { return }
+        guard try recoveryStore.load() == nil else {
+            throw LightingSessionError.recoveryPending
+        }
+        try session.open()
+        sessionOpened = true
+        do {
+            try session.request(command: 0x10)
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.matchesKeyboard(on: session.transport) else {
+                throw LightingSessionError.mismatchedDevice
+            }
+            let identity = session.deviceIdentity(info: info)
+            guard identity.serialNumber != nil || identity.locationID != nil else {
+                throw LightingSessionError.recoveryDeviceMismatch
+            }
+            let original = try session.read(command: 0x14, count: session.transport.configurationSize)
+            let record = SessionRecoveryRecord(identity: identity, original: original)
+            try recoveryStore.save(record)
+            activeRecovery = record
+            lastPixelsPayload = nil
+            lastKeysPayload = nil
+            lastKeepaliveTime = now
+        } catch {
+            _ = try? session.request(command: 0x11)
+            session.close()
+            sessionOpened = false
+            throw error
+        }
+    }
+
+    /// Applies a composed frame. Returns `true` if any channel payload was transmitted.
+    /// Shrinking active channels safely ends and restores the previous session before
+    /// starting the narrower channel set, avoiding unverified mid-stream `0x15` writes.
+    @discardableResult
+    public func apply(frame: LightingFrame, now: TimeInterval = 0) throws -> Bool {
+        if let current = activeRecovery {
+            let droppingPixels = current.pixelsStarted && frame.pixels == nil
+            let droppingKeys = current.keysStarted && frame.keys == nil
+            if droppingPixels || droppingKeys {
+                try endAndRestore()
+            }
+        }
+
+        try beginIfNeeded(now: now)
+        guard !session.isRemoved else {
+            throw LightingSessionError.unavailable(session.transport)
+        }
+        guard var recovery = activeRecovery else {
+            throw LightingSessionError.unavailable(session.transport)
+        }
+
+        var transmitted = false
+        if let pixels = frame.pixelPayload, pixels != lastPixelsPayload {
+            if !recovery.pixelsStarted {
+                recovery.pixelsStarted = true
+                try recoveryStore.save(recovery)
+                activeRecovery = recovery
+            }
+            try send(command: 0x3C, payload: pixels)
+            lastPixelsPayload = pixels
+            transmitted = true
+        }
+        if let keys = frame.keyPayload, keys != lastKeysPayload {
+            if !recovery.keysStarted {
+                recovery.keysStarted = true
+                try recoveryStore.save(recovery)
+                activeRecovery = recovery
+            }
+            try send(command: 0x2E, payload: keys)
+            lastKeysPayload = keys
+            transmitted = true
+        }
+        return transmitted
+    }
+
+    public func sendKeepaliveIfNeeded(now: TimeInterval, interval: TimeInterval = 2.0) throws {
+        guard isActive else { return }
+        guard !session.isRemoved else {
+            throw LightingSessionError.unavailable(session.transport)
+        }
+        if let last = lastKeepaliveTime, now - last < interval {
+            return
+        }
+        try session.request(command: 0x10)
+        lastKeepaliveTime = now
+    }
+
+    /// Stops active streams, restores hardware configuration if firmware altered
+    /// known mode bytes, verifies exact byte equality, and clears recovery state.
+    public func endAndRestore() throws {
+        guard let recovery = activeRecovery else {
+            if sessionOpened {
+                _ = try? session.request(command: 0x11)
+                session.close()
+                sessionOpened = false
+            }
+            return
+        }
+        defer {
+            _ = try? session.request(command: 0x11)
+            session.close()
+            sessionOpened = false
+            activeRecovery = nil
+            lastPixelsPayload = nil
+            lastKeysPayload = nil
+            lastKeepaliveTime = nil
+        }
+
+        try finish(recovery: recovery)
+        try recoveryStore.clear()
+    }
+
+    /// Recovers a persisted session left by an earlier crash or forced exit.
+    public func recoverPending() throws -> SessionRecoveryRecord? {
+        guard let recovery = try recoveryStore.load() else { return nil }
+        try session.open()
+        sessionOpened = true
+        defer {
+            _ = try? session.request(command: 0x11)
+            session.close()
+            sessionOpened = false
+        }
+        try session.request(command: 0x10)
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        let identity = session.deviceIdentity(info: info)
+        guard recovery.matches(identity: identity) else {
+            throw LightingSessionError.recoveryDeviceMismatch
+        }
+        try finish(recovery: recovery)
+        try recoveryStore.clear()
+        return recovery
+    }
+
+    /// Drops the in-memory handle after a disconnect while intentionally keeping the
+    /// persisted recovery record on disk so reconnection can restore safely.
+    public func handleDisconnect() {
+        if sessionOpened {
+            session.close()
+            sessionOpened = false
+        }
+        activeRecovery = nil
+        lastPixelsPayload = nil
+        lastKeysPayload = nil
+        lastKeepaliveTime = nil
+    }
+
+    private func finish(recovery: SessionRecoveryRecord) throws {
+        var cleanupErrors: [String] = []
+        if recovery.keysStarted {
+            do { try session.request(command: 0x2F) }
+            catch { cleanupErrors.append(error.localizedDescription) }
+        }
+        if recovery.pixelsStarted {
+            do { try session.request(command: 0x3D) }
+            catch { cleanupErrors.append(error.localizedDescription) }
+        }
+        do {
+            try restore(original: recovery.original, keysStarted: recovery.keysStarted, pixelsStarted: recovery.pixelsStarted)
+        } catch {
+            cleanupErrors.append(error.localizedDescription)
+        }
+        if !cleanupErrors.isEmpty {
+            throw LightingSessionError.recoveryRequired(cleanupErrors.joined(separator: "；"))
+        }
+    }
+
+    private func send(command: UInt8, payload: [UInt8]) throws {
+        for offset in stride(from: 0, to: payload.count, by: session.transport.payloadCapacity) {
+            let chunk = Array(payload[offset..<min(payload.count, offset + session.transport.payloadCapacity)])
+            try session.request(command: command, offset: offset, length: chunk.count, payload: chunk)
+        }
+    }
+
+    private func restore(original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {
+        let current = try session.read(command: 0x14, count: original.count)
+        guard current != original else { return }
+        guard LightingConfigurationRestore.permitsRestore(
+            original: original,
+            current: current,
+            keysStarted: keysStarted,
+            pixelsStarted: pixelsStarted
+        ) else {
+            throw LightingSessionError.externalConfigurationChanged
+        }
+        try send(command: 0x15, payload: original)
+        if session.transport == .wired {
+            try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+        }
+        for attempt in 0..<maxRestorePolls {
+            if try session.read(command: 0x14, count: original.count) == original {
+                return
+            }
+            if attempt + 1 < maxRestorePolls {
+                sleepAction(sleepInterval)
+            }
+        }
+        throw LightingSessionError.restorationFailed
+    }
+}
