@@ -1,0 +1,1349 @@
+import Foundation
+import YogoCore
+
+public enum LightingContent: Equatable, Sendable {
+    case staticFrame(LightingFrame)
+    case animation(LightingAnimation, framesPerSecond: Double = 3.0)
+}
+
+public struct EngineLayerSpec: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let priority: LightingLayerPriority
+    public let content: LightingContent
+    public let expiresAt: Date?
+    public let startedAt: Date
+
+    public init(
+        id: String,
+        priority: LightingLayerPriority,
+        content: LightingContent,
+        expiresAt: Date? = nil,
+        startedAt: Date = Date()
+    ) {
+        self.id = id
+        self.priority = priority
+        self.content = content
+        self.expiresAt = expiresAt
+        self.startedAt = startedAt
+    }
+}
+
+public enum LightingEnginePhase: String, Equatable, Sendable {
+    case idle
+    case active
+    case recoveryPending
+    case suspendedForSleep
+    case error
+}
+
+public struct LightingEngineStatus: Equatable, Sendable {
+    public var phase: LightingEnginePhase
+    public var selectedTransport: YogoTransport
+    public var availableTransports: [YogoTransport]
+    public var policy: LightingDisturbancePolicy
+    public var activePixelLayerID: String?
+    public var activeKeyLayerID: String?
+    public var layerCount: Int
+    public var activeLayerIDs: [String]
+    public var hasPendingRecovery: Bool
+    public var pendingRecoveryTransport: YogoTransport?
+    public var isSessionOpen: Bool
+    public var lastErrorMessage: String?
+    public var lastUpdatedAt: Date
+
+    public init(
+        phase: LightingEnginePhase,
+        selectedTransport: YogoTransport,
+        availableTransports: [YogoTransport],
+        policy: LightingDisturbancePolicy,
+        activePixelLayerID: String? = nil,
+        activeKeyLayerID: String? = nil,
+        layerCount: Int = 0,
+        activeLayerIDs: [String] = [],
+        hasPendingRecovery: Bool = false,
+        pendingRecoveryTransport: YogoTransport? = nil,
+        isSessionOpen: Bool = false,
+        lastErrorMessage: String? = nil,
+        lastUpdatedAt: Date = Date()
+    ) {
+        self.phase = phase
+        self.selectedTransport = selectedTransport
+        self.availableTransports = availableTransports
+        self.policy = policy
+        self.activePixelLayerID = activePixelLayerID
+        self.activeKeyLayerID = activeKeyLayerID
+        self.layerCount = layerCount
+        self.activeLayerIDs = activeLayerIDs
+        self.hasPendingRecovery = hasPendingRecovery
+        self.pendingRecoveryTransport = pendingRecoveryTransport
+        self.isSessionOpen = isSessionOpen
+        self.lastErrorMessage = lastErrorMessage
+        self.lastUpdatedAt = lastUpdatedAt
+    }
+}
+
+public typealias HIDSessionFactory = @Sendable (YogoTransport) -> sending any HIDTransportSession
+
+public actor LightingEngine {
+    public static let defaultSessionFactory: HIDSessionFactory = { HIDSession(transport: $0) }
+
+    private struct LayerEntry {
+        var spec: EngineLayerSpec
+        var revision: UInt64
+    }
+
+    private enum RecoveryInspection {
+        case none
+        case pending(SessionRecoveryRecord)
+        case corrupt(Error)
+    }
+
+    private let transportMonitor: any DeviceTransportMonitoring
+    private let recoveryStore: any RecoveryStore
+    private let deviceLock: any DeviceLocking
+    private let lifecycleObserver: any SystemLifecycleObserving
+    private let diagnosticsLog: YogoDiagnosticsLog
+    private let sessionFactory: HIDSessionFactory
+    private let nowProvider: @Sendable () -> Date
+    private let uptimeProvider: @Sendable () -> TimeInterval
+    private let sleepClock: @Sendable (TimeInterval) async throws -> Void
+
+    private var selectedTransport: YogoTransport
+    private var currentPolicy: LightingDisturbancePolicy
+    private var availableTransports: [YogoTransport] = []
+
+    private var layerEntries: [String: LayerEntry] = [:]
+    private var nextRevision: UInt64 = 0
+
+    private var activeMachine: LightingSessionStateMachine?
+    private var activeTransport: YogoTransport?
+    private var lockToken: (any DeviceLockToken)?
+    private var lastKeepaliveUptime: TimeInterval?
+    private var lastAppliedHasPixels = false
+    private var lastAppliedHasKeys = false
+
+    private var phase: LightingEnginePhase = .idle
+    private var activePixelLayerID: String?
+    private var activeKeyLayerID: String?
+    private var hasPendingRecovery = false
+    private var pendingRecoveryTransport: YogoTransport?
+    private var lastErrorMessage: String?
+    private var monitorStartErrorMessage: String?
+    private var isCorruptRecoveryError = false
+
+    private var isStarted = false
+    private var suspendedForSleep = false
+    private var isTerminating = false
+    private var startupRecoveryAttempted = false
+
+    private var transportEventsTask: Task<Void, Never>?
+    private var schedulerTask: Task<Void, Never>?
+    private var scheduleGeneration: UInt64 = 0
+
+    private var statusContinuations: [UUID: AsyncStream<LightingEngineStatus>.Continuation] = [:]
+    private var lastStatus: LightingEngineStatus
+
+    #if canImport(AppKit)
+    public init(
+        initialTransport: YogoTransport = .wireless,
+        initialPolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
+        transportMonitor: any DeviceTransportMonitoring,
+        recoveryStore: sending any RecoveryStore = FileRecoveryStore(),
+        deviceLock: any DeviceLocking = FileDeviceOperationLock(),
+        lifecycleObserver: any SystemLifecycleObserving = AppKitSystemLifecycleObserver(),
+        diagnosticsLog: YogoDiagnosticsLog = .shared,
+        sessionFactory: @escaping HIDSessionFactory = LightingEngine.defaultSessionFactory,
+        nowProvider: @escaping @Sendable () -> Date = { Date() },
+        uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.selectedTransport = initialTransport
+        self.currentPolicy = initialPolicy
+        self.transportMonitor = transportMonitor
+        self.recoveryStore = recoveryStore
+        self.deviceLock = deviceLock
+        self.lifecycleObserver = lifecycleObserver
+        self.diagnosticsLog = diagnosticsLog
+        self.sessionFactory = sessionFactory
+        self.nowProvider = nowProvider
+        self.uptimeProvider = uptimeProvider
+        self.sleepClock = sleepClock
+        self.lastStatus = LightingEngineStatus(
+            phase: .idle,
+            selectedTransport: initialTransport,
+            availableTransports: [],
+            policy: initialPolicy,
+            lastUpdatedAt: nowProvider()
+        )
+    }
+    #else
+    public init(
+        initialTransport: YogoTransport = .wireless,
+        initialPolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
+        transportMonitor: any DeviceTransportMonitoring,
+        recoveryStore: sending any RecoveryStore = FileRecoveryStore(),
+        deviceLock: any DeviceLocking = FileDeviceOperationLock(),
+        lifecycleObserver: any SystemLifecycleObserving,
+        diagnosticsLog: YogoDiagnosticsLog = .shared,
+        sessionFactory: @escaping HIDSessionFactory = LightingEngine.defaultSessionFactory,
+        nowProvider: @escaping @Sendable () -> Date = { Date() },
+        uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.selectedTransport = initialTransport
+        self.currentPolicy = initialPolicy
+        self.transportMonitor = transportMonitor
+        self.recoveryStore = recoveryStore
+        self.deviceLock = deviceLock
+        self.lifecycleObserver = lifecycleObserver
+        self.diagnosticsLog = diagnosticsLog
+        self.sessionFactory = sessionFactory
+        self.nowProvider = nowProvider
+        self.uptimeProvider = uptimeProvider
+        self.sleepClock = sleepClock
+        self.lastStatus = LightingEngineStatus(
+            phase: .idle,
+            selectedTransport: initialTransport,
+            availableTransports: [],
+            policy: initialPolicy,
+            lastUpdatedAt: nowProvider()
+        )
+    }
+    #endif
+
+    public func start() async {
+        guard !isStarted else { return }
+        isStarted = true
+        isTerminating = false
+        suspendedForSleep = false
+        startupRecoveryAttempted = false
+        monitorStartErrorMessage = nil
+        isCorruptRecoveryError = false
+
+        availableTransports = transportMonitor.currentTransports
+
+        var monitorError: Error?
+        do {
+            try transportMonitor.start()
+        } catch {
+            monitorError = error
+        }
+        availableTransports = transportMonitor.currentTransports
+
+        lifecycleObserver.start { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .willSleep, .willTerminate:
+                let semaphore = DispatchSemaphore(value: 0)
+                Task.detached {
+                    await self.handleLifecycleEvent(event)
+                    semaphore.signal()
+                }
+                _ = semaphore.wait(timeout: .now() + 4.0)
+            case .didWake:
+                Task.detached {
+                    await self.handleLifecycleEvent(event)
+                }
+            }
+        }
+
+        let stream = transportMonitor.events()
+        transportEventsTask = Task { [weak self] in
+            for await event in stream {
+                guard let self else { break }
+                await self.handleTransportEvent(event)
+            }
+        }
+
+        if let monitorError {
+            monitorStartErrorMessage = monitorError.localizedDescription
+            phase = .error
+            lastErrorMessage = monitorStartErrorMessage
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "设备热插拔监听启动失败: \(monitorError.localizedDescription)",
+                category: .hid,
+                level: .error,
+                timestamp: nowProvider()
+            )
+        }
+
+        switch inspectRecoveryStore() {
+        case .corrupt(let error):
+            startupRecoveryAttempted = true
+            isCorruptRecoveryError = true
+            phase = .error
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            lastErrorMessage = error.localizedDescription
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "启动检测到损坏的灯效恢复快照: \(error.localizedDescription)",
+                category: .lighting,
+                level: .error,
+                timestamp: nowProvider()
+            )
+
+        case .pending(let record):
+            isCorruptRecoveryError = false
+            hasPendingRecovery = true
+            pendingRecoveryTransport = record.transport
+            phase = .recoveryPending
+            emitStatus(at: nowProvider())
+            if availableTransports.contains(record.transport) {
+                startupRecoveryAttempted = true
+                do {
+                    _ = try await recoverPending()
+                } catch {
+                    // recoverPending already updates phase, lastErrorMessage, and diagnosticsLog.
+                }
+            }
+
+        case .none:
+            startupRecoveryAttempted = true
+            isCorruptRecoveryError = false
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            if monitorError == nil {
+                await reconcile()
+            }
+        }
+    }
+
+    public func stop() async {
+        guard isStarted || activeMachine != nil else { return }
+
+        cancelScheduler()
+        transportEventsTask?.cancel()
+        transportEventsTask = nil
+
+        lifecycleObserver.stop()
+        transportMonitor.stop()
+
+        var restoreError: Error?
+        if let machine = activeMachine {
+            do {
+                try machine.endAndRestore()
+            } catch {
+                machine.handleDisconnect()
+                restoreError = error
+            }
+            resetActiveSessionState()
+        }
+
+        isStarted = false
+        suspendedForSleep = false
+        isTerminating = false
+        monitorStartErrorMessage = nil
+        isCorruptRecoveryError = false
+
+        if let restoreError {
+            updateStateAfterSessionFailure(error: restoreError)
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "停止引擎时恢复灯效配置失败: \(restoreError.localizedDescription)",
+                category: .lighting,
+                level: .error,
+                timestamp: nowProvider()
+            )
+        } else {
+            switch inspectRecoveryStore() {
+            case .pending(let record):
+                hasPendingRecovery = true
+                pendingRecoveryTransport = record.transport
+                phase = .recoveryPending
+            case .corrupt(let error):
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                phase = .error
+                lastErrorMessage = error.localizedDescription
+            case .none:
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                phase = .idle
+                lastErrorMessage = nil
+            }
+            emitStatus(at: nowProvider())
+        }
+    }
+
+    public func status() -> LightingEngineStatus {
+        lastStatus
+    }
+
+    public func statusStream() -> AsyncStream<LightingEngineStatus> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            statusContinuations[id] = continuation
+            continuation.yield(lastStatus)
+            continuation.onTermination = { [weak self] _ in
+                Task {
+                    await self?.removeStatusContinuation(id)
+                }
+            }
+        }
+    }
+
+    public func setPolicy(_ policy: LightingDisturbancePolicy) async {
+        guard currentPolicy != policy else { return }
+        currentPolicy = policy
+        await reconcile()
+    }
+
+    public func setSelectedTransport(_ transport: YogoTransport) async {
+        guard selectedTransport != transport else { return }
+
+        if let machine = activeMachine, activeTransport != transport {
+            var restoreError: Error?
+            do {
+                try machine.endAndRestore()
+            } catch {
+                machine.handleDisconnect()
+                restoreError = error
+            }
+            resetActiveSessionState()
+
+            if let restoreError {
+                selectedTransport = transport
+                cancelScheduler()
+                updateStateAfterSessionFailure(error: restoreError)
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "切换接口前恢复原接口配置失败: \(restoreError.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: nowProvider()
+                )
+                return
+            }
+        }
+
+        selectedTransport = transport
+        await reconcile()
+    }
+
+    public func upsertLayer(_ layer: EngineLayerSpec) async {
+        nextRevision &+= 1
+        layerEntries[layer.id] = LayerEntry(spec: layer, revision: nextRevision)
+        await reconcile()
+    }
+
+    public func removeLayer(id: String) async {
+        layerEntries.removeValue(forKey: id)
+        await reconcile()
+    }
+
+    public func clearLayersAndRestore() async {
+        layerEntries.removeAll()
+        await reconcile()
+    }
+
+    @discardableResult
+    public func recoverPending() async throws -> SessionRecoveryRecord? {
+        guard activeMachine == nil else {
+            throw YogoHIDError.busy
+        }
+
+        let record: SessionRecoveryRecord?
+        do {
+            record = try recoveryStore.load()
+        } catch {
+            isCorruptRecoveryError = true
+            phase = .error
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            lastErrorMessage = error.localizedDescription
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "读取待恢复灯效记录失败: \(error.localizedDescription)",
+                category: .lighting,
+                level: .error,
+                timestamp: nowProvider()
+            )
+            throw error
+        }
+
+        guard let record else {
+            isCorruptRecoveryError = false
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            if let monitorMsg = monitorStartErrorMessage {
+                phase = .error
+                lastErrorMessage = monitorMsg
+            } else {
+                lastErrorMessage = nil
+                if phase == .recoveryPending || phase == .error {
+                    phase = .idle
+                }
+            }
+            if isStarted && !layerEntries.isEmpty && !suspendedForSleep && !isTerminating {
+                await reconcile()
+            } else {
+                emitStatus(at: nowProvider())
+            }
+            return nil
+        }
+
+        guard availableTransports.contains(record.transport) else {
+            let error = LightingSessionError.unavailable(record.transport)
+            hasPendingRecovery = true
+            pendingRecoveryTransport = record.transport
+            phase = .recoveryPending
+            lastErrorMessage = error.localizedDescription
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "待恢复接口尚未连接: \(error.localizedDescription)",
+                category: .lighting,
+                level: .notice,
+                timestamp: nowProvider()
+            )
+            throw error
+        }
+
+        do {
+            let recovered = try performRecovery(for: record.transport)
+            isCorruptRecoveryError = false
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            lastErrorMessage = monitorStartErrorMessage
+            await diagnosticsLog.log(
+                "已恢复待处理灯效配置（\(record.transport.label)）",
+                category: .lighting,
+                level: .info,
+                timestamp: nowProvider()
+            )
+            if isStarted && !suspendedForSleep && !isTerminating {
+                phase = monitorStartErrorMessage == nil ? .idle : .error
+                await reconcile()
+            } else {
+                if let monitorStartErrorMessage {
+                    phase = .error
+                    lastErrorMessage = monitorStartErrorMessage
+                } else {
+                    phase = suspendedForSleep ? .suspendedForSleep : .idle
+                }
+                emitStatus(at: nowProvider())
+            }
+            return recovered
+        } catch {
+            var overrideError: Error = error
+            switch inspectRecoveryStore() {
+            case .pending(let remaining):
+                hasPendingRecovery = true
+                pendingRecoveryTransport = remaining.transport
+                phase = .recoveryPending
+                lastErrorMessage = error.localizedDescription
+            case .corrupt(let loadError):
+                isCorruptRecoveryError = true
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                phase = .error
+                lastErrorMessage = loadError.localizedDescription
+                overrideError = loadError
+            case .none:
+                isCorruptRecoveryError = false
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                phase = .error
+                lastErrorMessage = error.localizedDescription
+            }
+            emitStatus(at: nowProvider())
+            await diagnosticsLog.log(
+                "恢复待处理灯效配置失败: \(overrideError.localizedDescription)",
+                category: .lighting,
+                level: .error,
+                timestamp: nowProvider()
+            )
+            throw overrideError
+        }
+    }
+
+    public func readReadOnlySnapshot(transport: YogoTransport) async throws -> YogoDeviceSnapshot {
+        guard activeMachine == nil else {
+            throw YogoHIDError.busy
+        }
+        return try performReadOnlySnapshot(transport: transport)
+    }
+
+    public func handleLifecycleEvent(_ event: SystemLifecycleEvent) async {
+        switch event {
+        case .willSleep:
+            suspendedForSleep = true
+            cancelScheduler()
+            var restoreError: Error?
+            if let machine = activeMachine {
+                do {
+                    try machine.endAndRestore()
+                } catch {
+                    machine.handleDisconnect()
+                    restoreError = error
+                }
+                resetActiveSessionState()
+            }
+
+            if let restoreError {
+                switch inspectRecoveryStore() {
+                case .pending(let record):
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                    lastErrorMessage = restoreError.localizedDescription
+                case .corrupt(let loadError):
+                    isCorruptRecoveryError = true
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .error
+                    lastErrorMessage = loadError.localizedDescription
+                case .none:
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .suspendedForSleep
+                    lastErrorMessage = restoreError.localizedDescription
+                }
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "系统休眠前恢复灯效失败: \(restoreError.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: nowProvider()
+                )
+            } else {
+                switch inspectRecoveryStore() {
+                case .pending(let record):
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                case .corrupt(let loadError):
+                    isCorruptRecoveryError = true
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .error
+                    lastErrorMessage = loadError.localizedDescription
+                case .none:
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .suspendedForSleep
+                    lastErrorMessage = nil
+                }
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "系统即将休眠，已暂停 HID 灯效会话",
+                    category: .app,
+                    level: .info,
+                    timestamp: nowProvider()
+                )
+            }
+
+        case .didWake:
+            suspendedForSleep = false
+            availableTransports = transportMonitor.currentTransports
+            pruneExpiredLayers(at: nowProvider())
+
+            switch inspectRecoveryStore() {
+            case .corrupt(let error):
+                isCorruptRecoveryError = true
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                phase = .error
+                lastErrorMessage = error.localizedDescription
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "系统唤醒后发现损坏的恢复记录: \(error.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: nowProvider()
+                )
+                return
+
+            case .pending(let record):
+                isCorruptRecoveryError = false
+                hasPendingRecovery = true
+                pendingRecoveryTransport = record.transport
+                phase = .recoveryPending
+                emitStatus(at: nowProvider())
+                if availableTransports.contains(record.transport) {
+                    do {
+                        _ = try await recoverPending()
+                    } catch {
+                        // Error status already updated by recoverPending.
+                    }
+                }
+                return
+
+            case .none:
+                if isCorruptRecoveryError || hasPendingRecovery {
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        lastErrorMessage = nil
+                        if phase == .suspendedForSleep || phase == .recoveryPending || phase == .error {
+                            phase = .idle
+                        }
+                    }
+                } else if let monitorStartErrorMessage {
+                    phase = .error
+                    lastErrorMessage = monitorStartErrorMessage
+                } else if phase == .suspendedForSleep || phase == .recoveryPending {
+                    phase = .idle
+                }
+            }
+
+            await diagnosticsLog.log(
+                "系统已唤醒，恢复引擎调度",
+                category: .app,
+                level: .info,
+                timestamp: nowProvider()
+            )
+            await reconcile()
+
+        case .willTerminate:
+            isTerminating = true
+            cancelScheduler()
+            var restoreError: Error?
+            if let machine = activeMachine {
+                do {
+                    try machine.endAndRestore()
+                } catch {
+                    machine.handleDisconnect()
+                    restoreError = error
+                }
+                resetActiveSessionState()
+            }
+
+            if let restoreError {
+                updateStateAfterSessionFailure(error: restoreError)
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "应用退出前恢复灯效失败: \(restoreError.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: nowProvider()
+                )
+            } else {
+                switch inspectRecoveryStore() {
+                case .pending(let record):
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                case .corrupt(let loadError):
+                    isCorruptRecoveryError = true
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .error
+                    lastErrorMessage = loadError.localizedDescription
+                case .none:
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        phase = .idle
+                    }
+                }
+                emitStatus(at: nowProvider())
+            }
+        }
+    }
+
+    public func handleTransportEvent(_ event: TransportEvent) async {
+        switch event {
+        case .initial(let transports):
+            availableTransports = transports
+            if !startupRecoveryAttempted {
+                startupRecoveryAttempted = true
+                switch inspectRecoveryStore() {
+                case .corrupt(let error):
+                    isCorruptRecoveryError = true
+                    phase = .error
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    lastErrorMessage = error.localizedDescription
+                    emitStatus(at: nowProvider())
+                    await diagnosticsLog.log(
+                        "初始化设备枚举时发现损坏的恢复记录: \(error.localizedDescription)",
+                        category: .lighting,
+                        level: .error,
+                        timestamp: nowProvider()
+                    )
+                    return
+
+                case .pending(let record):
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                    emitStatus(at: nowProvider())
+                    if transports.contains(record.transport) {
+                        do {
+                            _ = try await recoverPending()
+                        } catch {
+                            // Error status already updated by recoverPending.
+                        }
+                    }
+                    return
+
+                case .none:
+                    break
+                }
+            }
+            await reconcile()
+
+        case .connected(let transport, available: let available):
+            availableTransports = available
+            await diagnosticsLog.log(
+                "检测到设备接入：\(transport.label)",
+                category: .hid,
+                level: .info,
+                timestamp: nowProvider()
+            )
+
+            switch inspectRecoveryStore() {
+            case .corrupt(let error):
+                isCorruptRecoveryError = true
+                phase = .error
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                lastErrorMessage = error.localizedDescription
+                emitStatus(at: nowProvider())
+                await diagnosticsLog.log(
+                    "设备接入时发现损坏的恢复记录: \(error.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: nowProvider()
+                )
+                return
+
+            case .pending(let record):
+                isCorruptRecoveryError = false
+                if activeMachine == nil {
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                    emitStatus(at: nowProvider())
+                    if record.transport == transport && !suspendedForSleep && !isTerminating {
+                        do {
+                            _ = try await recoverPending()
+                        } catch {
+                            // Error status already updated by recoverPending.
+                        }
+                    }
+                    return
+                }
+
+            case .none:
+                if hasPendingRecovery || isCorruptRecoveryError {
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    isCorruptRecoveryError = false
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        lastErrorMessage = nil
+                        if phase == .recoveryPending || phase == .error {
+                            phase = .idle
+                        }
+                    }
+                } else if phase == .recoveryPending {
+                    phase = .idle
+                }
+            }
+
+            if transport == selectedTransport || (activeMachine == nil && availableTransports.contains(selectedTransport)) {
+                await reconcile()
+            } else {
+                emitStatus(at: nowProvider())
+            }
+
+        case .disconnected(let transport, available: let available):
+            availableTransports = available
+            await diagnosticsLog.log(
+                "检测到设备断开：\(transport.label)",
+                category: .hid,
+                level: .notice,
+                timestamp: nowProvider()
+            )
+
+            if let machine = activeMachine, activeTransport == transport {
+                machine.handleDisconnect()
+                resetActiveSessionState()
+                cancelScheduler()
+
+                switch inspectRecoveryStore() {
+                case .pending(let record):
+                    hasPendingRecovery = true
+                    pendingRecoveryTransport = record.transport
+                    phase = .recoveryPending
+                    lastErrorMessage = LightingSessionError.unavailable(transport).localizedDescription
+                case .corrupt(let error):
+                    isCorruptRecoveryError = true
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    phase = .error
+                    lastErrorMessage = error.localizedDescription
+                case .none:
+                    isCorruptRecoveryError = false
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        phase = .idle
+                    }
+                }
+                scheduleExpiryOnlyIfNeeded(now: nowProvider())
+                emitStatus(at: nowProvider())
+            } else {
+                emitStatus(at: nowProvider())
+            }
+        }
+    }
+
+    // MARK: - Private Reconciliation & Scheduling
+
+    private func reconcile() async {
+        let now = nowProvider()
+        let uptime = uptimeProvider()
+
+        pruneExpiredLayers(at: now)
+
+        var stack = LightingLayerStack(policy: currentPolicy)
+        let ordered = layerEntries.values.sorted { $0.revision < $1.revision }
+        for entry in ordered {
+            let frame: LightingFrame?
+            switch entry.spec.content {
+            case .staticFrame(let staticFrame):
+                frame = staticFrame
+            case .animation(let animation, _):
+                let elapsed = max(0, now.timeIntervalSince(entry.spec.startedAt))
+                frame = try? animation.frame(at: elapsed)
+            }
+            if let frame {
+                stack.upsert(LightingLayer(
+                    id: entry.spec.id,
+                    priority: entry.spec.priority,
+                    frame: frame,
+                    expiresAt: entry.spec.expiresAt
+                ))
+            }
+        }
+
+        let composite = stack.composite(at: now)
+        activePixelLayerID = composite.activePixelLayerID
+        activeKeyLayerID = composite.activeKeyLayerID
+
+        switch inspectRecoveryStore() {
+        case .corrupt(let error):
+            let shouldLog = phase != .error || lastErrorMessage != error.localizedDescription
+            cancelScheduler()
+            isCorruptRecoveryError = true
+            phase = .error
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            lastErrorMessage = error.localizedDescription
+            emitStatus(at: now)
+            if shouldLog {
+                await diagnosticsLog.log(
+                    "恢复快照格式无效，已阻塞灯效会话: \(error.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: now
+                )
+            }
+            return
+
+        case .none:
+            if hasPendingRecovery || isCorruptRecoveryError {
+                hasPendingRecovery = false
+                pendingRecoveryTransport = nil
+                isCorruptRecoveryError = false
+                if let monitorStartErrorMessage {
+                    phase = .error
+                    lastErrorMessage = monitorStartErrorMessage
+                } else {
+                    lastErrorMessage = nil
+                    if phase == .recoveryPending || phase == .error {
+                        phase = .idle
+                    }
+                }
+            }
+
+        case .pending(let record):
+            isCorruptRecoveryError = false
+            if activeMachine == nil {
+                cancelScheduler()
+                hasPendingRecovery = true
+                pendingRecoveryTransport = record.transport
+                phase = .recoveryPending
+                emitStatus(at: now)
+                return
+            }
+        }
+
+        guard let frame = composite.frame else {
+            cancelScheduler()
+            if let machine = activeMachine {
+                var restoreError: Error?
+                do {
+                    try machine.endAndRestore()
+                } catch {
+                    machine.handleDisconnect()
+                    restoreError = error
+                }
+                resetActiveSessionState()
+
+                if let restoreError {
+                    updateStateAfterSessionFailure(error: restoreError)
+                    emitStatus(at: now)
+                    await diagnosticsLog.log(
+                        "空闲恢复硬件配置失败: \(restoreError.localizedDescription)",
+                        category: .lighting,
+                        level: .error,
+                        timestamp: now
+                    )
+                    return
+                }
+            }
+
+            if let monitorStartErrorMessage {
+                phase = .error
+                lastErrorMessage = monitorStartErrorMessage
+            } else if suspendedForSleep {
+                phase = .suspendedForSleep
+            } else {
+                phase = .idle
+                lastErrorMessage = nil
+            }
+            emitStatus(at: now)
+            return
+        }
+
+        if suspendedForSleep || isTerminating {
+            cancelScheduler()
+            if suspendedForSleep {
+                phase = .suspendedForSleep
+            }
+            emitStatus(at: now)
+            return
+        }
+
+        guard isStarted else {
+            cancelScheduler()
+            emitStatus(at: now)
+            return
+        }
+
+        guard availableTransports.contains(selectedTransport) else {
+            var disconnectError: Error?
+            if let machine = activeMachine {
+                machine.handleDisconnect()
+                resetActiveSessionState()
+                disconnectError = LightingSessionError.unavailable(selectedTransport)
+            }
+
+            if let disconnectError {
+                updateStateAfterSessionFailure(error: disconnectError)
+                if case .none = inspectRecoveryStore() {
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        phase = .idle
+                        lastErrorMessage = nil
+                    }
+                }
+            } else if let monitorStartErrorMessage {
+                phase = .error
+                lastErrorMessage = monitorStartErrorMessage
+            } else if phase == .error {
+                if lastErrorMessage == nil {
+                    phase = .idle
+                }
+            } else {
+                phase = .idle
+            }
+
+            scheduleExpiryOnlyIfNeeded(now: now)
+            emitStatus(at: now)
+            if let disconnectError {
+                await diagnosticsLog.log(
+                    "目标接口不可用，已挂起活动会话: \(disconnectError.localizedDescription)",
+                    category: .lighting,
+                    level: .notice,
+                    timestamp: now
+                )
+            }
+            return
+        }
+
+        do {
+            if activeMachine == nil {
+                let token = try deviceLock.acquire()
+                lockToken = token
+                let session = sessionFactory(selectedTransport)
+                activeMachine = LightingSessionStateMachine(
+                    session: session,
+                    recoveryStore: recoveryStore,
+                    sleepAction: { Thread.sleep(forTimeInterval: $0) }
+                )
+                activeTransport = selectedTransport
+                lastKeepaliveUptime = uptime
+            }
+            let shrinkingChannels = (lastAppliedHasPixels && frame.pixels == nil) || (lastAppliedHasKeys && frame.keys == nil)
+            _ = try activeMachine?.apply(frame: frame, now: uptime)
+            if shrinkingChannels {
+                lastKeepaliveUptime = uptime
+            }
+            lastAppliedHasPixels = frame.pixels != nil
+            lastAppliedHasKeys = frame.keys != nil
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            lastErrorMessage = nil
+            phase = .active
+        } catch {
+            activeMachine?.handleDisconnect()
+            resetActiveSessionState()
+            updateStateAfterSessionFailure(error: error)
+            scheduleExpiryOnlyIfNeeded(now: now)
+            emitStatus(at: now)
+            await diagnosticsLog.log(
+                "应用 HID 灯效帧失败: \(error.localizedDescription)",
+                category: .lighting,
+                level: .error,
+                timestamp: now
+            )
+            return
+        }
+
+        let keepaliveDelay = max(0.01, 2.0 - max(0, uptime - (lastKeepaliveUptime ?? uptime)))
+        let expiryDelay = earliestExpiryDelay(now: now)
+        let animationDelay = computeAnimationDelay(composite: composite, now: now)
+        let nextDelay = min(keepaliveDelay, expiryDelay, animationDelay)
+        scheduleNextWake(after: nextDelay)
+        emitStatus(at: now)
+    }
+
+    private func onSchedulerTick(generation: UInt64) async {
+        guard generation == scheduleGeneration, !Task.isCancelled else { return }
+        schedulerTask = nil
+
+        if let machine = activeMachine {
+            let uptime = uptimeProvider()
+            let shouldUpdateKeepalive: Bool
+            if let last = lastKeepaliveUptime {
+                shouldUpdateKeepalive = (uptime - last) >= 2.0
+            } else {
+                shouldUpdateKeepalive = true
+            }
+
+            do {
+                try machine.sendKeepaliveIfNeeded(now: uptime, interval: 2.0)
+                if shouldUpdateKeepalive {
+                    lastKeepaliveUptime = uptime
+                }
+            } catch {
+                machine.handleDisconnect()
+                resetActiveSessionState()
+                cancelScheduler()
+                updateStateAfterSessionFailure(error: error)
+                let now = nowProvider()
+                emitStatus(at: now)
+                await diagnosticsLog.log(
+                    "HID 保活心跳失败: \(error.localizedDescription)",
+                    category: .lighting,
+                    level: .error,
+                    timestamp: now
+                )
+                return
+            }
+        }
+
+        await reconcile()
+    }
+
+    private func performRecovery(for transport: YogoTransport) throws -> SessionRecoveryRecord? {
+        let token = try deviceLock.acquire()
+        defer { token.release() }
+        let session = sessionFactory(transport)
+        let machine = LightingSessionStateMachine(
+            session: session,
+            recoveryStore: recoveryStore,
+            sleepAction: { Thread.sleep(forTimeInterval: $0) }
+        )
+        return try machine.recoverPending()
+    }
+
+    private func performReadOnlySnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
+        let token = try deviceLock.acquire()
+        defer { token.release() }
+
+        let session = sessionFactory(transport)
+        try session.open()
+        defer { session.close() }
+
+        try session.request(command: 0x10)
+        do {
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.matchesKeyboard(on: transport) else {
+                throw YogoHIDError.mismatchedDevice
+            }
+            let configuration = try session.read(command: 0x14, count: transport.configurationSize)
+            try session.request(command: 0x11)
+            return YogoDeviceSnapshot(transport: transport, info: info, configuration: configuration)
+        } catch {
+            _ = try? session.request(command: 0x11)
+            throw error
+        }
+    }
+
+    private func inspectRecoveryStore() -> RecoveryInspection {
+        do {
+            if let record = try recoveryStore.load() {
+                return .pending(record)
+            } else {
+                return .none
+            }
+        } catch {
+            return .corrupt(error)
+        }
+    }
+
+    private func updateStateAfterSessionFailure(error: Error) {
+        switch inspectRecoveryStore() {
+        case .pending(let record):
+            hasPendingRecovery = true
+            pendingRecoveryTransport = record.transport
+            phase = .recoveryPending
+            lastErrorMessage = error.localizedDescription
+        case .corrupt(let loadError):
+            isCorruptRecoveryError = true
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            phase = .error
+            lastErrorMessage = loadError.localizedDescription
+        case .none:
+            hasPendingRecovery = false
+            pendingRecoveryTransport = nil
+            phase = .error
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func resetActiveSessionState() {
+        activeMachine = nil
+        activeTransport = nil
+        lastKeepaliveUptime = nil
+        lastAppliedHasPixels = false
+        lastAppliedHasKeys = false
+        lockToken?.release()
+        lockToken = nil
+    }
+
+    private func pruneExpiredLayers(at now: Date) {
+        layerEntries = layerEntries.filter { _, entry in
+            guard let expiresAt = entry.spec.expiresAt else { return true }
+            return now < expiresAt
+        }
+    }
+
+    private func earliestExpiryDelay(now: Date) -> TimeInterval {
+        var earliest: TimeInterval = .infinity
+        for entry in layerEntries.values {
+            guard let expiresAt = entry.spec.expiresAt else { continue }
+            earliest = min(earliest, max(0.001, expiresAt.timeIntervalSince(now)))
+        }
+        return earliest
+    }
+
+    private func computeAnimationDelay(composite: LightingCompositeResult, now: Date) -> TimeInterval {
+        let winningIDs = Set([composite.activePixelLayerID, composite.activeKeyLayerID].compactMap { $0 })
+        var minimumDelay: TimeInterval = .infinity
+        for id in winningIDs {
+            guard let spec = layerEntries[id]?.spec else { continue }
+            guard case .animation(let anim, let fps) = spec.content else { continue }
+            let elapsed = max(0, now.timeIntervalSince(spec.startedAt))
+            let isAdvancing = anim.loops || elapsed < anim.duration
+            guard isAdvancing else { continue }
+            let safeFPS = fps.isFinite ? fps : 3.0
+            let clampedFPS = min(6.0, max(1.0, safeFPS))
+            minimumDelay = min(minimumDelay, 1.0 / clampedFPS)
+        }
+        return minimumDelay
+    }
+
+    private func scheduleExpiryOnlyIfNeeded(now: Date) {
+        let expiryDelay = earliestExpiryDelay(now: now)
+        if expiryDelay.isFinite {
+            scheduleNextWake(after: expiryDelay)
+        } else {
+            cancelScheduler()
+        }
+    }
+
+    private func cancelScheduler() {
+        scheduleGeneration &+= 1
+        schedulerTask?.cancel()
+        schedulerTask = nil
+    }
+
+    private func scheduleNextWake(after delay: TimeInterval) {
+        cancelScheduler()
+        guard delay.isFinite else { return }
+        let clampedDelay = max(0.001, delay)
+        let generation = scheduleGeneration
+        let clock = sleepClock
+        schedulerTask = Task { [weak self] in
+            do {
+                try await clock(clampedDelay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await self?.onSchedulerTick(generation: generation)
+        }
+    }
+
+    private func emitStatus(at date: Date) {
+        let activeLayerIDs = layerEntries.values
+            .sorted { left, right in
+                if left.spec.priority != right.spec.priority {
+                    return left.spec.priority > right.spec.priority
+                }
+                return left.revision > right.revision
+            }
+            .map(\.spec.id)
+
+        let status = LightingEngineStatus(
+            phase: phase,
+            selectedTransport: selectedTransport,
+            availableTransports: availableTransports,
+            policy: currentPolicy,
+            activePixelLayerID: activePixelLayerID,
+            activeKeyLayerID: activeKeyLayerID,
+            layerCount: layerEntries.count,
+            activeLayerIDs: activeLayerIDs,
+            hasPendingRecovery: hasPendingRecovery,
+            pendingRecoveryTransport: pendingRecoveryTransport,
+            isSessionOpen: activeMachine?.hasOpenSession ?? false,
+            lastErrorMessage: lastErrorMessage,
+            lastUpdatedAt: date
+        )
+        lastStatus = status
+        for continuation in statusContinuations.values {
+            continuation.yield(status)
+        }
+    }
+
+    private func removeStatusContinuation(_ id: UUID) {
+        statusContinuations.removeValue(forKey: id)
+    }
+}

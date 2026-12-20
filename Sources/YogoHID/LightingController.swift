@@ -75,7 +75,7 @@ public enum LightingController {
                     }
                     let nextWake = min(nextFrame, nextKeepalive, end ?? .infinity)
                     let wait = min(0.05, max(0, nextWake - ProcessInfo.processInfo.systemUptime))
-                    if wait > 0 { CFRunLoopRunInMode(CFRunLoopMode.defaultMode, wait, false) }
+                    if wait > 0 { Thread.sleep(forTimeInterval: wait) }
                 }
             } catch { playbackError = error }
 

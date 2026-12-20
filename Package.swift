@@ -15,7 +15,8 @@ let package = Package(
         .target(name: "YogoHID", dependencies: ["YogoCore"]),
         .executableTarget(name: "YogoCLI", dependencies: ["YogoCore", "YogoHID"]),
         .executableTarget(name: "YogoControl", dependencies: ["YogoCore", "YogoHID"]),
-        .testTarget(name: "YogoCoreTests", dependencies: ["YogoCore"])
+        .testTarget(name: "YogoCoreTests", dependencies: ["YogoCore"]),
+        .testTarget(name: "YogoHIDTests", dependencies: ["YogoCore", "YogoHID"])
     ],
     swiftLanguageModes: [.v6]
 )
