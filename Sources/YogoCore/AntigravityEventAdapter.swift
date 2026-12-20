@@ -16,6 +16,9 @@ public enum AntigravityEventAdapter {
         let conversationID: String?
         let sessionID: String?
         let taskID: String?
+        let invocationID: String?
+        let turnID: String?
+        let runID: String?
         let eventID: String?
         let id: String?
         let notificationType: String?
@@ -28,6 +31,9 @@ public enum AntigravityEventAdapter {
             case conversationID = "conversation_id"
             case sessionID = "session_id"
             case taskID = "task_id"
+            case invocationID = "invocation_id"
+            case turnID = "turn_id"
+            case runID = "run_id"
             case eventID = "event_id"
             case id
             case notificationType = "notification_type"
@@ -64,13 +70,13 @@ public enum AntigravityEventAdapter {
         guard let payload = try? JSONDecoder().decode(HookPayload.self, from: data),
               let rawEventName = normalized(payload.hookEventName ?? payload.event),
               let state = mapState(eventName: rawEventName, notificationType: payload.notificationType),
-              let taskIdentifier = normalized(payload.conversationID ?? payload.sessionID ?? payload.taskID),
+              let taskIdentifier = resolveTaskIdentifier(payload),
               let occurredAt = resolveTimestamp(payload.timestamp, fallback: fallbackTimestamp) else {
             return nil
         }
 
         let explicitID = normalized(payload.eventID ?? payload.id)
-        let millis = Int64((occurredAt.timeIntervalSince1970 * 1000).rounded())
+        guard let millis = Int64(exactly: (occurredAt.timeIntervalSince1970 * 1000).rounded()) else { return nil }
         let eventID = explicitID ?? "ag:\(taskIdentifier):\(rawEventName):\(millis)"
         let task = AITaskID(source: .antigravity, identifier: taskIdentifier)
         return AIEvent(
@@ -99,7 +105,14 @@ public enum AntigravityEventAdapter {
 
     private static func decodeCanonicalEvent(from data: Data) -> AIEvent? {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let timestamp = try container.decode(String.self)
+            guard let date = parseISO8601(timestamp) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 timestamp")
+            }
+            return date
+        }
         guard let decoded = try? decoder.decode(AIEvent.self, from: data),
               decoded.task.source == .antigravity,
               !decoded.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -119,9 +132,19 @@ public enum AntigravityEventAdapter {
         )
     }
 
+    private static func resolveTaskIdentifier(_ payload: HookPayload) -> String? {
+        let conversation = normalized(payload.conversationID) ?? normalized(payload.sessionID)
+        let run = normalized(payload.invocationID) ?? normalized(payload.turnID) ?? normalized(payload.runID)
+        if let run {
+            if let conversation, conversation != run { return "\(conversation)#\(run)" }
+            return run
+        }
+        return conversation ?? normalized(payload.taskID)
+    }
+
     private static func mapState(eventName: String, notificationType: String?) -> AITaskState? {
         switch eventName {
-        case "SessionStart", "UserPromptSubmit", "PreToolUse", "working", "running":
+        case "SessionStart", "UserPromptSubmit", "PreInvocation", "PreToolUse", "working", "running":
             return .working
         case "PermissionRequest", "waiting_confirmation", "awaiting_user", "awaitingUser", "needs_input":
             return .awaitingUser

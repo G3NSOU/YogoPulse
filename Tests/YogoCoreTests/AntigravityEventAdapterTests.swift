@@ -83,3 +83,17 @@ import YogoCore
     let taskC = aggregator.visibleTasks(now: now).first { $0.task.identifier == "task-c" }
     #expect(taskC?.state == .completed)
 }
+
+@Test func agyAdapterRejectsOverflowAndSeparatesExplicitRuns() throws {
+    let overflow = #"{"hook_event_name":"PreInvocation","conversation_id":"conv","timestamp":1e20}"#
+    #expect(AntigravityEventAdapter.event(from: Data(overflow.utf8)) == nil)
+    let first = #"{"hook_event_name":"Stop","conversation_id":"conv","invocation_id":"first","timestamp":"2026-12-20T12:00:00Z"}"#
+    let next = #"{"hook_event_name":"PreInvocation","conversation_id":"conv","invocation_id":"second","timestamp":"2026-12-20T12:00:01Z"}"#
+    let completed = try #require(AntigravityEventAdapter.event(from: Data(first.utf8)))
+    let working = try #require(AntigravityEventAdapter.event(from: Data(next.utf8)))
+    #expect(completed.task != working.task)
+    #expect(working.task.identifier == "conv#second")
+    #expect(working.state == .working)
+    let fractional = #"{"id":"fractional-1","task":{"source":"antigravity","identifier":"run"},"state":"working","occurredAt":"2026-12-20T12:00:00.125Z"}"#
+    #expect(AntigravityEventAdapter.event(from: Data(fractional.utf8)) != nil)
+}
