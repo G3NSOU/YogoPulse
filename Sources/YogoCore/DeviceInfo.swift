@@ -22,6 +22,12 @@ public struct YogoDeviceInfo: Codable, Equatable, Sendable {
         // Both known YOGO PRO product IDs belong to the model with a dot display.
         hasDotDisplay = [0x119B, 0x11FF].contains(productID)
     }
+    /// The dongle PID identifies the USB endpoint. Command 0x12 identifies the
+    /// actual keyboard, which returns its wired PID through either transport.
+    public func matchesKeyboard(on transport: YogoTransport) -> Bool {
+        vendorID == YogoTransport.vendorID && productID == YogoTransport.wired.productID
+    }
+
 }
 
 public struct YogoDeviceSnapshot: Equatable, Sendable {

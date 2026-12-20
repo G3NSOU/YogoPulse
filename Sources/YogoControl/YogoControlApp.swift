@@ -51,10 +51,10 @@ struct DeviceView: View {
                 if recoveryPending {
                     Section("灯效恢复") {
                         Text("检测到上次未完成的灯效会话。")
-                        Button("恢复原始设置", action: recover).disabled(busy || !available.contains(.wired))
+                        Button("恢复原始设置", action: recover).disabled(busy || !available.contains(LightingController.pendingRecoveryTransport() ?? selected))
                     }
                 }
-                if selected == .wired, snapshot != nil {
+                if snapshot != nil {
                     Section("灯效验证") {
                         Button("预览双灯效（2 秒）", action: preview)
                             .disabled(busy || recoveryPending)
@@ -73,7 +73,7 @@ struct DeviceView: View {
 
     private func scan() {
         available = YogoDeviceReader.availableTransports()
-        recoveryPending = WiredLightingController.hasPendingRecovery()
+        recoveryPending = LightingController.hasPendingRecovery()
         if !available.contains(selected), let first = available.first { selected = first }
         snapshot = nil
         message = nil
@@ -99,9 +99,9 @@ struct DeviceView: View {
         busy = true
         message = nil
         Task {
-            defer { busy = false; recoveryPending = WiredLightingController.hasPendingRecovery() }
+            defer { busy = false; recoveryPending = LightingController.hasPendingRecovery() }
             do {
-                _ = try await Task.detached { try WiredLightingController.recover() }.value
+                _ = try await Task.detached { try LightingController.recover() }.value
                 message = "待恢复灯效会话已清理。"
                 snapshot = nil
             } catch { message = error.localizedDescription }
@@ -109,13 +109,14 @@ struct DeviceView: View {
     }
 
     private func preview() {
+        let transport = selected
         busy = true
         message = nil
         Task {
-            defer { busy = false; recoveryPending = WiredLightingController.hasPendingRecovery() }
+            defer { busy = false; recoveryPending = LightingController.hasPendingRecovery() }
             do {
                 let result = try await Task.detached {
-                    try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2)
+                    try LightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
                 }.value
                 message = "灯效预览结束，原始配置恢复已验证（背光 \(result.originalKeyMode)，点阵 \(result.originalDotMode)）。"
             } catch {

@@ -64,3 +64,17 @@ import YogoCore
     current[3] = 50
     #expect(!LightingConfigurationRestore.permitsRestore(original: original, current: current, keysStarted: true, pixelsStarted: true))
 }
+
+@Test func wirelessConfigurationRestoresAll64Bytes() {
+    var original = [UInt8](repeating: 0, count: 64)
+    original[2] = 6
+    original[30] = 5
+    let fragments = HIDRequest.fragments(command: 0x15, payload: original, transport: .wireless, startingSequence: 0)
+    #expect(fragments.map(\.length) == [24, 24, 16])
+    var changed = original
+    changed[2] = 4
+    changed[30] = 0
+    #expect(LightingConfigurationRestore.permitsRestore(original: original, current: changed, keysStarted: true, pixelsStarted: true))
+    changed[63] = 1
+    #expect(!LightingConfigurationRestore.permitsRestore(original: original, current: changed, keysStarted: true, pixelsStarted: true))
+}

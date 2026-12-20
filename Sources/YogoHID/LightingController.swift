@@ -1,23 +1,23 @@
 import Foundation
 import YogoCore
 
-public enum WiredLightingController {
+public enum LightingController {
     /// A bounded, explicitly invoked preview. Captures the current settings before sending
     /// any frame and verifies their restoration when the preview ends or fails.
-    public static func preview(_ frame: LightingFrame, duration: TimeInterval = 2) throws -> LightingPreviewResult {
+    public static func preview(_ frame: LightingFrame, duration: TimeInterval = 2, transport: YogoTransport = .wired) throws -> LightingPreviewResult {
         guard duration.isFinite, duration > 0, duration <= 10 else { throw LightingFrameError.invalidDuration }
         return try DeviceOperationLock.withLock {
             guard try PreviewRecovery.load() == nil else { throw YogoHIDError.recoveryPending }
-            let session = HIDSession(transport: .wired)
+            let session = HIDSession(transport: transport)
             try session.open()
             defer { session.close() }
             try session.request(command: 0x10)
             defer { _ = try? session.request(command: 0x11) }
             let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
-            guard info.vendorID == YogoTransport.vendorID, info.productID == YogoTransport.wired.productID else {
+            guard info.matchesKeyboard(on: transport) else {
                 throw YogoHIDError.mismatchedDevice
             }
-            let original = try session.read(command: 0x14, count: 56)
+            let original = try session.read(command: 0x14, count: transport.configurationSize)
             var recovery = PreviewRecovery(session: session, info: info, original: original)
             guard recovery.serialNumber != nil || recovery.locationID != nil else { throw YogoHIDError.recoveryDeviceMismatch }
             try recovery.save()
@@ -53,11 +53,16 @@ public enum WiredLightingController {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    public static func pendingRecoveryTransport() -> YogoTransport? {
+        (try? PreviewRecovery.load())?.transport
+    }
+
     /// User-invoked recovery after an interruption. The persisted device identity must match.
-    public static func recover() throws -> LightingPreviewResult? {
+    public static func recover(transport: YogoTransport? = nil) throws -> LightingPreviewResult? {
         try DeviceOperationLock.withLock {
             guard let recovery = try PreviewRecovery.load() else { return nil }
-            let session = HIDSession(transport: .wired)
+            if let transport, transport != recovery.transport { throw YogoHIDError.recoveryDeviceMismatch }
+            let session = HIDSession(transport: recovery.transport)
             try session.open()
             defer { session.close() }
             try session.request(command: 0x10)
@@ -94,18 +99,23 @@ public enum WiredLightingController {
     }
 
     private static func restore(_ session: HIDSession, original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {
-        let current = try session.read(command: 0x14, count: 56)
+        let current = try session.read(command: 0x14, count: original.count)
         guard current != original else { return }
         guard LightingConfigurationRestore.permitsRestore(original: original, current: current,
             keysStarted: keysStarted, pixelsStarted: pixelsStarted) else { throw YogoHIDError.externalConfigurationChanged }
-        try session.request(command: 0x15, length: 56, payload: original)
-        // The official wired write procedure has a separate eight-byte completion packet.
-        try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+        try send(session, command: 0x15, payload: original)
+        if session.transport == .wired {
+            // Wired configuration reads 56 bytes and needs a separate eight-byte completion packet.
+            try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+        }
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline {
-            if try session.read(command: 0x14, count: 56) == original { return }
+            if try session.read(command: 0x14, count: original.count) == original { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
         throw YogoHIDError.restorationFailed
     }
 }
+
+/// Source-compatible name for the original wired-only API.
+public typealias WiredLightingController = LightingController

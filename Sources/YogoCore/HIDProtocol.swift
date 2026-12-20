@@ -11,6 +11,7 @@ public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     public var productID: Int { self == .wired ? 0x119B : 0x11FF }
     public var reportSize: Int { self == .wired ? 64 : 32 }
     public var payloadCapacity: Int { reportSize - 8 }
+    public var configurationSize: Int { self == .wired ? 56 : 64 }
     public var label: String { self == .wired ? "有线 USB" : "2.4G 接收器" }
 }
 

@@ -3,6 +3,8 @@ import IOKit.hid
 import YogoCore
 
 struct PreviewRecovery: Codable, Equatable {
+    private let recordedTransport: YogoTransport?
+    var transport: YogoTransport { recordedTransport ?? .wired }
     let vendorID: Int
     let productID: Int
     let firmwareVersion: String
@@ -13,6 +15,7 @@ struct PreviewRecovery: Codable, Equatable {
     var keysStarted: Bool
 
     init(session: HIDSession, info: YogoDeviceInfo, original: [UInt8]) {
+        recordedTransport = session.transport
         vendorID = info.vendorID
         productID = info.productID
         firmwareVersion = info.firmwareVersion
@@ -25,7 +28,7 @@ struct PreviewRecovery: Codable, Equatable {
 
     func matches(session: HIDSession, info: YogoDeviceInfo) -> Bool {
         let current = PreviewRecovery(session: session, info: info, original: original)
-        guard vendorID == current.vendorID, productID == current.productID, firmwareVersion == current.firmwareVersion else { return false }
+        guard transport == current.transport, vendorID == current.vendorID, productID == current.productID, firmwareVersion == current.firmwareVersion else { return false }
         if let serialNumber { return serialNumber == current.serialNumber }
         return locationID != nil && locationID == current.locationID
     }
@@ -39,7 +42,7 @@ struct PreviewRecovery: Codable, Equatable {
         guard FileManager.default.fileExists(atPath: path.path) else { return nil }
         let record = try JSONDecoder().decode(PreviewRecovery.self, from: Data(contentsOf: path))
         guard record.vendorID == YogoTransport.vendorID, record.productID == YogoTransport.wired.productID,
-              record.original.count == 56 else { throw YogoHIDError.invalidRecovery }
+              record.original.count == record.transport.configurationSize else { throw YogoHIDError.invalidRecovery }
         return record
     }
 

@@ -153,7 +153,7 @@ public enum YogoDeviceReader {
         }
     }
 
-    /// Reads explicit device information. Only wired configuration length is verified on hardware.
+    /// Reads device information and configuration through the selected endpoint.
     public static func snapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
         try DeviceOperationLock.withLock {
             try readSnapshot(transport: transport)
@@ -167,10 +167,10 @@ public enum YogoDeviceReader {
         try session.request(command: 0x10)
         do {
             let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
-            guard info.vendorID == YogoTransport.vendorID, info.productID == transport.productID else {
+            guard info.matchesKeyboard(on: transport) else {
                 throw YogoHIDError.mismatchedDevice
             }
-            let configuration = transport == .wired ? try session.read(command: 0x14, count: 56) : nil
+            let configuration = try session.read(command: 0x14, count: transport.configurationSize)
             try session.request(command: 0x11)
             return YogoDeviceSnapshot(transport: transport, info: info, configuration: configuration)
         } catch {

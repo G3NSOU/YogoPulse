@@ -50,7 +50,7 @@ public enum LightingConfigurationRestore {
     /// dot display mode to 0 when a corresponding stream ends. Other changes
     /// cannot safely be attributed to those commands.
     public static func permitsRestore(original: [UInt8], current: [UInt8], keysStarted: Bool, pixelsStarted: Bool) -> Bool {
-        guard original.count == 56, current.count == 56 else { return false }
+        guard [56, 64].contains(original.count), current.count == original.count else { return false }
         return zip(original, current).enumerated().allSatisfy { index, pair in
             if pair.0 == pair.1 { return true }
             if index == 2 && keysStarted && pair.1 == 4 { return true }
