@@ -395,4 +395,46 @@ struct AIMonitorServiceTests {
         await h.service.stop()
         await h.engine.stop()
     }
+
+    @Test func clearSyntheticTasksRemovesOnlySimulatedTasksAndRestoresIdle() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        let t0 = h.clock.now
+        let simCodex = AIEvent(
+            id: "sim-codex-awaitingUser-1",
+            task: AITaskID(source: .codex, identifier: "sim-codex-awaitingUser"),
+            state: .awaitingUser,
+            occurredAt: t0
+        )
+        let realAGY = AIEvent(
+            id: "real-agy-1",
+            task: AITaskID(source: .antigravity, identifier: "conv-real#run-1"),
+            state: .working,
+            occurredAt: t0
+        )
+
+        _ = await h.service.injectSyntheticEvent(simCodex)
+        var snap = await h.service.injectSyntheticEvent(realAGY)
+        #expect(snap.visibleTasks.count == 2)
+        #expect(snap.hasUnacknowledgedAlert)
+
+        // Clearing simulated tasks must remove only sim-* and preserve real tasks.
+        snap = await h.service.clearSyntheticTasks()
+        #expect(snap.visibleTasks.count == 1)
+        #expect(snap.visibleTasks[0].task == realAGY.task)
+        #expect(!snap.hasUnacknowledgedAlert)
+
+        // When only simulated tasks remain, clearing restores empty state and removes active lighting layers.
+        snap = await h.service.clearSyntheticTasks(prefix: "conv-real")
+        #expect(snap.visibleTasks.isEmpty)
+        let engineStatus = await h.engine.status()
+        #expect(engineStatus.activePixelLayerID == nil)
+        #expect(engineStatus.activeKeyLayerID == nil)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
 }

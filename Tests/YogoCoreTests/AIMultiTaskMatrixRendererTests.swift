@@ -47,6 +47,7 @@ struct AIMultiTaskMatrixRendererTests {
         let white = RGBColor(red: 255, green: 255, blue: 255)
         let black = RGBColor(red: 0, green: 0, blue: 0)
         let codexColor = AIMultiTaskMatrixRenderer.sourceColor(for: .codex)
+        let agyColor = AIMultiTaskMatrixRenderer.sourceColor(for: .antigravity)
         let customColor = AIMultiTaskMatrixRenderer.sourceColor(for: .custom)
 
         // Row 0 (codex, unfocused, working at step 0 -> col 1 active)
@@ -57,8 +58,8 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(pixels0[4] != codexColor)
         #expect(pixels0[5] == black)
 
-        // Row 1 (antigravity, focused, completed) -> white framing at col 0 & col 5, solid green cols 1..4
-        #expect(pixels0[6] == white)
+        // Row 1 (antigravity, focused, completed) -> source badge at col 0, solid green cols 1..4, white focus at col 5
+        #expect(pixels0[6] == agyColor)
         for col in 1...4 {
             #expect(pixels0[6 + col] == RGBColor(red: 0, green: 210, blue: 95))
         }
@@ -162,7 +163,7 @@ struct AIMultiTaskMatrixRendererTests {
         let frame6 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: tasks[6].task))
         let pixels6 = try #require(frame6.pixels)
         let white = RGBColor(red: 255, green: 255, blue: 255)
-        #expect(pixels6[5 * 6] == white)
+        #expect(pixels6[5 * 6] == AIMultiTaskMatrixRenderer.sourceColor(for: tasks[6].task.source))
         #expect(pixels6[5 * 6 + 5] == white)
 
         // Focused at index 7 -> window shifts to 2...7, row 5 highlighted white
@@ -202,5 +203,26 @@ struct AIMultiTaskMatrixRendererTests {
             let roundTripped = try JSONDecoder().decode(LightingAnimation.self, from: JSONEncoder().encode(alert))
             #expect(roundTripped == alert)
         }
+    }
+
+    @Test func sourceColorsDistinctlySeparateCodexPurpleAntigravityBlueAndCustomTeal() throws {
+        let codexColor = AIMultiTaskMatrixRenderer.sourceColor(for: .codex)
+        let agyColor = AIMultiTaskMatrixRenderer.sourceColor(for: .antigravity)
+        let customColor = AIMultiTaskMatrixRenderer.sourceColor(for: .custom)
+
+        #expect(codexColor == RGBColor(red: 190, green: 30, blue: 255))
+        #expect(agyColor == RGBColor(red: 0, green: 110, blue: 255))
+        #expect(customColor == RGBColor(red: 0, green: 215, blue: 175))
+        #expect(codexColor != agyColor)
+        #expect(customColor != codexColor)
+        #expect(customColor != agyColor)
+
+        let codexAnim = try #require(try AILightingPresetLibrary.animation(for: .working, source: .codex))
+        let agyAnim = try #require(try AILightingPresetLibrary.animation(for: .working, source: .antigravity))
+        let codexPixels = try #require(codexAnim.keyframes.first?.frame.pixels)
+        let agyPixels = try #require(agyAnim.keyframes.first?.frame.pixels)
+        #expect(codexPixels != agyPixels)
+        #expect(codexPixels.contains(codexColor))
+        #expect(agyPixels.contains(agyColor))
     }
 }

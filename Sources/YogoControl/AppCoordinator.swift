@@ -852,6 +852,49 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
+    public func injectDualSourceLinkageDemo() async {
+        guard let aiMonitorService else { return }
+        let now = Date()
+        let codexEvent = AIEvent(
+            id: "sim-codex-awaitingUser-\(UUID().uuidString)",
+            task: AITaskID(source: .codex, identifier: "sim-codex-awaitingUser"),
+            state: .awaitingUser,
+            occurredAt: now,
+            title: "模拟联测 Codex 等待确认"
+        )
+        let agyEvent = AIEvent(
+            id: "sim-antigravity-working-\(UUID().uuidString)",
+            task: AITaskID(source: .antigravity, identifier: "sim-antigravity-working"),
+            state: .working,
+            occurredAt: now,
+            title: "模拟联测 Antigravity 进行中"
+        )
+        _ = await aiMonitorService.injectSyntheticEvent(codexEvent)
+        let snapshot = await aiMonitorService.injectSyntheticEvent(agyEvent)
+        await applyAISnapshot(snapshot)
+        statusMessage = "已注入双源联测任务：第1行 Codex（紫·等待确认），第2行 AGY（蓝·进行中）"
+        await diagnosticsLog.log(
+            "注入双源联测离线模拟任务：codex (awaitingUser) + antigravity (working)",
+            category: .app,
+            level: .info,
+            timestamp: now
+        )
+        await refreshLogs()
+    }
+
+    public func clearSimulatedAITasks() async {
+        guard let aiMonitorService else { return }
+        let snapshot = await aiMonitorService.clearSyntheticTasks()
+        await applyAISnapshot(snapshot)
+        statusMessage = "已清除全部离线模拟任务"
+        await diagnosticsLog.log(
+            "清除全部离线模拟 AI 任务",
+            category: .app,
+            level: .info
+        )
+        await refreshLogs()
+    }
+
     public static func aiSourceLabel(_ source: AIEventSource) -> String {
         switch source {
         case .codex: "Codex"

@@ -455,6 +455,15 @@ struct VerificationWindowView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     matrixPreviewGrid
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("第1列（来源）：Codex 紫 · Antigravity 蓝 · 自定义 青绿")
+                        Text("第2–5列（状态）：来源色跑马灯=进行中 · 琥珀呼吸=等待确认 · 红呼吸=失败 · 绿常亮=完成")
+                        Text("第6列（焦点）：亮白=当前旋钮焦点 · 非焦点未消警=黄/红闪烁点")
+                        Text("全键背光（Plan A）：平时不改原厂背光，仅未消警等待/失败时联动呼吸")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -581,14 +590,25 @@ struct VerificationWindowView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
+                    Button("双源联测（Codex等待 + AGY运行）") {
+                        Task { await coordinator.injectDualSourceLinkageDemo() }
+                    }
+                    Button("清除模拟任务", role: .destructive) {
+                        Task { await coordinator.clearSimulatedAITasks() }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button("Codex 进行中") {
+                        Task { await coordinator.injectSimulatedAITask(source: .codex, state: .working) }
+                    }
                     Button("AGY 进行中") {
                         Task { await coordinator.injectSimulatedAITask(source: .antigravity, state: .working) }
                     }
-                    Button("AGY 等待确认") {
-                        Task { await coordinator.injectSimulatedAITask(source: .antigravity, state: .awaitingUser) }
-                    }
                     Button("Codex 等待确认") {
                         Task { await coordinator.injectSimulatedAITask(source: .codex, state: .awaitingUser) }
+                    }
+                    Button("AGY 等待确认") {
+                        Task { await coordinator.injectSimulatedAITask(source: .antigravity, state: .awaitingUser) }
                     }
                     Button("Codex 失败") {
                         Task { await coordinator.injectSimulatedAITask(source: .codex, state: .failed) }

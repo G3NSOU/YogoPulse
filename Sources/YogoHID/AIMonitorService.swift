@@ -118,6 +118,7 @@ public actor AIMonitorService {
     private var aggregator: AITaskAggregator
     private var preferences: AIMonitorPreferences
     private var acknowledgedEventIDs: [AITaskID: String] = [:]
+    private var syntheticTaskIDs: Set<AITaskID> = []
     private var focusedTaskID: AITaskID?
 
     private var activeCodexTurnBySession: [String: AITaskID] = [:]
@@ -331,8 +332,29 @@ public actor AIMonitorService {
     @discardableResult
     public func injectSyntheticEvent(_ event: AIEvent) async -> AIMonitorSnapshot {
         let now = max(nowProvider(), event.occurredAt)
+        if event.task.identifier.hasPrefix("sim-") {
+            syntheticTaskIDs.insert(event.task)
+        }
         ingestEventWithCorrelation(event, now: now)
         return await reconcileStateAndLighting(at: now, forceRefresh: false)
+    }
+
+    @discardableResult
+    public func clearSyntheticTasks(prefix: String = "sim-") async -> AIMonitorSnapshot {
+        let now = nowProvider()
+        let visibleMatches = aggregator.visibleTasks(now: now)
+            .map(\.task)
+            .filter { $0.identifier.hasPrefix(prefix) }
+        let targets = syntheticTaskIDs.filter { $0.identifier.hasPrefix(prefix) }.union(visibleMatches)
+        for taskID in targets {
+            aggregator.removeTask(taskID)
+            acknowledgedEventIDs.removeValue(forKey: taskID)
+            if focusedTaskID == taskID {
+                focusedTaskID = nil
+            }
+            syntheticTaskIDs.remove(taskID)
+        }
+        return await reconcileStateAndLighting(at: now, forceRefresh: true)
     }
 
     public func currentVisualSignature() -> DashboardVisualSignature? {

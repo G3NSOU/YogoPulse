@@ -20,11 +20,11 @@ public enum AIMultiTaskMatrixRenderer {
     public static func sourceColor(for source: AIEventSource) -> RGBColor {
         switch source {
         case .codex:
-            RGBColor(red: 0, green: 190, blue: 150)
+            RGBColor(red: 190, green: 30, blue: 255) // vivid purple
         case .antigravity:
-            RGBColor(red: 40, green: 140, blue: 220)
+            RGBColor(red: 0, green: 110, blue: 255) // pure vivid blue
         case .custom:
-            RGBColor(red: 170, green: 90, blue: 240)
+            RGBColor(red: 0, green: 215, blue: 175) // vivid teal-cyan
         }
     }
 
@@ -90,8 +90,8 @@ public enum AIMultiTaskMatrixRenderer {
             let isAcknowledged = (acknowledgedEventIDs[event.task] == event.id)
             let srcColor = sourceColor(for: event.task.source)
 
-            // Col 0: focus indicator (bright white) or source badge
-            pixels[rowStart] = isFocused ? white : srcColor
+            // Col 0: always show source identity badge (Codex purple / AGY blue / Custom teal)
+            pixels[rowStart] = srcColor
 
             // Cols 1...4: lifecycle state indicator
             switch event.state {

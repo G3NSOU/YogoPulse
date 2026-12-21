@@ -91,16 +91,10 @@ public enum AILightingPresetLibrary {
         source: AIEventSource?,
         channels: AILightingChannelMode
     ) throws -> LightingAnimation {
-        let accent: RGBColor
-        switch source {
-        case .codex:
-            accent = RGBColor(red: 0, green: 190, blue: 150) // teal-green
-        case .antigravity:
-            accent = RGBColor(red: 40, green: 140, blue: 220) // cyan-blue
-        case .custom:
-            accent = RGBColor(red: 170, green: 90, blue: 240) // violet
-        case nil:
-            accent = RGBColor(red: 0, green: 165, blue: 200) // neutral cyan
+        let accent: RGBColor = if let source {
+            AIMultiTaskMatrixRenderer.sourceColor(for: source)
+        } else {
+            RGBColor(red: 0, green: 165, blue: 200) // neutral cyan
         }
         let dim = scaled(accent, by: 0.25)
         let keyLowFactor = 0.18
