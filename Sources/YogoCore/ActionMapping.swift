@@ -54,7 +54,7 @@ public enum ActionMappingError: Error, LocalizedError, Equatable {
         switch self {
         case .duplicateRule: "存在重复 ID 或同一控件、场景和优先级的规则"
         case .invalidIdentifier: "应用或场景标识不能为空"
-        case .unsupportedTrigger: "当前动作触发键需为 F13–F24"
+        case .unsupportedTrigger: "当前动作触发键支持小键盘（Num 0–9 / 运算键 / NumLock）、F13–F24 及 PrtSc / ScrLk / Pause / Insert / Menu"
         case .invalidVersion(let version): "不支持的动作配置版本：\(version)"
         }
     }
@@ -115,17 +115,77 @@ public struct ActionMapping: Codable, Equatable, Sendable {
     }
 }
 
-/// Dedicated host triggers for the initial launch feature. F13–F24 can be
-/// assigned to controls using the original keyboard configuration software.
+/// Dedicated host triggers assignable via the original keyboard software.
+/// Supports F13–F24, keypad/numpad keys (useful on 75% Windows-oriented
+/// drivers that omit F13–F24), and non-typing Windows special keys.
 public struct ActionTrigger: Codable, Hashable, Sendable {
     public let usage: UInt16
 
+    public static func isSupported(usage: UInt16) -> Bool {
+        if (0x68...0x73).contains(usage) { return true } // F13–F24
+        if (0x53...0x63).contains(usage) || usage == 0x67 { return true } // Numpad / Keypad
+        switch usage {
+        case 0x46, 0x47, 0x48, 0x49, 0x65: // PrintScreen, ScrollLock, Pause, Insert, Menu
+            return true
+        default:
+            return false
+        }
+    }
+
     public init(usage: UInt16) throws {
-        guard (0x68...0x73).contains(usage) else { throw ActionMappingError.unsupportedTrigger }
+        guard Self.isSupported(usage: usage) else { throw ActionMappingError.unsupportedTrigger }
         self.usage = usage
     }
 
-    public var label: String { "F\(Int(usage) - 0x68 + 13)" }
+    public var label: String {
+        switch usage {
+        case 0x68...0x73: "F\(Int(usage) - 0x68 + 13)"
+        case 0x53: "NumLock"
+        case 0x54: "Num /"
+        case 0x55: "Num *"
+        case 0x56: "Num -"
+        case 0x57: "Num +"
+        case 0x58: "Num Enter"
+        case 0x59...0x61: "Num \(Int(usage) - 0x59 + 1)"
+        case 0x62: "Num 0"
+        case 0x63: "Num ."
+        case 0x67: "Num ="
+        case 0x46: "PrintScreen"
+        case 0x47: "ScrollLock"
+        case 0x48: "Pause"
+        case 0x49: "Insert"
+        case 0x65: "Menu"
+        default: String(format: "0x%02X", usage)
+        }
+    }
+
+    /// macOS HIToolbox virtual keycode to suppress via `CGEventTap` when bound
+    /// so keypad/brightness-mapped keys do not leak stray characters or actions.
+    public var macOSVirtualKeyCodeToSuppress: UInt16? {
+        switch usage {
+        case 0x53: 0x47 // kVK_ANSI_KeypadClear
+        case 0x54: 0x4B // kVK_ANSI_KeypadDivide
+        case 0x55: 0x43 // kVK_ANSI_KeypadMultiply
+        case 0x56: 0x4E // kVK_ANSI_KeypadMinus
+        case 0x57: 0x45 // kVK_ANSI_KeypadPlus
+        case 0x58: 0x4C // kVK_ANSI_KeypadEnter
+        case 0x59: 0x53 // kVK_ANSI_Keypad1
+        case 0x5A: 0x54 // kVK_ANSI_Keypad2
+        case 0x5B: 0x55 // kVK_ANSI_Keypad3
+        case 0x5C: 0x56 // kVK_ANSI_Keypad4
+        case 0x5D: 0x57 // kVK_ANSI_Keypad5
+        case 0x5E: 0x58 // kVK_ANSI_Keypad6
+        case 0x5F: 0x59 // kVK_ANSI_Keypad7
+        case 0x60: 0x5B // kVK_ANSI_Keypad8
+        case 0x61: 0x5C // kVK_ANSI_Keypad9
+        case 0x62: 0x52 // kVK_ANSI_Keypad0
+        case 0x63: 0x41 // kVK_ANSI_KeypadDecimal
+        case 0x67: 0x51 // kVK_ANSI_KeypadEquals
+        case 0x47: 0x6B // ScrollLock -> kVK_F14
+        case 0x48: 0x71 // Pause -> kVK_F15
+        default: nil
+        }
+    }
 
     private enum CodingKeys: String, CodingKey { case usage }
     public init(from decoder: Decoder) throws {

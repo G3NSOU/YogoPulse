@@ -49,12 +49,14 @@ public final class AppCoordinator {
     public private(set) var isInputMonitoringAuthorized = false
     public private(set) var isAccessibilityAuthorized = false
     public private(set) var isInputListenerRunning = false
+    public private(set) var isTriggerKeySuppressionActive = false
     public private(set) var learningControl: KeyboardControl?
     public private(set) var latestInputEventSummary: String?
     public private(set) var enableInputActions: Bool
     public private(set) var enableKnobFeedback: Bool
 
     private let supportDirectoryURL: URL
+    private let triggerKeySuppressor = BoundTriggerKeySuppressor()
     private var inputPipeline: InputActionPipeline?
     private var isStarted = false
     private var isPreparedForTermination = false
@@ -169,6 +171,7 @@ public final class AppCoordinator {
         if enableInputActions && isInputMonitoringAuthorized {
             await setInputListenerRunning(true)
         }
+        syncTriggerKeySuppression()
 
         let stream = await lightingEngine.statusStream()
         statusObservationTask?.cancel()
@@ -320,6 +323,7 @@ public final class AppCoordinator {
     public func refreshPermissions() {
         isInputMonitoringAuthorized = SystemPermissions.isInputMonitoringAuthorized
         isAccessibilityAuthorized = SystemPermissions.isAccessibilityAuthorized
+        syncTriggerKeySuppression()
     }
 
     public func openInputMonitoringSettings() {
@@ -363,6 +367,7 @@ public final class AppCoordinator {
             await pipeline.stop()
             isInputListenerRunning = false
             learningControl = nil
+            syncTriggerKeySuppression()
             statusMessage = "后台输入监听已停止。"
             return
         }
@@ -370,15 +375,18 @@ public final class AppCoordinator {
         guard isInputMonitoringAuthorized else {
             statusMessage = "尚未获得输入监控权限，无法启动后台监听。"
             isInputListenerRunning = false
+            syncTriggerKeySuppression()
             return
         }
         do {
             try await pipeline.start(transports: YogoTransport.allCases)
             isInputListenerRunning = true
+            syncTriggerKeySuppression()
             statusMessage = "后台特殊键与旋钮监听已启动。"
             await diagnosticsLog.log("后台输入动作监听已启动", category: .actions, level: .info)
         } catch {
             isInputListenerRunning = false
+            syncTriggerKeySuppression()
             statusMessage = error.localizedDescription
             await diagnosticsLog.log("启动后台输入监听失败：\(error.localizedDescription)", category: .actions, level: .error)
         }
@@ -386,12 +394,12 @@ public final class AppCoordinator {
 
     public func beginLearningTrigger(for control: KeyboardControl) async {
         guard isInputListenerRunning else {
-            statusMessage = "请先启动后台输入监听，再按下已映射为 F13–F24 的目标控件。"
+            statusMessage = "请先启动后台输入监听，再按下已映射为小键盘（如 Num 1–9）或 F13–F24 / PrtSc / Insert / Menu 的目标控件。"
             return
         }
         learningControl = control
         await inputPipeline?.beginLearning(for: control)
-        statusMessage = "正在学习 \(Self.controlLabel(control))，请按下键盘上的对应 F13–F24 控件…"
+        statusMessage = "正在学习 \(Self.controlLabel(control))，请按下键盘上已映射的小键盘（如 Num 1–9）或 F13–F24 / PrtSc / Insert / Menu 控件…"
     }
 
     public func cancelLearningTrigger() async {
@@ -474,6 +482,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "移除触发键绑定")
             await inputPipeline?.updateConfiguration(validated)
+            syncTriggerKeySuppression()
             statusMessage = "已移除 \(Self.controlLabel(control)) 的触发键绑定。"
         } catch {
             statusMessage = error.localizedDescription
@@ -614,6 +623,8 @@ public final class AppCoordinator {
 
         await inputPipeline?.stop()
         isInputListenerRunning = false
+        triggerKeySuppressor.stop()
+        isTriggerKeySuppressionActive = false
 
         await lightingEngine.stop()
         await diagnosticsLog.log("YogoControl 准备退出，已完成 HID 清理", category: .app, level: .info)
@@ -643,11 +654,16 @@ public final class AppCoordinator {
     private func applyEngineStatus(_ status: LightingEngineStatus) {
         let previousError = engineStatus.lastErrorMessage
         let previousPending = engineStatus.hasPendingRecovery
+        let hadTransports = !availableTransports.isEmpty
 
         engineStatus = status
         availableTransports = status.availableTransports
         selectedTransport = status.selectedTransport
         disturbancePolicy = status.policy
+
+        if hadTransports != !availableTransports.isEmpty {
+            syncTriggerKeySuppression()
+        }
 
         if let snapshot = deviceSnapshot,
            snapshot.transport != status.selectedTransport || !status.availableTransports.contains(snapshot.transport) {
@@ -779,10 +795,28 @@ public final class AppCoordinator {
                 }
             },
             onRawEvent: { [weak self] event in
+                let label: String
+                if event.usagePage == 0x07,
+                   let usage16 = UInt16(exactly: event.usage),
+                   let trigger = try? ActionTrigger(usage: usage16) {
+                    label = trigger.label
+                } else if event.usagePage == 0x0C {
+                    switch event.usage {
+                    case 0xE9: label = "音量+"
+                    case 0xEA: label = "音量-"
+                    case 0xE2: label = "静音"
+                    case 0x6F: label = "亮度+"
+                    case 0x70: label = "亮度-"
+                    default: label = "消费键"
+                    }
+                } else {
+                    label = "特殊键"
+                }
                 await MainActor.run { [weak self] in
                     self?.latestInputEventSummary = String(
-                        format: "%@ 0x%02X/0x%02X %@",
+                        format: "%@ %@ (0x%02X/0x%02X) %@",
                         event.transport == .wired ? "USB" : "2.4G",
+                        label,
                         event.usagePage,
                         event.usage,
                         event.pressed ? "按下" : "抬起"
@@ -824,11 +858,22 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "保存触发键绑定")
             await inputPipeline?.updateConfiguration(validated)
+            syncTriggerKeySuppression()
             statusMessage = "已绑定 \(Self.controlLabel(control)) ← \(trigger.label)。"
             await diagnosticsLog.log("学习触发键：\(Self.controlLabel(control)) ← \(trigger.label)", category: .actions, level: .info)
         } catch {
             statusMessage = error.localizedDescription
         }
         await refreshLogs()
+    }
+
+    private func syncTriggerKeySuppression() {
+        let keyCodes: Set<UInt16>
+        if isInputListenerRunning && !availableTransports.isEmpty && isAccessibilityAuthorized {
+            keyCodes = Set(configuration.triggers.compactMap { $0.trigger.macOSVirtualKeyCodeToSuppress })
+        } else {
+            keyCodes = []
+        }
+        isTriggerKeySuppressionActive = triggerKeySuppressor.updateSuppressedKeyCodes(keyCodes)
     }
 }

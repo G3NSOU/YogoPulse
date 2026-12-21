@@ -214,4 +214,74 @@ struct TransportFPSAndInputPipelineTests {
             Issue.record("Expected staticFrame for knob feedback")
         }
     }
+
+    @Test func inputPipelineLearnsAndRoutesNumpadTriggers() async throws {
+        let clock = MockTimeClock()
+        let sleepClock = MockSleepClock()
+        let inputMonitor = MockInputMonitor()
+        let executor = RecordingActionExecutor()
+        let learnedBox = OSAllocatedUnfairLock<(KeyboardControl, ActionTrigger)?>(initialState: nil)
+
+        let singleRule = GestureActionRule(
+            control: .sideUpper,
+            gesture: .singlePress,
+            action: .openApplication(bundleIdentifier: "com.openai.codex")
+        )
+        let doubleRule = GestureActionRule(
+            control: .sideUpper,
+            gesture: .doublePress,
+            action: .switchScene(identifier: "coding")
+        )
+        let initialConfig = try YogoConfiguration(
+            triggers: [],
+            scenes: [
+                SceneProfile(id: "default", name: "默认", actionRules: [singleRule, doubleRule]),
+                SceneProfile(id: "coding", name: "编码")
+            ]
+        )
+
+        let pipeline = InputActionPipeline(
+            configuration: initialConfig,
+            inputMonitor: inputMonitor,
+            executor: executor,
+            nowProvider: { clock.now },
+            uptimeProvider: { clock.uptime },
+            sleepClock: { try await sleepClock.sleep(for: $0) },
+            callbacks: InputPipelineCallbacks(onLearnedTrigger: { control, learned in
+                learnedBox.withLock { $0 = (control, learned) }
+            })
+        )
+
+        // Learn Num 1 (0x59) for sideUpper.
+        await pipeline.beginLearning(for: .sideUpper)
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: true, transport: .wired, timestamp: 1.0))
+        let captured = try #require(learnedBox.withLock { $0 })
+        #expect(captured.0 == .sideUpper)
+        #expect(captured.1.label == "Num 1")
+        #expect(captured.1.macOSVirtualKeyCodeToSuppress == 0x53)
+
+        let boundConfig = try YogoConfiguration(
+            triggers: [ControlTrigger(control: .sideUpper, trigger: captured.1)],
+            scenes: initialConfig.scenes
+        )
+        await pipeline.updateConfiguration(boundConfig)
+
+        // Single press fires after double-press disambiguation window.
+        clock.advance(by: 2.0 - clock.uptime)
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: true, transport: .wired, timestamp: 2.0))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: false, transport: .wired, timestamp: 2.06))
+        let singleDelay = try await sleepClock.waitUntilScheduled()
+        #expect(abs(singleDelay - 0.30) < 0.001)
+        clock.advance(by: 2.36 - clock.uptime)
+        try sleepClock.fireNext()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await executor.snapshot() == [singleRule.action])
+
+        // Double press fires switchScene immediately on second release.
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: true, transport: .wired, timestamp: 3.0))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: false, transport: .wired, timestamp: 3.06))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: true, transport: .wired, timestamp: 3.14))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: false, transport: .wired, timestamp: 3.20))
+        #expect(await executor.snapshot() == [singleRule.action, doubleRule.action])
+    }
 }

@@ -224,7 +224,7 @@ struct VerificationWindowView: View {
     private var actionsGesturesAndPermissionsSection: some View {
         Section("动作、手势与权限（M2）") {
             HStack {
-                LabeledContent("输入监控（监听 F13–F24 / 旋钮）") {
+                LabeledContent("输入监控（监听小键盘 / 特殊触发键 / 旋钮）") {
                     Text(coordinator.isInputMonitoringAuthorized ? "已授权" : "未授权")
                         .foregroundStyle(coordinator.isInputMonitoringAuthorized ? .green : .orange)
                 }
@@ -234,7 +234,7 @@ struct VerificationWindowView: View {
             }
 
             HStack {
-                LabeledContent("辅助功能（执行快捷键）") {
+                LabeledContent("辅助功能（执行快捷键 + 拦截已绑定小键盘字符输入）") {
                     Text(coordinator.isAccessibilityAuthorized ? "已授权" : "未授权")
                         .foregroundStyle(coordinator.isAccessibilityAuthorized ? .green : .orange)
                 }
@@ -250,6 +250,11 @@ struct VerificationWindowView: View {
                 Text("输入监听：\(coordinator.isInputListenerRunning ? "运行中" : "已停止")")
                     .font(.caption)
                     .foregroundStyle(coordinator.isInputListenerRunning ? .green : .secondary)
+                if coordinator.configuration.triggers.contains(where: { $0.trigger.macOSVirtualKeyCodeToSuppress != nil }) {
+                    Text("小键盘字符拦截：\(coordinator.isTriggerKeySuppressionActive ? "运行中" : "未启用")")
+                        .font(.caption)
+                        .foregroundStyle(coordinator.isTriggerKeySuppressionActive ? .green : .orange)
+                }
             }
 
             Toggle("启用后台输入动作监听", isOn: inputActionsBinding)
@@ -262,7 +267,7 @@ struct VerificationWindowView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("触发键学习（请在原厂驱动中将目标控件设为 F13–F24）")
+                Text("触发键学习（可在原厂 ATK HUB 中将目标键设为小键盘 Num 0–9 / 运算键 / NumLock，或 PrtSc / Insert / Menu / F13–F24；已绑定的小键盘键会自动拦截字符输出）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
@@ -278,7 +283,7 @@ struct VerificationWindowView: View {
                             Task { await coordinator.cancelLearningTrigger() }
                         }
                     } else {
-                        Button("学习触发键 (F13–F24)") {
+                        Button("学习触发键（小键盘 / 特殊键）") {
                             Task { await coordinator.beginLearningTrigger(for: learnControl) }
                         }
                         .disabled(!coordinator.isInputListenerRunning)

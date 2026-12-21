@@ -44,9 +44,10 @@ public protocol DeviceInputMonitoring: AnyObject, Sendable {
     func events() -> AsyncStream<YogoInputEvent>
 }
 
-/// Non-exclusive background observer for special keys (F11/F12/F13–F24) and
-/// consumer controls (volume/mute/brightness). Never reads printable text keys,
-/// never suppresses input, and runs on its own dedicated serial RunLoop thread.
+/// Non-exclusive background observer for special keys (F11/F12/F13–F24, keypad,
+/// PrintScreen/ScrollLock/Pause/Insert/Menu) and consumer controls
+/// (volume/mute/brightness). Never reads printable text keys, never suppresses
+/// input, and runs on its own dedicated serial RunLoop thread.
 public final class DeviceInputMonitor: DeviceInputMonitoring, @unchecked Sendable {
     private final class Resources: @unchecked Sendable {
         private struct State: Sendable {
@@ -114,9 +115,13 @@ public final class DeviceInputMonitor: DeviceInputMonitoring, @unchecked Sendabl
                 let usagePage = IOHIDElementGetUsagePage(element)
                 let usage = IOHIDElementGetUsage(element)
                 let pressed = IOHIDValueGetIntegerValue(value) != 0
-                // F11, F12, F13–F24 plus consumer controls. Ordinary text keys are ignored.
-                guard (usagePage == 0x07 && ((0x44...0x45).contains(usage) || (0x68...0x73).contains(usage))) ||
-                      (usagePage == 0x0C && usage > 0) else { return }
+                // F11, F12, supported ActionTrigger keys (F13–F24, keypad, Windows specials),
+                // plus consumer controls. Ordinary text keys are ignored.
+                let isSupportedKey = usagePage == 0x07 && (
+                    (0x44...0x45).contains(usage) ||
+                    UInt16(exactly: usage).map(ActionTrigger.isSupported(usage:)) == true
+                )
+                guard isSupportedKey || (usagePage == 0x0C && usage > 0) else { return }
                 let device = IOHIDElementGetDevice(element)
                 let pid = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue
                 let transport: YogoTransport = pid == YogoTransport.wired.productID ? .wired : .wireless

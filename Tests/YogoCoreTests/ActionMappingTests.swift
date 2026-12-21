@@ -39,3 +39,38 @@ import YogoCore
         try ActionConfiguration(mapping: mapping, triggers: [binding, ControlTrigger(control: .sideLower, trigger: trigger)])
     }
 }
+
+@Test func keypadAndWindowsSpecialKeysAreSupportedWhileOrdinaryKeysAreRejected() throws {
+    let expected: [(UInt16, String, UInt16?)] = [
+        (0x59, "Num 1", 0x53),
+        (0x62, "Num 0", 0x52),
+        (0x57, "Num +", 0x45),
+        (0x58, "Num Enter", 0x4C),
+        (0x53, "NumLock", 0x47),
+        (0x67, "Num =", 0x51),
+        (0x46, "PrintScreen", nil),
+        (0x49, "Insert", nil),
+        (0x65, "Menu", nil),
+        (0x47, "ScrollLock", 0x6B),
+        (0x48, "Pause", 0x71),
+        (0x68, "F13", nil)
+    ]
+
+    for (usage, label, suppressedKeyCode) in expected {
+        let trigger = try ActionTrigger(usage: usage)
+        #expect(trigger.label == label)
+        #expect(trigger.macOSVirtualKeyCodeToSuppress == suppressedKeyCode)
+    }
+
+    let rejected: [UInt16] = [0x04, 0x1E, 0x28, 0x2C, 0x3A, 0x45]
+    for usage in rejected {
+        #expect(throws: ActionMappingError.unsupportedTrigger) {
+            try ActionTrigger(usage: usage)
+        }
+    }
+
+    let numpadTrigger = ControlTrigger(control: .sideUpper, trigger: try ActionTrigger(usage: 0x59))
+    let decoded = try JSONDecoder().decode(ControlTrigger.self, from: JSONEncoder().encode(numpadTrigger))
+    #expect(decoded == numpadTrigger)
+    #expect(decoded.trigger.label == "Num 1")
+}

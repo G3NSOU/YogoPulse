@@ -144,6 +144,8 @@ public final class MacOSSystemActionExecutor: ActionExecuting, @unchecked Sendab
 
         down.flags = flags
         up.flags = flags
+        down.setIntegerValueField(.eventSourceUserData, value: BoundTriggerKeySuppressor.syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: BoundTriggerKeySuppressor.syntheticEventTag)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }
