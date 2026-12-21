@@ -71,7 +71,13 @@ public enum LightingController {
                         // Skip backlog rather than burst stale frames after a slow packet.
                         if let framesPerSecond {
                             nextFrame = max(now + 1 / framesPerSecond, ProcessInfo.processInfo.systemUptime)
-                        } else { nextFrame = .infinity }
+                        } else {
+                            let refreshInterval = max(
+                                LightingSessionStateMachine.defaultStreamRefreshInterval,
+                                1.0 / transport.maxAnimationFPS(includesBacklight: frame.keys != nil)
+                            )
+                            nextFrame = max(now + refreshInterval, ProcessInfo.processInfo.systemUptime)
+                        }
                     }
                     let nextWake = min(nextFrame, nextKeepalive, end ?? .infinity)
                     let wait = min(0.05, max(0, nextWake - ProcessInfo.processInfo.systemUptime))

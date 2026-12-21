@@ -265,3 +265,32 @@ private final class MockHIDSession: HIDTransportSession {
     try machine.endAndRestore()
     #expect(store.record == nil)
 }
+
+@Test func staticStreamRefreshPreventsFirmwareWatchdogBlankingWhileDeduplicatingBurstWrites() throws {
+    let wired = MockHIDSession(transport: .wired)
+    let store = InMemoryRecoveryStore()
+    let machine = LightingSessionStateMachine(session: wired, recoveryStore: store, sleepAction: { _ in })
+
+    let cw = try LightingFrame(pixels: Array(repeating: RGBColor(red: 0, green: 210, blue: 235), count: 36))
+    let ccw = try LightingFrame(pixels: Array(repeating: RGBColor(red: 255, green: 168, blue: 0), count: 36))
+
+    #expect(try machine.apply(frame: cw, now: 0.0, refreshInterval: 0.25) == true)
+    #expect(wired.pixelPackets == 2)
+    #expect(wired.configWriteCount == 0)
+
+    // Duplicate frames within 0.25s refresh window transmit zero packets.
+    #expect(try machine.apply(frame: cw, now: 0.10, refreshInterval: 0.25) == false)
+    #expect(try machine.apply(frame: cw, now: 0.24, refreshInterval: 0.25) == false)
+    #expect(wired.pixelPackets == 2)
+
+    // At 0.25s, watchdog refresh re-transmits 0x3C without writing 0x15.
+    #expect(try machine.apply(frame: cw, now: 0.25, refreshInterval: 0.25) == true)
+    #expect(wired.pixelPackets == 4)
+    #expect(wired.configWriteCount == 0)
+
+    // Direction change transmits immediately at 0.30s and resets refresh deadline to +0.25s.
+    #expect(try machine.apply(frame: ccw, now: 0.30, refreshInterval: 0.25) == true)
+    #expect(wired.pixelPackets == 6)
+    #expect(wired.configWriteCount == 0)
+    #expect(abs(machine.nextStreamRefreshDelay(now: 0.30, refreshInterval: 0.25) - 0.25) < 0.001)
+}

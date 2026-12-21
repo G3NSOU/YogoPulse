@@ -58,7 +58,7 @@ public struct InputPipelineCallbacks: Sendable {
 /// learning, contextual rule execution, and transient 6x6 knob feedback layers.
 public actor InputActionPipeline {
     public static let knobLayerID = "widget.knobFeedback"
-    public static let knobFeedbackDuration: TimeInterval = 1.2
+    public static let knobFeedbackDuration: TimeInterval = 0.5
 
     private let inputMonitor: any DeviceInputMonitoring
     private let executor: any ActionExecuting

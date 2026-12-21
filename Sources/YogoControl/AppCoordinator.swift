@@ -548,7 +548,7 @@ public final class AppCoordinator {
 
     public func simulateKnobFeedback(_ kind: KnobFeedbackKind) async {
         await inputPipeline?.emitKnobFeedback(kind)
-        statusMessage = "已触发旋钮 6×6 点阵反馈模拟（1.2s 自动恢复）。"
+        statusMessage = "已触发旋钮 6×6 点阵反馈模拟（0.5s 自动恢复）。"
         await refreshLogs()
     }
 

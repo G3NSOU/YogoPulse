@@ -107,6 +107,7 @@ public actor LightingEngine {
     private let nowProvider: @Sendable () -> Date
     private let uptimeProvider: @Sendable () -> TimeInterval
     private let sleepClock: @Sendable (TimeInterval) async throws -> Void
+    private let streamRefreshInterval: TimeInterval?
 
     private var selectedTransport: YogoTransport
     private var currentPolicy: LightingDisturbancePolicy
@@ -155,7 +156,8 @@ public actor LightingEngine {
         sessionFactory: @escaping HIDSessionFactory = LightingEngine.defaultSessionFactory,
         nowProvider: @escaping @Sendable () -> Date = { Date() },
         uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        streamRefreshInterval: TimeInterval? = LightingSessionStateMachine.defaultStreamRefreshInterval
     ) {
         self.selectedTransport = initialTransport
         self.currentPolicy = initialPolicy
@@ -168,6 +170,7 @@ public actor LightingEngine {
         self.nowProvider = nowProvider
         self.uptimeProvider = uptimeProvider
         self.sleepClock = sleepClock
+        self.streamRefreshInterval = streamRefreshInterval
         self.lastStatus = LightingEngineStatus(
             phase: .idle,
             selectedTransport: initialTransport,
@@ -188,7 +191,8 @@ public actor LightingEngine {
         sessionFactory: @escaping HIDSessionFactory = LightingEngine.defaultSessionFactory,
         nowProvider: @escaping @Sendable () -> Date = { Date() },
         uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        streamRefreshInterval: TimeInterval? = LightingSessionStateMachine.defaultStreamRefreshInterval
     ) {
         self.selectedTransport = initialTransport
         self.currentPolicy = initialPolicy
@@ -201,6 +205,7 @@ public actor LightingEngine {
         self.nowProvider = nowProvider
         self.uptimeProvider = uptimeProvider
         self.sleepClock = sleepClock
+        self.streamRefreshInterval = streamRefreshInterval
         self.lastStatus = LightingEngineStatus(
             phase: .idle,
             selectedTransport: initialTransport,
@@ -1085,6 +1090,7 @@ public actor LightingEngine {
             return
         }
 
+        let refreshInterval = effectiveStreamRefreshInterval(for: frame)
         do {
             if activeMachine == nil {
                 let token = try deviceLock.acquire()
@@ -1099,7 +1105,7 @@ public actor LightingEngine {
                 lastKeepaliveUptime = uptime
             }
             let shrinkingChannels = (lastAppliedHasPixels && frame.pixels == nil) || (lastAppliedHasKeys && frame.keys == nil)
-            _ = try activeMachine?.apply(frame: frame, now: uptime)
+            _ = try activeMachine?.apply(frame: frame, now: uptime, refreshInterval: refreshInterval)
             if shrinkingChannels {
                 lastKeepaliveUptime = uptime
             }
@@ -1127,7 +1133,8 @@ public actor LightingEngine {
         let keepaliveDelay = max(0.01, 2.0 - max(0, uptime - (lastKeepaliveUptime ?? uptime)))
         let expiryDelay = earliestExpiryDelay(now: now)
         let animationDelay = computeAnimationDelay(composite: composite, now: now)
-        let nextDelay = min(keepaliveDelay, expiryDelay, animationDelay)
+        let streamRefreshDelay = activeMachine?.nextStreamRefreshDelay(now: uptime, refreshInterval: refreshInterval) ?? .infinity
+        let nextDelay = min(keepaliveDelay, expiryDelay, animationDelay, streamRefreshDelay)
         scheduleNextWake(after: nextDelay)
         emitStatus(at: now)
     }
@@ -1262,6 +1269,14 @@ public actor LightingEngine {
             earliest = min(earliest, max(0.001, expiresAt.timeIntervalSince(now)))
         }
         return earliest
+    }
+
+    private func effectiveStreamRefreshInterval(for frame: LightingFrame) -> TimeInterval? {
+        guard let configured = streamRefreshInterval, configured.isFinite, configured > 0 else {
+            return nil
+        }
+        let minInterval = 1.0 / selectedTransport.maxAnimationFPS(includesBacklight: frame.keys != nil)
+        return max(configured, minInterval)
     }
 
     private func computeAnimationDelay(composite: LightingCompositeResult, now: Date) -> TimeInterval {

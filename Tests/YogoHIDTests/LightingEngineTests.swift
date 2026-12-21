@@ -20,7 +20,8 @@ struct LightingEngineTests {
             initialTransport: YogoTransport = .wired,
             initialTransports: [YogoTransport] = [.wired],
             initialPolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
-            initialRecovery: SessionRecoveryRecord? = nil
+            initialRecovery: SessionRecoveryRecord? = nil,
+            streamRefreshInterval: TimeInterval? = nil
         ) {
             self.clock = MockTimeClock()
             self.sleepClock = MockSleepClock()
@@ -43,7 +44,8 @@ struct LightingEngineTests {
                 sessionFactory: registry.makeFactory(),
                 nowProvider: { clock.now },
                 uptimeProvider: { clock.uptime },
-                sleepClock: { try await sleepClock.sleep(for: $0) }
+                sleepClock: { try await sleepClock.sleep(for: $0) },
+                streamRefreshInterval: streamRefreshInterval
             )
         }
 
@@ -843,5 +845,101 @@ struct LightingEngineTests {
         #expect(h.lock.activeHoldCount == 1)
 
         await h.engine.stop()
+    }
+
+    @Test func productionDefaultRefreshesStaticFramesEveryQuarterSecondWithoutConfigRewrites() async throws {
+        let clock = MockTimeClock()
+        let sleepClock = MockSleepClock()
+        let monitor = MockDeviceTransportMonitor(initialTransports: [.wired])
+        let store = InMemoryRecoveryStore()
+        let lock = MockDeviceLock()
+        let lifecycle = MockSystemLifecycleObserver()
+        let registry = MockHIDSessionRegistry()
+        let engine = LightingEngine(
+            initialTransport: .wired,
+            initialPolicy: .dotMatrixWithUrgentBacklight,
+            transportMonitor: monitor,
+            recoveryStore: store,
+            deviceLock: lock,
+            lifecycleObserver: lifecycle,
+            diagnosticsLog: YogoDiagnosticsLog(maxEntries: 50),
+            sessionFactory: registry.makeFactory(),
+            nowProvider: { clock.now },
+            uptimeProvider: { clock.uptime },
+            sleepClock: { try await sleepClock.sleep(for: $0) }
+        )
+
+        let stream = await engine.statusStream()
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        await engine.start()
+        _ = await iterator.next()
+        _ = await iterator.next()
+
+        let hw = registry.wired
+        let cw = try KnobFeedbackRenderer.frame(for: .step(clockwise: true))
+        let ccw = try KnobFeedbackRenderer.frame(for: .step(clockwise: false))
+
+        // Spin CW at t=0.0 with 0.5s linger: first wake is watchdog refresh at 0.25s.
+        await engine.upsertLayer(EngineLayerSpec(
+            id: InputActionPipeline.knobLayerID,
+            priority: .transientFeedback,
+            content: .staticFrame(cw),
+            expiresAt: clock.now.addingTimeInterval(0.5),
+            startedAt: clock.now
+        ))
+        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        #expect(hw.count(command: 0x15, kind: .request) == 0)
+        let firstWake = try await sleepClock.waitUntilScheduled()
+        #expect(abs(firstWake - 0.25) < 0.001)
+
+        // Repeat CW at t=0.12 (extends expiry to 0.62s): deduped, wake remains at t=0.25 (0.13s).
+        clock.advance(by: 0.12)
+        await engine.upsertLayer(EngineLayerSpec(
+            id: InputActionPipeline.knobLayerID,
+            priority: .transientFeedback,
+            content: .staticFrame(cw),
+            expiresAt: clock.now.addingTimeInterval(0.5),
+            startedAt: clock.now
+        ))
+        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        let secondWake = try await sleepClock.waitUntilScheduled()
+        #expect(abs(secondWake - 0.13) < 0.001)
+
+        // At t=0.25, watchdog refresh re-sends 0x3C with zero 0x15 writes.
+        clock.advance(by: 0.13)
+        try sleepClock.fireNext()
+        _ = try await sleepClock.waitUntilScheduled()
+        #expect(hw.count(command: 0x3C, kind: .request) == 4)
+        #expect(hw.count(command: 0x15, kind: .request) == 0)
+
+        // Switch immediately to CCW at t=0.30 (extends expiry to 0.80s): sends immediately.
+        clock.advance(by: 0.05)
+        await engine.upsertLayer(EngineLayerSpec(
+            id: InputActionPipeline.knobLayerID,
+            priority: .transientFeedback,
+            content: .staticFrame(ccw),
+            expiresAt: clock.now.addingTimeInterval(0.5),
+            startedAt: clock.now
+        ))
+        #expect(hw.count(command: 0x3C, kind: .request) == 6)
+        let ccwRefresh = try await sleepClock.waitUntilScheduled()
+        #expect(abs(ccwRefresh - 0.25) < 0.001)
+
+        // Fire refresh at t=0.55, then expiry at t=0.80 restores hardware lighting cleanly.
+        clock.advance(by: 0.25)
+        try sleepClock.fireNext()
+        let expiryWake = try await sleepClock.waitUntilScheduled()
+        #expect(abs(expiryWake - 0.25) < 0.001)
+        #expect(hw.count(command: 0x3C, kind: .request) == 8)
+
+        clock.advance(by: 0.25)
+        try sleepClock.fireNext()
+        let status = try await MockLightingFixtures.waitForStatus(of: engine) { $0.phase == .idle }
+        #expect(status.phase == .idle)
+        #expect(hw.count(command: 0x3D, kind: .request) == 1)
+        #expect(hw.count(command: 0x15, kind: .request) == 2)
+
+        await engine.stop()
     }
 }

@@ -206,7 +206,7 @@ struct TransportFPSAndInputPipelineTests {
         let feedbackLayer = try #require(await sink.lastLayer())
         #expect(feedbackLayer.id == InputActionPipeline.knobLayerID)
         #expect(feedbackLayer.priority == .transientFeedback)
-        #expect(abs((feedbackLayer.expiresAt?.timeIntervalSince(clock.now) ?? 0) - 1.2) < 0.001)
+        #expect(abs((feedbackLayer.expiresAt?.timeIntervalSince(clock.now) ?? 0) - InputActionPipeline.knobFeedbackDuration) < 0.001)
         if case .staticFrame(let frame) = feedbackLayer.content {
             #expect(frame.pixels?.count == 36)
             #expect(frame.keys == nil)

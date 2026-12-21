@@ -122,6 +122,11 @@ public extension HIDTransportSession {
 /// keeps the vendor session alive every 2 seconds, and writes `0x15` at most once
 /// during `endAndRestore()` only if the firmware changed known mode bytes.
 public final class LightingSessionStateMachine {
+    /// Safely below YOGO 75 PRO 1.26 firmware's ~0.5s `0x3C` dot-matrix
+    /// blanking watchdog so static frames stay visible without dropping to black.
+    public static let defaultStreamRefreshInterval: TimeInterval = 0.25
+    private static let timeEpsilon: TimeInterval = 1e-6
+
     private let session: HIDTransportSession
     private let recoveryStore: RecoveryStore
     private let sleepInterval: TimeInterval
@@ -132,6 +137,8 @@ public final class LightingSessionStateMachine {
     private var sessionOpened = false
     private var lastPixelsPayload: [UInt8]?
     private var lastKeysPayload: [UInt8]?
+    private var lastPixelsSentTime: TimeInterval?
+    private var lastKeysSentTime: TimeInterval?
     private var lastKeepaliveTime: TimeInterval?
 
     public var isActive: Bool { activeRecovery != nil }
@@ -174,6 +181,8 @@ public final class LightingSessionStateMachine {
             activeRecovery = record
             lastPixelsPayload = nil
             lastKeysPayload = nil
+            lastPixelsSentTime = nil
+            lastKeysSentTime = nil
             lastKeepaliveTime = now
         } catch {
             _ = try? session.request(command: 0x11)
@@ -187,7 +196,11 @@ public final class LightingSessionStateMachine {
     /// Shrinking active channels safely ends and restores the previous session before
     /// starting the narrower channel set, avoiding unverified mid-stream `0x15` writes.
     @discardableResult
-    public func apply(frame: LightingFrame, now: TimeInterval = 0) throws -> Bool {
+    public func apply(
+        frame: LightingFrame,
+        now: TimeInterval = 0,
+        refreshInterval: TimeInterval? = nil
+    ) throws -> Bool {
         if let current = activeRecovery {
             let droppingPixels = current.pixelsStarted && frame.pixels == nil
             let droppingKeys = current.keysStarted && frame.keys == nil
@@ -204,28 +217,72 @@ public final class LightingSessionStateMachine {
             throw LightingSessionError.unavailable(session.transport)
         }
 
-        var transmitted = false
-        if let pixels = frame.pixelPayload, pixels != lastPixelsPayload {
-            if !recovery.pixelsStarted {
-                recovery.pixelsStarted = true
-                try recoveryStore.save(recovery)
-                activeRecovery = recovery
-            }
-            try send(command: 0x3C, payload: pixels)
-            lastPixelsPayload = pixels
-            transmitted = true
+        let validRefresh: TimeInterval?
+        if let refreshInterval, refreshInterval.isFinite, refreshInterval > 0 {
+            validRefresh = refreshInterval
+        } else {
+            validRefresh = nil
         }
-        if let keys = frame.keyPayload, keys != lastKeysPayload {
-            if !recovery.keysStarted {
-                recovery.keysStarted = true
-                try recoveryStore.save(recovery)
-                activeRecovery = recovery
+
+        var transmitted = false
+        if let pixels = frame.pixelPayload {
+            let changed = pixels != lastPixelsPayload
+            let refreshDue: Bool
+            if let validRefresh, let lastSent = lastPixelsSentTime {
+                refreshDue = (now - lastSent + Self.timeEpsilon) >= validRefresh
+            } else {
+                refreshDue = false
             }
-            try send(command: 0x2E, payload: keys)
-            lastKeysPayload = keys
-            transmitted = true
+            if changed || refreshDue {
+                if !recovery.pixelsStarted {
+                    recovery.pixelsStarted = true
+                    try recoveryStore.save(recovery)
+                    activeRecovery = recovery
+                }
+                try send(command: 0x3C, payload: pixels)
+                lastPixelsPayload = pixels
+                lastPixelsSentTime = now
+                transmitted = true
+            }
+        }
+        if let keys = frame.keyPayload {
+            let changed = keys != lastKeysPayload
+            let refreshDue: Bool
+            if let validRefresh, let lastSent = lastKeysSentTime {
+                refreshDue = (now - lastSent + Self.timeEpsilon) >= validRefresh
+            } else {
+                refreshDue = false
+            }
+            if changed || refreshDue {
+                if !recovery.keysStarted {
+                    recovery.keysStarted = true
+                    try recoveryStore.save(recovery)
+                    activeRecovery = recovery
+                }
+                try send(command: 0x2E, payload: keys)
+                lastKeysPayload = keys
+                lastKeysSentTime = now
+                transmitted = true
+            }
         }
         return transmitted
+    }
+
+    public func nextStreamRefreshDelay(now: TimeInterval, refreshInterval: TimeInterval?) -> TimeInterval {
+        guard isActive,
+              let refreshInterval,
+              refreshInterval.isFinite,
+              refreshInterval > 0 else {
+            return .infinity
+        }
+        var earliest: TimeInterval = .infinity
+        if lastPixelsPayload != nil, let last = lastPixelsSentTime {
+            earliest = min(earliest, max(0.01, refreshInterval - max(0, now - last)))
+        }
+        if lastKeysPayload != nil, let last = lastKeysSentTime {
+            earliest = min(earliest, max(0.01, refreshInterval - max(0, now - last)))
+        }
+        return earliest
     }
 
     public func sendKeepaliveIfNeeded(now: TimeInterval, interval: TimeInterval = 2.0) throws {
@@ -258,6 +315,8 @@ public final class LightingSessionStateMachine {
             activeRecovery = nil
             lastPixelsPayload = nil
             lastKeysPayload = nil
+            lastPixelsSentTime = nil
+            lastKeysSentTime = nil
             lastKeepaliveTime = nil
         }
 
@@ -296,6 +355,8 @@ public final class LightingSessionStateMachine {
         activeRecovery = nil
         lastPixelsPayload = nil
         lastKeysPayload = nil
+        lastPixelsSentTime = nil
+        lastKeysSentTime = nil
         lastKeepaliveTime = nil
     }
 

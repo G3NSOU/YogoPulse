@@ -25,7 +25,8 @@ struct ChallengerRegressionTests {
             initialTransport: YogoTransport = .wired,
             initialTransports: [YogoTransport] = [.wired],
             initialPolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
-            initialRecovery: SessionRecoveryRecord? = nil
+            initialRecovery: SessionRecoveryRecord? = nil,
+            streamRefreshInterval: TimeInterval? = nil
         ) {
             self.clock = MockTimeClock()
             self.sleepClock = MockSleepClock()
@@ -48,7 +49,8 @@ struct ChallengerRegressionTests {
                 sessionFactory: registry.makeFactory(),
                 nowProvider: { clock.now },
                 uptimeProvider: { clock.uptime },
-                sleepClock: { try await sleepClock.sleep(for: $0) }
+                sleepClock: { try await sleepClock.sleep(for: $0) },
+                streamRefreshInterval: streamRefreshInterval
             )
         }
 
