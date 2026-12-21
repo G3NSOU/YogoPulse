@@ -87,3 +87,39 @@ import YogoCore
     #expect(try AILightingPresetLibrary.animation(forSceneIdentifier: "custom.scene") == nil)
     #expect(try AILightingPresetLibrary.animation(forSceneIdentifier: "ai.working.unknown") == nil)
 }
+
+@Test func loopingPresetsCloseSeamlesslyAtCycleBoundary() throws {
+    let loopingStates: [AITaskState] = [.working, .awaitingUser, .failed]
+    let sources: [AIEventSource?] = [nil, .codex, .antigravity]
+
+    for state in loopingStates {
+        for source in sources {
+            for mode in AILightingChannelMode.allCases {
+                let candidate = try AILightingPresetLibrary.animation(for: state, source: source, channels: mode)
+                let animation = try #require(candidate)
+                #expect(animation.loops == true)
+                #expect(animation.keyframes.first?.time == 0)
+                #expect(animation.keyframes.last?.time == animation.duration)
+                #expect(animation.keyframes.first?.frame == animation.keyframes.last?.frame)
+            }
+        }
+    }
+
+    let workingCandidate = try AILightingPresetLibrary.animation(for: .working, source: .codex, channels: .pixelsOnly)
+    let working = try #require(workingCandidate)
+    #expect(working.keyframes.count == 21)
+    let f00 = try working.frame(at: 0.0)
+    let f20 = try working.frame(at: 2.0)
+    #expect(f00 == f20)
+
+    let f15 = try working.frame(at: 1.5)
+    let f16 = try working.frame(at: 1.6)
+    let f17 = try working.frame(at: 1.7)
+    let f18 = try working.frame(at: 1.8)
+    let f19 = try working.frame(at: 1.9)
+    #expect(f15 != f16)
+    #expect(f16 != f17)
+    #expect(f17 != f18)
+    #expect(f18 != f19)
+    #expect(f19 != f00)
+}

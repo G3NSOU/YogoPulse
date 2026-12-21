@@ -18,7 +18,7 @@
 - **硬件与固件边界**：仅适配有线 USB（`0x119B`）与 2.4G（`0x11FF`），蓝牙保持普通键盘功能；保留原厂 `1.26` 固件与板载配置/宏，不刷机、不盲写键位矩阵。键盘物理开关处于 2.4G 档位时有线接口仅充电。
 - **零打扰发现原则**：普通设备发现与启动读取不发送动态灯效或持久配置；长连接仅在 `idle → active` 时读一次 `0x14` 快照并写恢复记录，状态切换只换帧不写 `0x15`，全部结束或睡眠/退出前再统一恢复。
 - **默认打扰策略（方案 A）与差异化帧率**：点阵显示 AI/小组件，全键背光保留原厂效果，仅 `awaitingUser` / `failed` 及显式预览/场景常驻可接管背光。2.4G 默认仅刷 6×6 点阵（保留背光同步能力不删除，用户切到背光同步时需提示动画可能掉帧）；有线 USB 放开高帧率上限（最高 15 FPS）。
-- **签名与安装**：构建统一走 `scripts/build-app.sh`（自动使用本地证书 `YogoControl Local Dev`）；未经明确授权不覆盖 `/Applications/YogoControl.app`，不发送改变物理键盘灯效的真机报文，不发布远程仓库。
+- **签名与安装**：构建统一走 `scripts/build-app.sh`（自动使用本地证书 `YogoControl Local Dev`）；自 2026-12-21 起用户已常驻授权：每轮 L3 真机检查点交接前，由 AGY 先优雅退出旧版/开发版 `YogoControl`，再运行 `scripts/install-app.sh debug --restart` 覆盖安装最新签名版 `/Applications/YogoControl.app` 并启动（确保输入监控/辅助功能 TCC 授权稳定绑定在 `/Applications/YogoControl.app`）。未经授权不发送改变物理键盘灯效的真机报文，不发布远程仓库。
 - **架构边界**：`probes/` 仅作历史参考；App 与 CLI 共用 `YogoCore` / `YogoHID`；正式视觉 UI 与 App Icon 统一留到 M5。
 
 ## 开发与真机同步验证机制（Checkpoint 驱动）
@@ -27,7 +27,7 @@
 
 1. **L1 离线回归（每次必跑）**：`swift --version`、`swift build`、`swift test`、`scripts/build-app.sh`、`codesign --verify --strict build/YogoControl.app`。
 2. **L2 只读真机检查（开发期自动跑）**：`swift run yogoctl diagnostics`、`list`、`info wireless`（仅当不修改灯效/配置时）。
-3. **L3 互动真机检查点（同步停靠）**：每个阶段按 2–3 个小切片推进；凡涉及未知硬件键值、真实日志/Hook 字段、系统权限弹窗、安装 `/Applications/YogoControl.app` 或肉眼核验点阵/背光时，停在检查点并向用户提供 **1–3 步极简核验清单**，用户配合确认后再推进下一切片。
+3. **L3 互动真机检查点（同步停靠）**：每个阶段按 2–3 个小切片推进；每次交接 L3 检查点前，AGY 必须先优雅退出运行中的旧版/开发版 `YogoControl`，执行 `scripts/install-app.sh debug --restart` 用 `YogoControl Local Dev` 签名更新 `/Applications/YogoControl.app`，确认不存在 `pending-lighting-recovery.json`，并启动 `/Applications/YogoControl.app`；凡涉及未知硬件键值、真实日志/Hook 字段、系统权限弹窗或肉眼核验点阵/背光时，停在检查点并向用户提供 **1–3 步极简核验清单**，用户配合确认后再推进下一切片。
 
 ## 阶段完成标准（默认适用全部里程碑）
 
@@ -40,7 +40,7 @@
 
 - **自主推进**：遇到非致命小问题（工具函数缺失、布局微调、测试样例补全等），按最佳实践自行决策并继续推进，不要打断用户。
 - **必须暂停汇报**：
-  1. 到达 L3 真机检查点，或需要用户提供外部 Key/账号、授予系统权限（输入监控/辅助功能）、安装覆盖 `/Applications/YogoControl.app`、配合按键/目视灯效；
+  1. 到达 L3 真机检查点（AGY 完成旧版退出与 `/Applications/YogoControl.app` 更新启动后），或需要用户提供外部 Key/账号、授予系统权限（输入监控/辅助功能）、配合按键/目视灯效；
   2. 需要删除或大范围重构已验证的 `YogoCore` / `YogoHID` 核心文件；
   3. 同一报错连续修复 3 次仍未解决。
 

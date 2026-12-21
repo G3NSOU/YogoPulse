@@ -101,33 +101,39 @@ public enum AILightingPresetLibrary {
             accent = RGBColor(red: 0, green: 165, blue: 200) // neutral cyan
         }
         let dim = scaled(accent, by: 0.25)
-        let keyLow = scaled(accent, by: 0.18)
-        let keyHigh = scaled(accent, by: 0.45)
+        let keyLowFactor = 0.18
+        let keyHighFactor = 0.45
 
         // Outer ring in clockwise order on the 6x6 matrix.
         let ring = [0, 1, 2, 3, 4, 5, 11, 17, 23, 29, 35, 34, 33, 32, 31, 30, 24, 18, 12, 6]
-        let times: [TimeInterval] = [0.0, 0.5, 1.0, 1.5]
+        let totalDuration: TimeInterval = 2.0
+        let stepDuration = totalDuration / Double(ring.count)
         let presetName = sceneIdentifier(for: .working, source: source)
-        let keyframes = try times.enumerated().map { step, time in
+        let glyph: [Int]
+        switch source {
+        case .codex: glyph = [8, 9, 13, 19, 26, 27] // compact C
+        case .antigravity: glyph = [9, 14, 15, 16, 20, 21, 22, 27] // compact star
+        case nil: glyph = []
+        }
+        // Include an explicit closing keyframe at t == duration matching t == 0
+        // so looping playback glides continuously without stalling at cycle end.
+        let keyframes = try (0...ring.count).map { step in
+            let time = step == ring.count ? totalDuration : Double(step) * stepDuration
             var pixels = Array(repeating: black, count: pixelCount)
             for idx in ring {
                 pixels[idx] = dim
             }
-            let head = (step * 5) % ring.count
+            let head = step % ring.count
             for trail in 0..<4 {
                 let ringIdx = ring[(head + ring.count - trail) % ring.count]
                 let factor = trail == 0 ? 1.0 : max(0.35, 1.0 - Double(trail) * 0.22)
                 pixels[ringIdx] = scaled(accent, by: factor)
             }
             // Preserve a source-specific glyph within the moving perimeter.
-            let glyph: [Int]
-            switch source {
-            case .codex: glyph = [8, 9, 13, 19, 26, 27] // compact C
-            case .antigravity: glyph = [9, 14, 15, 16, 20, 21, 22, 27] // compact star
-            case nil: glyph = []
-            }
             for index in glyph { pixels[index] = accent }
-            let keyColor = step.isMultiple(of: 2) ? keyLow : keyHigh
+            let phase = Double(head) / Double(ring.count)
+            let breath = 0.5 - 0.5 * cos(phase * 2.0 * .pi)
+            let keyColor = scaled(accent, by: keyLowFactor + (keyHighFactor - keyLowFactor) * breath)
             let keys = Array(repeating: keyColor, count: keyCount)
             return LightingKeyframe(
                 id: keyframeID(state: .working, source: source, channels: channels, index: step),
@@ -137,7 +143,7 @@ public enum AILightingPresetLibrary {
         }
         return try LightingAnimation(
             name: presetName,
-            duration: 2.0,
+            duration: totalDuration,
             loops: true,
             interpolation: .linear,
             keyframes: keyframes
