@@ -11,6 +11,8 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
     case accessibilityPermissionRequired
     case applicationNotFound(String)
     case shortcutCreationFailed
+    case confirmationBlockedForCustomSource
+    case confirmationBlockedNotFrontmost(expected: [String], actual: String?)
 
     public var errorDescription: String? {
         switch self {
@@ -20,6 +22,10 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
             "未找到应用：\(bundleID)"
         case .shortcutCreationFailed:
             "无法创建系统快捷键事件"
+        case .confirmationBlockedForCustomSource:
+            "自定义来源任务未绑定 AI 应用窗口，已阻止发送确认按键。"
+        case .confirmationBlockedNotFrontmost(let expected, let actual):
+            "当前前台应用（\(actual ?? "未知")）不是目标 AI 窗口（\(expected.joined(separator: " / "))），已阻止发送确认按键。"
         }
     }
 }
@@ -98,7 +104,7 @@ public struct CoreAudioVolumeReader: SystemLevelReading {
     }
 }
 
-public final class MacOSSystemActionExecutor: ActionExecuting, @unchecked Sendable {
+public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivating, AIConfirmationSending, @unchecked Sendable {
     private let sceneSwitchHandler: @Sendable (String) async -> Void
 
     public init(sceneSwitchHandler: @escaping @Sendable (String) async -> Void) {
@@ -114,6 +120,59 @@ public final class MacOSSystemActionExecutor: ActionExecuting, @unchecked Sendab
         case .switchScene(let identifier):
             await sceneSwitchHandler(identifier)
         }
+    }
+
+    @MainActor
+    public func activateAIApplication(for source: AIEventSource) async throws {
+        let candidateBundleIDs = AIAppBundlePolicy.allowedBundleIDs(for: source)
+        guard !candidateBundleIDs.isEmpty else { return }
+
+        let runningApps = NSWorkspace.shared.runningApplications
+        for bundleID in candidateBundleIDs {
+            if let running = runningApps.first(where: { $0.bundleIdentifier == bundleID }) {
+                if let bundleURL = running.bundleURL {
+                    let configuration = NSWorkspace.OpenConfiguration()
+                    configuration.activates = true
+                    _ = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration)
+                } else {
+                    running.activate()
+                }
+                return
+            }
+        }
+
+        for bundleID in candidateBundleIDs {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                return
+            }
+        }
+
+        throw SystemActionError.applicationNotFound(candidateBundleIDs[0])
+    }
+
+    @MainActor
+    public func frontmostBundleIdentifier() async -> String? {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    @MainActor
+    public func sendConfirmationShortcut(
+        for source: AIEventSource,
+        keyCode: UInt16,
+        modifiers: Set<ActionModifier>
+    ) async throws {
+        let allowed = AIAppBundlePolicy.allowedBundleIDs(for: source)
+        guard !allowed.isEmpty else {
+            throw SystemActionError.confirmationBlockedForCustomSource
+        }
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let frontmost, allowed.contains(frontmost) else {
+            throw SystemActionError.confirmationBlockedNotFrontmost(expected: allowed, actual: frontmost)
+        }
+        try performShortcut(keyCode: keyCode, modifiers: modifiers)
     }
 
     @MainActor

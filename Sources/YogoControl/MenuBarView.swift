@@ -16,6 +16,11 @@ struct MenuBarView: View {
             Text("输入监听：\(coordinator.isInputListenerRunning ? "运行中" : "已停止")")
             Text("帧率策略：\(coordinator.currentAnimationFPSDescription)")
             Text("活动图层：点阵 \(coordinator.engineStatus.activePixelLayerID ?? "无") · 背光 \(coordinator.engineStatus.activeKeyLayerID ?? "无")")
+            Text("AI 任务：\(aiTasksSummary)")
+            if let highlight = coordinator.aiSnapshot.focusedTask ?? coordinator.aiSnapshot.prominentTask {
+                Text("当前焦点：\(AppCoordinator.aiTaskSummary(highlight))")
+            }
+            Text("Hook 状态：\(coordinator.hookSummaryText)")
 
             if showsWirelessBacklightWarning {
                 Text("提示：2.4G 下开启背光同步限幅 3 FPS，动画可能掉帧；高帧率建议使用有线 USB。")
@@ -40,6 +45,16 @@ struct MenuBarView: View {
         }
         .disabled(coordinator.isBusy || (!coordinator.engineStatus.hasPendingRecovery && coordinator.engineStatus.phase != .active))
 
+        Button("静默消警（清除当前 AI 提醒）") {
+            Task {
+                await coordinator.silenceCurrentAIAlert()
+            }
+        }
+        .disabled(!coordinator.aiSnapshot.hasUnacknowledgedAlert)
+
+        Toggle("启用 AI 状态监测", isOn: aiMonitoringBinding)
+        Toggle("6×6 多任务看板", isOn: multiTaskDashboardBinding)
+        Toggle("旋钮长按确认（仅前台 AI 窗生效）", isOn: knobLongPressBinding)
         Toggle("启用后台输入动作", isOn: inputActionsBinding)
         Toggle("旋钮 6×6 视觉反馈", isOn: knobFeedbackBinding)
 
@@ -89,6 +104,51 @@ struct MenuBarView: View {
             return "未连接"
         }
         return coordinator.availableTransports.map(\.label).joined(separator: "、")
+    }
+
+    private var aiTasksSummary: String {
+        if !coordinator.enableAIMonitoring {
+            return "监测已关闭"
+        }
+        let count = coordinator.aiSnapshot.visibleTasks.count
+        if count == 0 {
+            return "空闲（0 个活动任务）"
+        }
+        let alertText = coordinator.aiSnapshot.hasUnacknowledgedAlert ? " · 存在待消警提醒" : ""
+        return "\(count) 个可见任务\(alertText)"
+    }
+
+    private var aiMonitoringBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableAIMonitoring },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableAIMonitoring(newValue)
+                }
+            }
+        )
+    }
+
+    private var multiTaskDashboardBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableMultiTaskDashboard },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableMultiTaskDashboard(newValue)
+                }
+            }
+        )
+    }
+
+    private var knobLongPressBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.allowKnobLongPressConfirmation },
+            set: { newValue in
+                Task {
+                    await coordinator.setAllowKnobLongPressConfirmation(newValue)
+                }
+            }
+        )
     }
 
     private var inputActionsBinding: Binding<Bool> {

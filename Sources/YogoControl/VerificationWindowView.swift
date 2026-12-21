@@ -59,12 +59,14 @@ struct VerificationWindowView: View {
                 deviceAndRecoverySection
                 scenePolicyAndLayerSection
                 actionsGesturesAndPermissionsSection
+                aiEventCenterSection
                 diagnosticsSection
             }
             .formStyle(.grouped)
             .navigationTitle("YOGO 75 PRO 开发验证")
             .task {
                 coordinator.refreshPermissions()
+                coordinator.refreshHookStatus()
                 await coordinator.refreshLogs()
             }
         }
@@ -440,7 +442,282 @@ struct VerificationWindowView: View {
         }
     }
 
-    // MARK: - 4. 诊断日志与导出
+    // MARK: - 4. AI 事件中心与多任务看板（M3）
+
+    private var aiEventCenterSection: some View {
+        Section("AI 事件中心与多任务看板（M3）") {
+            Toggle("启用 AI 状态监测（Codex JSONL + AGY/Codex Hook）", isOn: aiMonitoringBinding)
+            Toggle("6×6 多任务看板模式（关闭则显示单任务主提醒）", isOn: multiTaskDashboardBinding)
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("6×6 点阵实时软件预览")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    matrixPreviewGrid
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("活动任务（\(coordinator.aiSnapshot.visibleTasks.count)）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("静默消警") {
+                            Task { await coordinator.silenceCurrentAIAlert() }
+                        }
+                        .disabled(!coordinator.aiSnapshot.hasUnacknowledgedAlert)
+                    }
+
+                    if coordinator.aiSnapshot.visibleTasks.isEmpty {
+                        Text("当前无活动 AI 任务（空闲状态，旋钮回落当前场景规则）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(coordinator.aiSnapshot.visibleTasks, id: \.task) { event in
+                            aiTaskRow(event)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("双源 Hook 安全配置与卸载")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("刷新状态") {
+                        coordinator.refreshHookStatus()
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Antigravity (~/.gemini/config/hooks.json)")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(AppCoordinator.agyHookStateLabel(coordinator.hookStatus.agy.state))
+                            .font(.caption)
+                            .foregroundStyle(coordinator.hookStatus.agy.state == .enabled ? .green : .secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Label(
+                            coordinator.hookStatus.agy.orcaUntouched ? "orca-status 完整保留" : "orca-status 异常",
+                            systemImage: coordinator.hookStatus.agy.orcaUntouched ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(coordinator.hookStatus.agy.orcaUntouched ? .green : .red)
+
+                        Text("备份：\(coordinator.hookStatus.agy.hasBackup ? "已就绪" : "首次写入时自动创建")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Button("启用/升级 AGY Hook") {
+                            Task { await coordinator.enableAGYHook() }
+                        }
+                        Button("停用") {
+                            Task { await coordinator.disableAGYHook() }
+                        }
+                        Button("安全卸载", role: .destructive) {
+                            Task { await coordinator.uninstallAGYHook() }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Codex (~/.codex/hooks.json)")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(AppCoordinator.codexHookStateLabel(coordinator.hookStatus.codex.state))
+                            .font(.caption)
+                            .foregroundStyle(coordinator.hookStatus.codex.state == .enabled ? .green : .secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Label(
+                            "已保护 \(coordinator.hookStatus.codex.existingEntryCount) 个原有条目（Orca / Memmy）",
+                            systemImage: "checkmark.shield.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.green)
+
+                        Text("备份：\(coordinator.hookConfigManager.codexBackupURL.lastPathComponent)\(coordinator.hookStatus.codex.hasBackup ? "（已存在）" : "（首次写入自动创建）")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Button("启用 Codex Hook") {
+                            Task { await coordinator.enableCodexHook() }
+                        }
+                        Button("安全卸载", role: .destructive) {
+                            Task { await coordinator.uninstallCodexHook() }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("旋钮 AI 联动与安全护栏")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("旋转：切换 6×6 焦点行 · 单击：消警并切至对应 AI 窗口（不发回车） · 双击：静默消警不切窗 · 长按：默认关闭")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("允许旋钮长按确认（默认关闭；仅前台已是目标 Codex / Antigravity 窗口时发送回车，custom 任务始终阻止）", isOn: knobLongPressBinding)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("离线任务状态模拟（仅写入内存聚合器，不改写 Hook 或 config.json）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button("AGY 进行中") {
+                        Task { await coordinator.injectSimulatedAITask(source: .antigravity, state: .working) }
+                    }
+                    Button("AGY 等待确认") {
+                        Task { await coordinator.injectSimulatedAITask(source: .antigravity, state: .awaitingUser) }
+                    }
+                    Button("Codex 等待确认") {
+                        Task { await coordinator.injectSimulatedAITask(source: .codex, state: .awaitingUser) }
+                    }
+                    Button("Codex 失败") {
+                        Task { await coordinator.injectSimulatedAITask(source: .codex, state: .failed) }
+                    }
+                    Button("自定义 完成") {
+                        Task { await coordinator.injectSimulatedAITask(source: .custom, state: .completed) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var matrixPreviewGrid: some View {
+        let frame = coordinator.aiSnapshot.matrixPreviewFrame
+            ?? AIMultiTaskMatrixRenderer.frame(
+                tasks: coordinator.aiSnapshot.visibleTasks,
+                focusedTaskID: coordinator.aiSnapshot.focusedTaskID,
+                acknowledgedEventIDs: coordinator.aiSnapshot.acknowledgedEventIDs,
+                phase: 0
+            )
+        let pixels = frame?.pixels ?? Array(repeating: RGBColor(red: 0, green: 0, blue: 0), count: 36)
+
+        return VStack(spacing: 4) {
+            ForEach(0..<6, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(0..<6, id: \.self) { col in
+                        let idx = row * 6 + col
+                        let rgb = idx < pixels.count ? pixels[idx] : RGBColor(red: 0, green: 0, blue: 0)
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color(
+                                red: Double(rgb.red) / 255.0,
+                                green: Double(rgb.green) / 255.0,
+                                blue: Double(rgb.blue) / 255.0
+                            ))
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3)
+                                    .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                            )
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.88))
+        )
+    }
+
+    private func aiTaskRow(_ event: AIEvent) -> some View {
+        let isFocused = (event.task == coordinator.aiSnapshot.focusedTaskID)
+        let isAcknowledged = (coordinator.aiSnapshot.acknowledgedEventIDs[event.task] == event.id)
+        let srcRGB = AIMultiTaskMatrixRenderer.sourceColor(for: event.task.source)
+        let srcColor = Color(
+            red: Double(srcRGB.red) / 255.0,
+            green: Double(srcRGB.green) / 255.0,
+            blue: Double(srcRGB.blue) / 255.0
+        )
+
+        return HStack(spacing: 8) {
+            Text(isFocused ? "★" : "·")
+                .font(.caption.bold())
+                .foregroundStyle(isFocused ? .yellow : .secondary)
+
+            Text(AppCoordinator.aiSourceLabel(event.task.source))
+                .font(.caption2.bold())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(srcColor.opacity(0.22), in: Capsule())
+                .foregroundStyle(srcColor)
+
+            Text(event.task.identifier)
+                .font(.caption.monospaced())
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer()
+
+            Text(AppCoordinator.aiStateLabel(event.state))
+                .font(.caption2)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(aiStateBadgeColor(event.state).opacity(0.18), in: Capsule())
+                .foregroundStyle(aiStateBadgeColor(event.state))
+
+            if event.state == .awaitingUser || event.state == .failed {
+                Text(isAcknowledged ? "已消警" : "未消警")
+                    .font(.caption2)
+                    .foregroundStyle(isAcknowledged ? Color.secondary : Color.orange)
+            }
+
+            Button("聚焦") {
+                Task { await coordinator.focusAITask(event.task) }
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+
+            if (event.state == .awaitingUser || event.state == .failed) && !isAcknowledged {
+                Button("消警") {
+                    Task { await coordinator.acknowledgeAITask(event.task) }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isFocused ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Task { await coordinator.focusAITask(event.task) }
+        }
+    }
+
+    private func aiStateBadgeColor(_ state: AITaskState) -> Color {
+        switch state {
+        case .working: .cyan
+        case .awaitingUser: .orange
+        case .failed: .red
+        case .completed: .green
+        case .cancelled: .secondary
+        }
+    }
+
+    // MARK: - 5. 诊断日志与导出
 
     private var diagnosticsSection: some View {
         Section("诊断日志与导出") {
@@ -564,6 +841,39 @@ struct VerificationWindowView: View {
             set: { newValue in
                 Task {
                     await coordinator.setEnableKnobFeedback(newValue)
+                }
+            }
+        )
+    }
+
+    private var aiMonitoringBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableAIMonitoring },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableAIMonitoring(newValue)
+                }
+            }
+        )
+    }
+
+    private var multiTaskDashboardBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableMultiTaskDashboard },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableMultiTaskDashboard(newValue)
+                }
+            }
+        )
+    }
+
+    private var knobLongPressBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.allowKnobLongPressConfirmation },
+            set: { newValue in
+                Task {
+                    await coordinator.setAllowKnobLongPressConfirmation(newValue)
                 }
             }
         )

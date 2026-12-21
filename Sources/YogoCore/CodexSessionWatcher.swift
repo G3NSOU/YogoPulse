@@ -5,6 +5,8 @@ public actor CodexSessionWatcher {
         var offset: UInt64 = 0
         var partial = Data()
         var discarding = false
+        var activeTurnID: String?
+        var awaitingCallIDs: Set<String> = []
     }
 
     private let root: URL
@@ -68,7 +70,34 @@ public actor CodexSessionWatcher {
             }
             cursor.partial.append(contentsOf: part.element)
             if isComplete {
-                if let event = CodexEventAdapter.event(from: cursor.partial, sessionIdentifier: session) { output.append(event) }
+                if let parsed = CodexEventAdapter.parseJSONLLine(
+                    cursor.partial,
+                    sessionIdentifier: session,
+                    activeTurnID: cursor.activeTurnID,
+                    awaitingCallIDs: cursor.awaitingCallIDs
+                ) {
+                    if let started = parsed.startedTurnID {
+                        if cursor.activeTurnID != started {
+                            cursor.awaitingCallIDs.removeAll()
+                        }
+                        cursor.activeTurnID = started
+                    }
+                    if let awaiting = parsed.awaitingCallID {
+                        cursor.awaitingCallIDs.insert(awaiting)
+                    }
+                    if let resolved = parsed.resolvedCallID {
+                        cursor.awaitingCallIDs.remove(resolved)
+                    }
+                    if let ended = parsed.endedTurnID {
+                        if cursor.activeTurnID == ended || cursor.activeTurnID == nil {
+                            cursor.activeTurnID = nil
+                            cursor.awaitingCallIDs.removeAll()
+                        }
+                    }
+                    if let event = parsed.event {
+                        output.append(event)
+                    }
+                }
                 cursor.partial.removeAll(keepingCapacity: true)
             }
         }

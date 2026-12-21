@@ -88,6 +88,23 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var enableInputMethodIndicator: Bool
     public var enableMultiTaskDashboard: Bool
     public var launchAtLogin: Bool
+    public var allowKnobLongPressConfirmation: Bool
+    public var knobConfirmationKeyCode: UInt16
+    public var knobConfirmationModifiers: Set<ActionModifier>
+
+    private enum CodingKeys: String, CodingKey {
+        case preferredTransport
+        case disturbancePolicy
+        case enableAIMonitoring
+        case enableInputActions
+        case enableKnobFeedback
+        case enableInputMethodIndicator
+        case enableMultiTaskDashboard
+        case launchAtLogin
+        case allowKnobLongPressConfirmation
+        case knobConfirmationKeyCode
+        case knobConfirmationModifiers
+    }
 
     public init(
         preferredTransport: YogoTransport = .wireless,
@@ -97,7 +114,10 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         enableKnobFeedback: Bool = true,
         enableInputMethodIndicator: Bool = true,
         enableMultiTaskDashboard: Bool = true,
-        launchAtLogin: Bool = false
+        launchAtLogin: Bool = false,
+        allowKnobLongPressConfirmation: Bool = false,
+        knobConfirmationKeyCode: UInt16 = 36,
+        knobConfirmationModifiers: Set<ActionModifier> = []
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -107,6 +127,24 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.enableInputMethodIndicator = enableInputMethodIndicator
         self.enableMultiTaskDashboard = enableMultiTaskDashboard
         self.launchAtLogin = launchAtLogin
+        self.allowKnobLongPressConfirmation = allowKnobLongPressConfirmation
+        self.knobConfirmationKeyCode = knobConfirmationKeyCode
+        self.knobConfirmationModifiers = knobConfirmationModifiers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.preferredTransport = try container.decodeIfPresent(YogoTransport.self, forKey: .preferredTransport) ?? .wireless
+        self.disturbancePolicy = try container.decodeIfPresent(LightingDisturbancePolicy.self, forKey: .disturbancePolicy) ?? .dotMatrixWithUrgentBacklight
+        self.enableAIMonitoring = try container.decodeIfPresent(Bool.self, forKey: .enableAIMonitoring) ?? true
+        self.enableInputActions = try container.decodeIfPresent(Bool.self, forKey: .enableInputActions) ?? false
+        self.enableKnobFeedback = try container.decodeIfPresent(Bool.self, forKey: .enableKnobFeedback) ?? true
+        self.enableInputMethodIndicator = try container.decodeIfPresent(Bool.self, forKey: .enableInputMethodIndicator) ?? true
+        self.enableMultiTaskDashboard = try container.decodeIfPresent(Bool.self, forKey: .enableMultiTaskDashboard) ?? true
+        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.allowKnobLongPressConfirmation = try container.decodeIfPresent(Bool.self, forKey: .allowKnobLongPressConfirmation) ?? false
+        self.knobConfirmationKeyCode = try container.decodeIfPresent(UInt16.self, forKey: .knobConfirmationKeyCode) ?? 36
+        self.knobConfirmationModifiers = try container.decodeIfPresent(Set<ActionModifier>.self, forKey: .knobConfirmationModifiers) ?? []
     }
 }
 

@@ -1,0 +1,206 @@
+import Foundation
+import Testing
+import YogoCore
+
+@Suite("AIMultiTaskMatrixRenderer Tests")
+struct AIMultiTaskMatrixRendererTests {
+    private let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func makeEvent(
+        id: String,
+        source: AIEventSource,
+        identifier: String,
+        state: AITaskState,
+        offset: TimeInterval = 0
+    ) -> AIEvent {
+        AIEvent(
+            id: id,
+            task: AITaskID(source: source, identifier: identifier),
+            state: state,
+            occurredAt: baseTime.addingTimeInterval(offset)
+        )
+    }
+
+    @Test func emptyTasksReturnsNilAndNoAnimationRequired() throws {
+        #expect(AIMultiTaskMatrixRenderer.displayedTasks(from: [], focusedTaskID: nil).isEmpty)
+        #expect(!AIMultiTaskMatrixRenderer.requiresAnimation(tasks: [], focusedTaskID: nil, acknowledgedEventIDs: [:]))
+        #expect(AIMultiTaskMatrixRenderer.frame(tasks: []) == nil)
+        #expect(try AIMultiTaskMatrixRenderer.animation(tasks: []) == nil)
+    }
+
+    @Test func rowLayoutEncodesFocusSourceAndWorkingRunnerAcrossPhases() throws {
+        let codex = makeEvent(id: "e1", source: .codex, identifier: "c1", state: .working)
+        let agy = makeEvent(id: "e2", source: .antigravity, identifier: "a1", state: .completed)
+        let custom = makeEvent(id: "e3", source: .custom, identifier: "u1", state: .cancelled)
+        let tasks = [codex, agy, custom]
+
+        let frame0 = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: agy.task,
+            acknowledgedEventIDs: [:],
+            phase: 0.0
+        ))
+        let pixels0 = try #require(frame0.pixels)
+        #expect(frame0.keys == nil)
+        #expect(pixels0.count == 36)
+
+        let white = RGBColor(red: 255, green: 255, blue: 255)
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        let codexColor = AIMultiTaskMatrixRenderer.sourceColor(for: .codex)
+        let customColor = AIMultiTaskMatrixRenderer.sourceColor(for: .custom)
+
+        // Row 0 (codex, unfocused, working at step 0 -> col 1 active)
+        #expect(pixels0[0] == codexColor)
+        #expect(pixels0[1] == codexColor)
+        #expect(pixels0[2] != codexColor)
+        #expect(pixels0[3] != codexColor)
+        #expect(pixels0[4] != codexColor)
+        #expect(pixels0[5] == black)
+
+        // Row 1 (antigravity, focused, completed) -> white framing at col 0 & col 5, solid green cols 1..4
+        #expect(pixels0[6] == white)
+        for col in 1...4 {
+            #expect(pixels0[6 + col] == RGBColor(red: 0, green: 210, blue: 95))
+        }
+        #expect(pixels0[11] == white)
+
+        // Row 2 (custom, unfocused, cancelled)
+        #expect(pixels0[12] == customColor)
+        for col in 1...4 {
+            #expect(pixels0[12 + col] == RGBColor(red: 55, green: 60, blue: 70))
+        }
+        #expect(pixels0[17] == black)
+
+        // Rows 3...5 off
+        for idx in 18..<36 {
+            #expect(pixels0[idx] == black)
+        }
+
+        // Advance runner dot across cols 2, 3, 4 and wrap cleanly at 1.6s
+        let frameStep1 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.2))
+        let frameStep2 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.4))
+        let frameStep3 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.6))
+        let frameCycleEnd = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 1.6))
+
+        #expect(frameStep1.pixels?[2] == codexColor)
+        #expect(frameStep2.pixels?[3] == codexColor)
+        #expect(frameStep3.pixels?[4] == codexColor)
+        #expect(frameCycleEnd == frame0)
+    }
+
+    @Test func unacknowledgedAlertsPulseAndCalmUponAcknowledgementOrReAlertOnNewID() throws {
+        let waitTask = makeEvent(id: "wait-1", source: .antigravity, identifier: "t1", state: .awaitingUser)
+        let failTask = makeEvent(id: "fail-1", source: .codex, identifier: "t2", state: .failed)
+        let tasks = [waitTask, failTask]
+
+        let high = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: nil,
+            acknowledgedEventIDs: [:],
+            phase: 0.0
+        ).flatMap(\.pixels))
+        let low = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: nil,
+            acknowledgedEventIDs: [:],
+            phase: 0.8
+        ).flatMap(\.pixels))
+
+        // Unacknowledged pulsing changes brightness between phase 0.0 and 0.8 and lights col 5.
+        #expect(high[1].red > low[1].red)
+        #expect(high[5] != RGBColor(red: 0, green: 0, blue: 0))
+        #expect(high[7].red > low[7].red)
+        #expect(high[11] != RGBColor(red: 0, green: 0, blue: 0))
+
+        // Acknowledging both silences pulse & turns off col 5 attention dot.
+        let ackMap: [AITaskID: String] = [
+            waitTask.task: waitTask.id,
+            failTask.task: failTask.id
+        ]
+        #expect(!AIMultiTaskMatrixRenderer.requiresAnimation(
+            tasks: tasks,
+            focusedTaskID: nil,
+            acknowledgedEventIDs: ackMap
+        ))
+        let calm0 = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: nil,
+            acknowledgedEventIDs: ackMap,
+            phase: 0.0
+        ))
+        let calm8 = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: nil,
+            acknowledgedEventIDs: ackMap,
+            phase: 0.8
+        ))
+        #expect(calm0 == calm8)
+        #expect(calm0.pixels?[5] == RGBColor(red: 0, green: 0, blue: 0))
+        #expect(calm0.pixels?[11] == RGBColor(red: 0, green: 0, blue: 0))
+
+        // New event ID on same task re-arms alert pulse.
+        let newWait = makeEvent(id: "wait-2", source: .antigravity, identifier: "t1", state: .awaitingUser, offset: 1)
+        #expect(AIMultiTaskMatrixRenderer.requiresAnimation(
+            tasks: [newWait, failTask],
+            focusedTaskID: nil,
+            acknowledgedEventIDs: ackMap
+        ))
+    }
+
+    @Test func viewportShiftsToKeepFocusedTaskVisibleAboveSixTasks() throws {
+        let tasks = (0..<8).map { idx in
+            makeEvent(id: "e-\(idx)", source: idx.isMultiple(of: 2) ? .codex : .antigravity, identifier: "t-\(idx)", state: .completed)
+        }
+
+        // Focused inside initial 6 rows -> window stays 0...5
+        let topWindow = AIMultiTaskMatrixRenderer.displayedTasks(from: tasks, focusedTaskID: tasks[3].task)
+        #expect(topWindow.map(\.task.identifier) == ["t-0", "t-1", "t-2", "t-3", "t-4", "t-5"])
+
+        // Focused at index 6 -> window shifts to 1...6, row 5 highlighted white
+        let shiftedWindow6 = AIMultiTaskMatrixRenderer.displayedTasks(from: tasks, focusedTaskID: tasks[6].task)
+        #expect(shiftedWindow6.map(\.task.identifier) == ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6"])
+        let frame6 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: tasks[6].task))
+        let pixels6 = try #require(frame6.pixels)
+        let white = RGBColor(red: 255, green: 255, blue: 255)
+        #expect(pixels6[5 * 6] == white)
+        #expect(pixels6[5 * 6 + 5] == white)
+
+        // Focused at index 7 -> window shifts to 2...7, row 5 highlighted white
+        let shiftedWindow7 = AIMultiTaskMatrixRenderer.displayedTasks(from: tasks, focusedTaskID: tasks[7].task)
+        #expect(shiftedWindow7.map(\.task.identifier) == ["t-2", "t-3", "t-4", "t-5", "t-6", "t-7"])
+    }
+
+    @Test func animationBuildersProduceClosedLoopAndValidRoundTripAnimations() throws {
+        let working = makeEvent(id: "w1", source: .codex, identifier: "c1", state: .working)
+        let anim = try #require(try AIMultiTaskMatrixRenderer.animation(tasks: [working], focusedTaskID: working.task))
+        #expect(anim.loops == true)
+        #expect(anim.keyframes.first?.time == 0)
+        #expect(anim.keyframes.last?.time == anim.duration)
+        #expect(anim.keyframes.first?.frame == anim.keyframes.last?.frame)
+        #expect(anim.keyframes.allSatisfy { $0.frame.pixels?.count == 36 && $0.frame.keys == nil })
+
+        let decoded = try JSONDecoder().decode(LightingAnimation.self, from: JSONEncoder().encode(anim))
+        #expect(decoded == anim)
+
+        let calm = makeEvent(id: "c1", source: .antigravity, identifier: "a1", state: .completed)
+        let calmAnim = try #require(try AIMultiTaskMatrixRenderer.animation(tasks: [calm], focusedTaskID: calm.task))
+        #expect(calmAnim.loops == false)
+        #expect(calmAnim.keyframes.count == 1)
+
+        // Urgent backlight alert animations
+        #expect(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .working) == nil)
+        #expect(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .completed) == nil)
+        #expect(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .cancelled) == nil)
+
+        for state in [AITaskState.awaitingUser, .failed] {
+            let alert = try #require(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: state))
+            #expect(alert.loops == true)
+            #expect(alert.keyframes.first?.time == 0)
+            #expect(alert.keyframes.last?.time == alert.duration)
+            #expect(alert.keyframes.first?.frame == alert.keyframes.last?.frame)
+            #expect(alert.keyframes.allSatisfy { $0.frame.pixels == nil && $0.frame.keys?.count == 84 })
+            let roundTripped = try JSONDecoder().decode(LightingAnimation.self, from: JSONEncoder().encode(alert))
+            #expect(roundTripped == alert)
+        }
+    }
+}

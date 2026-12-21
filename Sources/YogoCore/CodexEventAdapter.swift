@@ -1,8 +1,85 @@
 import Foundation
 
-/// Extracts only lifecycle metadata from the installed Codex JSONL schema.
-/// Message content, tool arguments, and reasoning are never decoded.
+public struct CodexParsedLine: Equatable, Sendable {
+    public let event: AIEvent?
+    public let startedTurnID: String?
+    public let endedTurnID: String?
+    public let awaitingCallID: String?
+    public let resolvedCallID: String?
+
+    public init(
+        event: AIEvent? = nil,
+        startedTurnID: String? = nil,
+        endedTurnID: String? = nil,
+        awaitingCallID: String? = nil,
+        resolvedCallID: String? = nil
+    ) {
+        self.event = event
+        self.startedTurnID = startedTurnID
+        self.endedTurnID = endedTurnID
+        self.awaitingCallID = awaitingCallID
+        self.resolvedCallID = resolvedCallID
+    }
+}
+
+/// Extracts only lifecycle metadata from Codex JSONL sessions or Codex hook payloads.
+/// Message content, prompts, tool arguments, outputs, error text, and reasoning are never decoded or stored.
 public enum CodexEventAdapter {
+    private static let cancelledStatusKeywords: Set<String> = [
+        "aborted",
+        "cancelled",
+        "canceled",
+        "cancelled_by_user",
+        "canceled_by_user"
+    ]
+
+    private static let failedStatusKeywords: Set<String> = [
+        "error",
+        "failed"
+    ]
+
+    private struct PresenceValue: Decodable {
+        let isMeaningful: Bool
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() {
+                isMeaningful = false
+            } else if let boolValue = try? container.decode(Bool.self) {
+                isMeaningful = boolValue
+            } else if let text = try? container.decode(String.self) {
+                isMeaningful = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } else if let array = try? container.decode([PresenceValue].self) {
+                isMeaningful = !array.isEmpty
+            } else if let dict = try? container.decode([String: PresenceValue].self) {
+                isMeaningful = !dict.isEmpty
+            } else if let number = try? container.decode(Double.self) {
+                isMeaningful = number.isFinite
+            } else {
+                isMeaningful = false
+            }
+        }
+    }
+
+    private enum FlexibleTimestamp: Decodable {
+        case string(String)
+        case number(Double)
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) {
+                self = .string(text)
+            } else if let seconds = try? container.decode(Double.self) {
+                self = .number(seconds)
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unsupported timestamp value"
+                )
+            }
+        }
+    }
+
     private struct Envelope: Decodable {
         let type: String
         let timestamp: String
@@ -13,35 +90,349 @@ public enum CodexEventAdapter {
         let type: String?
         let turnID: String?
         let rootTurnID: String?
+        let name: String?
+        let callID: String?
+        let error: PresenceValue?
 
         enum CodingKeys: String, CodingKey {
             case type
             case turnID = "turn_id"
             case rootTurnID = "root_turn_id"
+            case name
+            case callID = "call_id"
+            case error
+        }
+    }
+
+    private struct HookPayload: Decodable {
+        let hookEventName: String?
+        let sessionID: String?
+        let transcriptPath: String?
+        let turnID: String?
+        let subagentID: String?
+        let status: String?
+        let stopReason: String?
+        let finishReason: String?
+        let reason: String?
+        let success: Bool?
+        let error: PresenceValue?
+        let errorMessage: PresenceValue?
+        let timestamp: FlexibleTimestamp?
+        let eventID: String?
+
+        private enum DynamicKey: String, CodingKey {
+            case hook_event_name, hookEventName, event
+            case session_id, sessionId, conversation_id, conversationId, thread_id, threadId
+            case transcript_path, transcriptPath
+            case turn_id, turnId, prompt_id, promptId, generation_id, generationId, run_id, runId
+            case subagent_id, subagentId, agent_id, agentId
+            case status
+            case stop_reason, stopReason
+            case finish_reason, finishReason
+            case reason
+            case success
+            case error
+            case error_message, errorMessage
+            case timestamp
+            case event_id, eventId, id
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: DynamicKey.self)
+
+            hookEventName = Self.firstString(in: container, keys: [.hook_event_name, .hookEventName, .event])
+            sessionID = Self.firstString(in: container, keys: [
+                .session_id, .sessionId, .conversation_id, .conversationId, .thread_id, .threadId
+            ])
+            transcriptPath = Self.firstString(in: container, keys: [.transcript_path, .transcriptPath])
+            turnID = Self.firstString(in: container, keys: [
+                .turn_id, .turnId, .prompt_id, .promptId, .generation_id, .generationId, .run_id, .runId
+            ])
+            subagentID = Self.firstString(in: container, keys: [
+                .subagent_id, .subagentId, .agent_id, .agentId
+            ])
+            status = try container.decodeIfPresent(String.self, forKey: .status)
+            stopReason = Self.firstString(in: container, keys: [.stop_reason, .stopReason])
+            finishReason = Self.firstString(in: container, keys: [.finish_reason, .finishReason])
+            reason = try container.decodeIfPresent(String.self, forKey: .reason)
+            success = try container.decodeIfPresent(Bool.self, forKey: .success)
+            error = try container.decodeIfPresent(PresenceValue.self, forKey: .error)
+            errorMessage = (try? container.decodeIfPresent(PresenceValue.self, forKey: .error_message))
+                ?? (try? container.decodeIfPresent(PresenceValue.self, forKey: .errorMessage))
+            timestamp = try container.decodeIfPresent(FlexibleTimestamp.self, forKey: .timestamp)
+            eventID = Self.firstString(in: container, keys: [.event_id, .eventId, .id])
+        }
+
+        private static func firstString(
+            in container: KeyedDecodingContainer<DynamicKey>,
+            keys: [DynamicKey]
+        ) -> String? {
+            for key in keys {
+                if let value = try? container.decodeIfPresent(String.self, forKey: key),
+                   let trimmed = CodexEventAdapter.normalized(value) {
+                    return trimmed
+                }
+            }
+            return nil
         }
     }
 
     public static func event(from line: Data, sessionIdentifier: String) -> AIEvent? {
+        parseJSONLLine(line, sessionIdentifier: sessionIdentifier)?.event
+    }
+
+    public static func parseJSONLLine(
+        _ line: Data,
+        sessionIdentifier: String,
+        activeTurnID: String? = nil,
+        awaitingCallIDs: Set<String> = []
+    ) -> CodexParsedLine? {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: line),
-              envelope.type == "event_msg", let payload = envelope.payload,
-              let type = payload.type, let turn = payload.rootTurnID ?? payload.turnID else { return nil }
-        let state: AITaskState
-        switch type {
-        case "task_started": state = .working
-        case "task_complete": state = .completed
-        case "turn_aborted": state = .cancelled
-        default: return nil
+              let payload = envelope.payload,
+              let occurredAt = parseISO8601(envelope.timestamp) else {
+            return nil
         }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var occurredAt = formatter.date(from: envelope.timestamp)
-        if occurredAt == nil {
-            formatter.formatOptions = [.withInternetDateTime]
-            occurredAt = formatter.date(from: envelope.timestamp)
+
+        if envelope.type == "event_msg" {
+            guard let type = normalized(payload.type),
+                  let turn = normalized(payload.rootTurnID ?? payload.turnID) else {
+                return nil
+            }
+            let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
+            let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
+
+            switch type {
+            case "task_started":
+                let event = AIEvent(id: eventID, task: task, state: .working, occurredAt: occurredAt)
+                return CodexParsedLine(event: event, startedTurnID: turn)
+            case "task_complete":
+                let state: AITaskState = (payload.error?.isMeaningful == true) ? .failed : .completed
+                let event = AIEvent(id: eventID, task: task, state: state, occurredAt: occurredAt)
+                return CodexParsedLine(event: event, endedTurnID: turn)
+            case "turn_aborted":
+                let event = AIEvent(id: eventID, task: task, state: .cancelled, occurredAt: occurredAt)
+                return CodexParsedLine(event: event, endedTurnID: turn)
+            default:
+                return nil
+            }
         }
-        guard let occurredAt else { return nil }
-        let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
-        return AIEvent(id: "\(task.identifier):\(type):\(envelope.timestamp)", task: task,
-                       state: state, occurredAt: occurredAt)
+
+        if envelope.type == "response_item" {
+            guard let type = normalized(payload.type) else { return nil }
+
+            if type == "function_call", normalized(payload.name) == "request_user_input_async" {
+                let turn = normalized(payload.rootTurnID ?? payload.turnID) ?? normalized(activeTurnID)
+                let callID = normalized(payload.callID)
+                guard let resolvedTurn = turn ?? callID else { return nil }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
+                let idSuffix = callID ?? envelope.timestamp
+                let event = AIEvent(
+                    id: "\(task.identifier):request_user_input_async:\(idSuffix)",
+                    task: task,
+                    state: .awaitingUser,
+                    occurredAt: occurredAt
+                )
+                return CodexParsedLine(event: event, awaitingCallID: callID)
+            }
+
+            if type == "function_call_output",
+               let callID = normalized(payload.callID),
+               awaitingCallIDs.contains(callID) {
+                let turn = normalized(payload.rootTurnID ?? payload.turnID) ?? normalized(activeTurnID)
+                let resolvedTurn = turn ?? callID
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
+                let event = AIEvent(
+                    id: "\(task.identifier):function_call_output:\(callID):\(envelope.timestamp)",
+                    task: task,
+                    state: .working,
+                    occurredAt: occurredAt
+                )
+                return CodexParsedLine(event: event, resolvedCallID: callID)
+            }
+        }
+
+        return nil
+    }
+
+    internal struct HookMetadata: Sendable {
+        let eventName: String
+        let rawSessionID: String?
+        let transcriptFilename: String?
+        let explicitTurnID: String?
+    }
+
+    internal static func extractHookMetadata(from data: Data, fallbackEventName: String? = nil) -> HookMetadata? {
+        guard let payload = try? JSONDecoder().decode(HookPayload.self, from: data),
+              let eventName = normalized(payload.hookEventName ?? fallbackEventName) else {
+            return nil
+        }
+        let transcriptFilename: String?
+        if let path = normalized(payload.transcriptPath) {
+            let component = URL(fileURLWithPath: path).lastPathComponent
+            transcriptFilename = normalized(component) == "/" ? nil : normalized(component)
+        } else {
+            transcriptFilename = nil
+        }
+        return HookMetadata(
+            eventName: eventName,
+            rawSessionID: normalized(payload.sessionID),
+            transcriptFilename: transcriptFilename,
+            explicitTurnID: normalized(payload.turnID)
+        )
+    }
+
+    internal static func hookEvent(
+        from data: Data,
+        fallbackTimestamp: Date? = nil,
+        fallbackEventName: String? = nil,
+        sessionKeyOverride: String?,
+        taskIdentifierOverride: String?
+    ) -> AIEvent? {
+        if let canonical = decodeCanonicalEvent(from: data) {
+            return canonical
+        }
+        guard let payload = try? JSONDecoder().decode(HookPayload.self, from: data),
+              let rawEventName = normalized(payload.hookEventName ?? fallbackEventName),
+              let state = mapHookState(payload: payload, eventName: rawEventName),
+              let occurredAt = resolveTimestamp(payload.timestamp, fallback: fallbackTimestamp) else {
+            return nil
+        }
+
+        let rawSessionID = normalized(payload.sessionID)
+        let transcriptFilename: String?
+        if let path = normalized(payload.transcriptPath) {
+            let component = URL(fileURLWithPath: path).lastPathComponent
+            transcriptFilename = normalized(component) == "/" ? nil : normalized(component)
+        } else {
+            transcriptFilename = nil
+        }
+
+        let taskIdentifier: String
+        if let overrideID = normalized(taskIdentifierOverride) {
+            taskIdentifier = overrideID
+        } else {
+            guard let sessionKey = normalized(sessionKeyOverride) ?? transcriptFilename ?? rawSessionID else {
+                return nil
+            }
+            if let turnComponent = normalized(payload.turnID) {
+                taskIdentifier = "\(sessionKey):\(turnComponent)"
+            } else {
+                taskIdentifier = sessionKey
+            }
+        }
+
+        guard let millis = Int64(exactly: (occurredAt.timeIntervalSince1970 * 1000).rounded()) else {
+            return nil
+        }
+        let explicitID = normalized(payload.eventID)
+        let eventID: String
+        if let explicitID {
+            eventID = explicitID
+        } else if let subagentID = normalized(payload.subagentID) {
+            eventID = "codex:\(taskIdentifier):\(rawEventName):\(subagentID):\(millis)"
+        } else {
+            eventID = "codex:\(taskIdentifier):\(rawEventName):\(millis)"
+        }
+
+        return AIEvent(
+            id: eventID,
+            task: AITaskID(source: .codex, identifier: taskIdentifier),
+            state: state,
+            occurredAt: occurredAt,
+            title: nil
+        )
+    }
+
+    public static func hookEvent(from data: Data, fallbackTimestamp: Date? = nil) -> AIEvent? {
+        hookEvent(from: data, fallbackTimestamp: fallbackTimestamp, sessionKeyOverride: nil, taskIdentifierOverride: nil)
+    }
+
+    private static func decodeCanonicalEvent(from data: Data) -> AIEvent? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let timestamp = try container.decode(String.self)
+            guard let date = parseISO8601(timestamp) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 timestamp")
+            }
+            return date
+        }
+        guard let decoded = try? decoder.decode(AIEvent.self, from: data),
+              decoded.task.source == .codex,
+              !decoded.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !decoded.task.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              decoded.occurredAt.timeIntervalSinceReferenceDate.isFinite else {
+            return nil
+        }
+        return AIEvent(
+            id: decoded.id.trimmingCharacters(in: .whitespacesAndNewlines),
+            task: AITaskID(
+                source: .codex,
+                identifier: decoded.task.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            ),
+            state: decoded.state,
+            occurredAt: decoded.occurredAt,
+            title: normalized(decoded.title)
+        )
+    }
+
+    private static func mapHookState(payload: HookPayload, eventName: String) -> AITaskState? {
+        switch eventName {
+        case "SessionStart", "PostCompact":
+            return nil
+        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart":
+            return .working
+        case "PermissionRequest":
+            return .awaitingUser
+        case "Interrupt", "SessionEnd":
+            return .cancelled
+        case "Stop", "SubagentStop":
+            let keywordValues = [payload.status, payload.stopReason, payload.finishReason, payload.reason]
+                .compactMap { normalized($0)?.lowercased() }
+            if keywordValues.contains(where: { cancelledStatusKeywords.contains($0) }) {
+                return .cancelled
+            }
+            if payload.error?.isMeaningful == true
+                || payload.errorMessage?.isMeaningful == true
+                || payload.success == false
+                || keywordValues.contains(where: { failedStatusKeywords.contains($0) }) {
+                return .failed
+            }
+            return .completed
+        default:
+            return nil
+        }
+    }
+
+    private static func resolveTimestamp(_ value: FlexibleTimestamp?, fallback: Date?) -> Date? {
+        switch value {
+        case .string(let text):
+            guard let trimmed = normalized(text) else { return fallback }
+            return parseISO8601(trimmed)
+        case .number(let seconds):
+            guard seconds.isFinite else { return nil }
+            let date = Date(timeIntervalSince1970: seconds)
+            return date.timeIntervalSinceReferenceDate.isFinite ? date : nil
+        case nil:
+            guard let fallback, fallback.timeIntervalSinceReferenceDate.isFinite else { return nil }
+            return fallback
+        }
+    }
+
+    private static func parseISO8601(_ text: String) -> Date? {
+        let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        if let date = try? fractionalStyle.parse(text) {
+            return date
+        }
+        let plainStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        return try? plainStyle.parse(text)
+    }
+
+    private static func normalized(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

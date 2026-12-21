@@ -3,6 +3,7 @@ import Foundation
 public enum AIEventSource: String, Codable, Hashable, Sendable {
     case codex
     case antigravity
+    case custom
 }
 
 public enum AITaskState: String, Codable, CaseIterable, Sendable {
@@ -110,6 +111,10 @@ public struct AITaskAggregator: Sendable {
     public mutating func prune(now: Date) {
         seen = seen.filter { now.timeIntervalSince($0.value) <= policy.historyRetention }
         latest = latest.filter { now.timeIntervalSince($0.value.occurredAt) <= policy.historyRetention }
+    }
+
+    public mutating func removeTask(_ task: AITaskID) {
+        latest.removeValue(forKey: task)
     }
 
     public func visibleTasks(now: Date) -> [AIEvent] {

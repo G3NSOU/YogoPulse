@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 import UniformTypeIdentifiers
 import YogoCore
 import YogoHID
@@ -55,21 +56,37 @@ public final class AppCoordinator {
     public private(set) var latestRecognizedGestureSummary: String?
     public private(set) var enableInputActions: Bool
     public private(set) var enableKnobFeedback: Bool
+    public private(set) var enableAIMonitoring: Bool
+    public private(set) var enableMultiTaskDashboard: Bool
+    public private(set) var allowKnobLongPressConfirmation: Bool
+    public private(set) var aiSnapshot: AIMonitorSnapshot
+    public private(set) var hookStatus: DualHookStatus
+    public let hookConfigManager: HookConfigManager
+
+    private struct KnobAIConfigSnapshot: Sendable {
+        var allowLongPressConfirmation: Bool = false
+        var confirmationKeyCode: UInt16 = 36
+        var confirmationModifiers: Set<ActionModifier> = []
+    }
 
     private let supportDirectoryURL: URL
     private let triggerKeySuppressor = BoundTriggerKeySuppressor()
+    private let knobAIConfigLock = OSAllocatedUnfairLock(initialState: KnobAIConfigSnapshot())
     private var recognizedGestureCount = 0
     private var inputPipeline: InputActionPipeline?
+    private var aiMonitorService: AIMonitorService?
     private var isStarted = false
     private var isPreparedForTermination = false
     private var statusObservationTask: Task<Void, Never>?
+    private var aiSnapshotObservationTask: Task<Void, Never>?
     private var workspaceObserver: (any NSObjectProtocol)?
 
     public init(
         supportDirectoryURL: URL? = nil,
         transportMonitor: (any DeviceTransportMonitoring)? = nil,
         inputMonitor: (any DeviceInputMonitoring)? = nil,
-        diagnosticsLog: YogoDiagnosticsLog = .shared
+        diagnosticsLog: YogoDiagnosticsLog = .shared,
+        hookConfigManager: HookConfigManager? = nil
     ) {
         let resolvedSupportDir: URL
         if let supportDirectoryURL {
@@ -93,6 +110,12 @@ public final class AppCoordinator {
         let defaultConfig = YogoConfiguration.defaultConfiguration()
         self.configuration = defaultConfig
 
+        let resolvedHookManager = hookConfigManager ?? HookConfigManager(
+            backupDirectoryURL: resolvedSupportDir.appendingPathComponent("backups", isDirectory: true)
+        )
+        self.hookConfigManager = resolvedHookManager
+        self.hookStatus = resolvedHookManager.status()
+
         let monitor = transportMonitor ?? DeviceTransportMonitor()
         self.transportMonitor = monitor
         self.inputMonitor = inputMonitor ?? DeviceInputMonitor()
@@ -108,6 +131,22 @@ public final class AppCoordinator {
         self.disturbancePolicy = defaultConfig.preferences.disturbancePolicy
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
+        self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
+        self.enableMultiTaskDashboard = defaultConfig.preferences.enableMultiTaskDashboard
+        self.allowKnobLongPressConfirmation = defaultConfig.preferences.allowKnobLongPressConfirmation
+        self.aiSnapshot = AIMonitorSnapshot(
+            enableAIMonitoring: defaultConfig.preferences.enableAIMonitoring,
+            enableMultiTaskDashboard: defaultConfig.preferences.enableMultiTaskDashboard,
+            visibleTasks: [],
+            displayedTasks: [],
+            focusedTaskID: nil,
+            focusedTask: nil,
+            prominentTask: nil,
+            acknowledgedEventIDs: [:],
+            hasInteractableTasks: false,
+            hasUnacknowledgedAlert: false,
+            matrixPreviewFrame: nil
+        )
         self.engineStatus = LightingEngineStatus(
             phase: .idle,
             selectedTransport: defaultConfig.preferences.preferredTransport,
@@ -161,12 +200,30 @@ public final class AppCoordinator {
         disturbancePolicy = configuration.preferences.disturbancePolicy
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
+        enableAIMonitoring = configuration.preferences.enableAIMonitoring
+        enableMultiTaskDashboard = configuration.preferences.enableMultiTaskDashboard
+        allowKnobLongPressConfirmation = configuration.preferences.allowKnobLongPressConfirmation
+        syncKnobAIConfigLock()
 
         await lightingEngine.setSelectedTransport(configuration.preferences.preferredTransport)
         await lightingEngine.setPolicy(configuration.preferences.disturbancePolicy)
         await lightingEngine.start()
 
-        setupInputPipeline()
+        let monitorService = AIMonitorService(
+            lightingEngine: lightingEngine,
+            streamWatcher: AIEventStreamWatcher(
+                fileURL: supportDirectoryURL.appendingPathComponent("ai-events.ndjson")
+            ),
+            initialPreferences: AIMonitorPreferences(
+                enableAIMonitoring: enableAIMonitoring,
+                enableMultiTaskDashboard: enableMultiTaskDashboard,
+                disturbancePolicy: disturbancePolicy
+            ),
+            diagnosticsLog: diagnosticsLog
+        )
+        self.aiMonitorService = monitorService
+
+        setupInputPipeline(aiMonitorService: monitorService)
         let initialBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         await inputPipeline?.updateForegroundBundleID(initialBundleID)
         refreshPermissions()
@@ -174,6 +231,17 @@ public final class AppCoordinator {
             await setInputListenerRunning(true)
         }
         syncTriggerKeySuppression()
+
+        let aiStream = await monitorService.snapshotStream()
+        aiSnapshotObservationTask?.cancel()
+        aiSnapshotObservationTask = Task { [weak self] in
+            for await snapshot in aiStream {
+                guard let self, !Task.isCancelled else { break }
+                await self.applyAISnapshot(snapshot)
+            }
+        }
+        await monitorService.start()
+        refreshHookStatus()
 
         let stream = await lightingEngine.statusStream()
         statusObservationTask?.cancel()
@@ -205,7 +273,12 @@ public final class AppCoordinator {
         configuration.preferences.disturbancePolicy = policy
         disturbancePolicy = policy
         persistConfiguration(context: "保存打扰策略偏好")
-        await lightingEngine.setPolicy(policy)
+        if let aiMonitorService {
+            let snapshot = await aiMonitorService.updatePreferences(disturbancePolicy: policy)
+            await applyAISnapshot(snapshot)
+        } else {
+            await lightingEngine.setPolicy(policy)
+        }
         await diagnosticsLog.log("切换打扰策略为：\(policy.label)", category: .config, level: .info)
         await refreshLogs()
     }
@@ -611,6 +684,219 @@ public final class AppCoordinator {
         }
     }
 
+    // MARK: - M3 AI Event Center, Dual Hooks & Knob Routing
+
+    public func setEnableAIMonitoring(_ enabled: Bool) async {
+        configuration.preferences.enableAIMonitoring = enabled
+        enableAIMonitoring = enabled
+        persistConfiguration(context: "保存 AI 状态监测开关")
+        if let aiMonitorService {
+            let snapshot = await aiMonitorService.updatePreferences(enableAIMonitoring: enabled)
+            await applyAISnapshot(snapshot)
+        }
+        statusMessage = enabled ? "已开启 AI 状态监测。" : "已关闭 AI 状态监测，灯效将交回场景/原厂。"
+        await diagnosticsLog.log("AI 状态监测：\(enabled ? "已开启" : "已关闭")", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func setEnableMultiTaskDashboard(_ enabled: Bool) async {
+        configuration.preferences.enableMultiTaskDashboard = enabled
+        enableMultiTaskDashboard = enabled
+        persistConfiguration(context: "保存 6×6 多任务看板开关")
+        if let aiMonitorService {
+            let snapshot = await aiMonitorService.updatePreferences(enableMultiTaskDashboard: enabled)
+            await applyAISnapshot(snapshot)
+        }
+        statusMessage = enabled ? "已启用 6×6 多任务看板模式。" : "已切换为单任务主提醒模式。"
+        await diagnosticsLog.log("6×6 多任务看板：\(enabled ? "已启用" : "单任务模式")", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func setAllowKnobLongPressConfirmation(_ enabled: Bool) async {
+        configuration.preferences.allowKnobLongPressConfirmation = enabled
+        allowKnobLongPressConfirmation = enabled
+        syncKnobAIConfigLock()
+        persistConfiguration(context: "保存旋钮长按确认开关")
+        statusMessage = enabled
+            ? "已开启旋钮长按确认（仅前台已是 Codex / Antigravity 窗口时生效）。"
+            : "已关闭旋钮长按确认。"
+        await diagnosticsLog.log("旋钮长按确认：\(enabled ? "已开启" : "已关闭")", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func refreshHookStatus() {
+        hookStatus = hookConfigManager.status()
+    }
+
+    public func enableAGYHook() async {
+        do {
+            try hookConfigManager.enableAGY()
+            refreshHookStatus()
+            statusMessage = "已启用并升级 Antigravity Hook（已完整保留 orca-status）。"
+            await diagnosticsLog.log("已启用 AGY yogo-control Hook", category: .app, level: .info)
+        } catch {
+            refreshHookStatus()
+            statusMessage = "启用 AGY Hook 失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("启用 AGY Hook 失败：\(error.localizedDescription)", category: .app, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func disableAGYHook() async {
+        do {
+            try hookConfigManager.disableAGY()
+            refreshHookStatus()
+            statusMessage = "已停用 Antigravity yogo-control Hook（orca-status 保持不变）。"
+            await diagnosticsLog.log("已停用 AGY yogo-control Hook", category: .app, level: .info)
+        } catch {
+            refreshHookStatus()
+            statusMessage = "停用 AGY Hook 失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("停用 AGY Hook 失败：\(error.localizedDescription)", category: .app, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func uninstallAGYHook() async {
+        do {
+            try hookConfigManager.uninstallAGY()
+            refreshHookStatus()
+            statusMessage = "已安全卸载 Antigravity yogo-control Hook（orca-status 保持不变）。"
+            await diagnosticsLog.log("已安全卸载 AGY yogo-control Hook", category: .app, level: .info)
+        } catch {
+            refreshHookStatus()
+            statusMessage = "卸载 AGY Hook 失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("卸载 AGY Hook 失败：\(error.localizedDescription)", category: .app, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func enableCodexHook() async {
+        do {
+            try hookConfigManager.enableCodex()
+            refreshHookStatus()
+            statusMessage = "已启用 Codex Hook（已备份并完整保留 Orca / Memmy 条目）。"
+            await diagnosticsLog.log("已启用 Codex yogoctl event Hook", category: .app, level: .info)
+        } catch {
+            refreshHookStatus()
+            statusMessage = "启用 Codex Hook 失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("启用 Codex Hook 失败：\(error.localizedDescription)", category: .app, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func uninstallCodexHook() async {
+        do {
+            try hookConfigManager.uninstallCodex()
+            refreshHookStatus()
+            statusMessage = "已安全卸载 Codex yogoctl event Hook（Orca / Memmy 条目保持不变）。"
+            await diagnosticsLog.log("已安全卸载 Codex yogoctl event Hook", category: .app, level: .info)
+        } catch {
+            refreshHookStatus()
+            statusMessage = "卸载 Codex Hook 失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("卸载 Codex Hook 失败：\(error.localizedDescription)", category: .app, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func focusAITask(_ taskID: AITaskID) async {
+        guard let aiMonitorService else { return }
+        let snapshot = await aiMonitorService.focusTask(taskID)
+        await applyAISnapshot(snapshot)
+        statusMessage = "已将 AI 看板焦点切换至：\(taskID.identifier)"
+    }
+
+    public func acknowledgeAITask(_ taskID: AITaskID) async {
+        guard let aiMonitorService else { return }
+        if let acked = await aiMonitorService.acknowledge(taskID: taskID) {
+            let snapshot = await aiMonitorService.snapshot()
+            await applyAISnapshot(snapshot)
+            statusMessage = "已消警：\(Self.aiTaskSummary(acked))"
+            await diagnosticsLog.log("手动消警 AI 任务：\(acked.task.identifier)", category: .app, level: .info)
+            await refreshLogs()
+        }
+    }
+
+    public func silenceCurrentAIAlert() async {
+        guard let aiMonitorService else { return }
+        let dismissed = await aiMonitorService.acknowledgeAlertForDoublePress()
+        let snapshot = await aiMonitorService.snapshot()
+        await applyAISnapshot(snapshot)
+        if let dismissed {
+            statusMessage = "已静默消警：\(Self.aiTaskSummary(dismissed))"
+            await diagnosticsLog.log("静默消警 AI 任务：\(dismissed.task.identifier)", category: .app, level: .info)
+        } else {
+            statusMessage = "当前无活动 AI 提醒。"
+        }
+        await refreshLogs()
+    }
+
+    public func injectSimulatedAITask(source: AIEventSource, state: AITaskState) async {
+        guard let aiMonitorService else { return }
+        let now = Date()
+        let event = AIEvent(
+            id: "sim-\(source.rawValue)-\(state.rawValue)-\(UUID().uuidString)",
+            task: AITaskID(source: source, identifier: "sim-\(source.rawValue)-\(state.rawValue)"),
+            state: state,
+            occurredAt: now,
+            title: "离线模拟 \(Self.aiSourceLabel(source))"
+        )
+        let snapshot = await aiMonitorService.injectSyntheticEvent(event)
+        await applyAISnapshot(snapshot)
+        statusMessage = "已注入离线模拟 AI 状态：\(Self.aiSourceLabel(source)) · \(Self.aiStateLabel(state))"
+        await diagnosticsLog.log(
+            "注入离线模拟 AI 任务：\(source.rawValue) (\(state.rawValue))",
+            category: .app,
+            level: .info,
+            timestamp: now
+        )
+        await refreshLogs()
+    }
+
+    public static func aiSourceLabel(_ source: AIEventSource) -> String {
+        switch source {
+        case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        case .custom: "自定义"
+        }
+    }
+
+    public static func aiStateLabel(_ state: AITaskState) -> String {
+        switch state {
+        case .working: "进行中"
+        case .awaitingUser: "等待确认"
+        case .failed: "失败/异常"
+        case .completed: "已完成"
+        case .cancelled: "已取消"
+        }
+    }
+
+    public static func aiTaskSummary(_ event: AIEvent) -> String {
+        "\(aiSourceLabel(event.task.source)) · \(aiStateLabel(event.state))（\(event.task.identifier)）"
+    }
+
+    public static func agyHookStateLabel(_ state: HookInstallState) -> String {
+        switch state {
+        case .notInstalled: "未安装"
+        case .probeInstalled: "探针版（待升级）"
+        case .enabled: "已启用"
+        case .disabled: "已停用"
+        case .missingConfigFile: "配置文件缺失"
+        }
+    }
+
+    public static func codexHookStateLabel(_ state: CodexHookInstallState) -> String {
+        switch state {
+        case .notInstalled: "未安装"
+        case .enabled: "已启用（10/10）"
+        case .partial(let installedCount, let expectedCount): "部分安装（\(installedCount)/\(expectedCount)）"
+        case .missingConfigFile: "配置文件缺失"
+        }
+    }
+
+    public var hookSummaryText: String {
+        "AGY \(Self.agyHookStateLabel(hookStatus.agy.state)) · Codex \(Self.codexHookStateLabel(hookStatus.codex.state))"
+    }
+
     public func prepareForTermination() async {
         guard !isPreparedForTermination else { return }
         isPreparedForTermination = true
@@ -622,12 +908,15 @@ public final class AppCoordinator {
 
         statusObservationTask?.cancel()
         statusObservationTask = nil
+        aiSnapshotObservationTask?.cancel()
+        aiSnapshotObservationTask = nil
 
         await inputPipeline?.stop()
         isInputListenerRunning = false
         triggerKeySuppressor.stop()
         isTriggerKeySuppressionActive = false
 
+        await aiMonitorService?.stop()
         await lightingEngine.stop()
         await diagnosticsLog.log("YogoControl 准备退出，已完成 HID 清理", category: .app, level: .info)
         await refreshLogs()
@@ -783,10 +1072,30 @@ public final class AppCoordinator {
         activeSceneName = resolved.name
     }
 
-    private func setupInputPipeline() {
+    private func setupInputPipeline(aiMonitorService: AIMonitorService) {
         let executor = MacOSSystemActionExecutor { [weak self] sceneID in
             await self?.activateManualScene(identifier: sceneID)
         }
+        let configLock = self.knobAIConfigLock
+        let router = KnobAIRouter(
+            aiMonitor: aiMonitorService,
+            windowActivator: executor,
+            confirmationSender: executor,
+            allowLongPressConfirmationProvider: {
+                configLock.withLock { $0.allowLongPressConfirmation }
+            },
+            confirmationShortcutProvider: {
+                configLock.withLock {
+                    KnobConfirmationShortcut(
+                        keyCode: $0.confirmationKeyCode,
+                        modifiers: $0.confirmationModifiers
+                    )
+                }
+            },
+            onOutcome: { [weak self] outcome in
+                await self?.handleKnobAIRoutingOutcome(outcome)
+            }
+        )
         let callbacks = InputPipelineCallbacks(
             onLearnedTrigger: { [weak self] control, trigger in
                 await self?.applyLearnedTrigger(control: control, trigger: trigger)
@@ -846,9 +1155,72 @@ public final class AppCoordinator {
             feedbackSink: lightingEngine,
             diagnosticsLog: diagnosticsLog,
             initialForegroundBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-            callbacks: callbacks
+            callbacks: callbacks,
+            gestureInterceptor: { recognized in
+                await router.handle(recognized)
+            }
         )
         self.inputPipeline = pipeline
+    }
+
+    private func applyAISnapshot(_ snapshot: AIMonitorSnapshot) async {
+        aiSnapshot = snapshot
+        let controls: Set<KeyboardControl> = snapshot.hasInteractableTasks ? [.rotaryPress] : []
+        await inputPipeline?.setDynamicMultiGestureControls(controls)
+    }
+
+    private func syncKnobAIConfigLock() {
+        let prefs = configuration.preferences
+        knobAIConfigLock.withLock { state in
+            state.allowLongPressConfirmation = prefs.allowKnobLongPressConfirmation
+            state.confirmationKeyCode = prefs.knobConfirmationKeyCode
+            state.confirmationModifiers = prefs.knobConfirmationModifiers
+        }
+    }
+
+    private func handleKnobAIRoutingOutcome(_ outcome: KnobAIRoutingOutcome) async {
+        switch outcome {
+        case .ignored:
+            return
+        case .focusCycled(let clockwise, let focusedTask):
+            if let focusedTask {
+                statusMessage = "旋钮\(clockwise ? "顺时针" : "逆时针")切换焦点：\(Self.aiTaskSummary(focusedTask))"
+            }
+        case .singlePressActivated(let task, let switchedWindow):
+            if switchedWindow {
+                statusMessage = "旋钮单击：已消警并切换至 \(Self.aiSourceLabel(task.task.source))（\(task.task.identifier)）"
+            } else {
+                statusMessage = "旋钮单击：已消警自定义任务（\(task.task.identifier)）"
+            }
+            await diagnosticsLog.log(statusMessage ?? "旋钮单击消警", category: .actions, level: .info)
+        case .doublePressSilenced(let task):
+            if let task {
+                statusMessage = "旋钮双击：已静默消警 \(Self.aiTaskSummary(task))"
+            } else {
+                statusMessage = "旋钮双击：当前无活动 AI 提醒"
+            }
+            await diagnosticsLog.log(statusMessage ?? "旋钮双击消警", category: .actions, level: .info)
+        case .longPressBlockedDisabled:
+            statusMessage = "旋钮长按确认默认关闭，请在验证窗口开启后使用。"
+            await diagnosticsLog.log("旋钮长按确认被拦截（默认开关关闭）", category: .actions, level: .notice)
+        case .longPressBlockedCustomTask(let task):
+            statusMessage = "自定义来源任务（\(task.task.identifier)）无对应 AI 窗口，已阻止长按确认。"
+            await diagnosticsLog.log("旋钮长按确认被拦截（custom 任务无绑定窗口）", category: .actions, level: .notice)
+        case .longPressBlockedNotFrontmost(let task, let frontmostBundleID):
+            statusMessage = "仅当前台为 \(Self.aiSourceLabel(task.task.source)) 窗口时允许长按确认（当前：\(frontmostBundleID ?? "无")）。"
+            await diagnosticsLog.log(
+                "旋钮长按确认被拦截（前台应用不匹配：\(frontmostBundleID ?? "nil")）",
+                category: .actions,
+                level: .notice
+            )
+        case .longPressConfirmed(let task):
+            statusMessage = "旋钮长按：已向前台 \(Self.aiSourceLabel(task.task.source)) 发送确认回车并消警。"
+            await diagnosticsLog.log("旋钮长按确认已发送（\(task.task.identifier)）", category: .actions, level: .info)
+        case .failed(let message):
+            statusMessage = message
+            await diagnosticsLog.log(message, category: .actions, level: .error)
+        }
+        await refreshLogs()
     }
 
     private func applyLearnedTrigger(control: KeyboardControl, trigger: ActionTrigger) async {

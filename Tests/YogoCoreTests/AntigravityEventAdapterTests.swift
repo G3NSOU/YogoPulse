@@ -97,3 +97,72 @@ import YogoCore
     let fractional = #"{"id":"fractional-1","task":{"source":"antigravity","identifier":"run"},"state":"working","occurredAt":"2026-12-20T12:00:00.125Z"}"#
     #expect(AntigravityEventAdapter.event(from: Data(fractional.utf8)) != nil)
 }
+
+@Test func agyAdapterDecodesCamelCaseAndEnforcesPrivacyAndStopRules() throws {
+    let fallback = Date(timeIntervalSince1970: 1_797_830_500)
+
+    // PostInvocation must NEVER map to .completed (returns nil).
+    let postInvocation = #"{"hookEventName":"PostInvocation","conversationId":"conv-c","invocationNum":0}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(postInvocation.utf8), fallbackTimestamp: fallback) == nil)
+
+    // PreToolUse with ask_question / ask_custom_permission -> .awaitingUser; others -> .working.
+    let askQuestion = #"{"hookEventName":"PreToolUse","conversationId":"conv-c","stepIdx":10,"toolCall":{"id":"SECRET_TOOL_ID","name":"ask_question","args":{"prompt":"SECRET_ARGS"}},"lastUserInput":"SECRET_INPUT","cwd":"/Users/secret"}"#
+    let askResult = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(askQuestion.utf8), fallbackTimestamp: fallback))
+    #expect(askResult.event.state == .awaitingUser)
+    #expect(!askResult.event.id.contains("SECRET_TOOL_ID"))
+    #expect(askResult.event.id.contains(":s10:"))
+
+    let askCustomPerm = #"{"hookEventName":"PreToolUse","conversationId":"conv-c","stepIdx":11,"toolCall":{"id":"t-2","name":"ask_custom_permission"}}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(askCustomPerm.utf8), fallbackTimestamp: fallback)?.event.state == .awaitingUser)
+
+    // Same-millisecond events disambiguate by stepIdx without toolCall.id.
+    let toolA = #"{"hookEventName":"PreToolUse","conversationId":"conv-c","stepIdx":12,"toolCall":{"id":"id-a","name":"read_file"}}"#
+    let toolB = #"{"hookEventName":"PreToolUse","conversationId":"conv-c","stepIdx":13,"toolCall":{"id":"id-b","name":"edit_file"}}"#
+    let evA = try #require(AntigravityEventAdapter.event(from: Data(toolA.utf8), fallbackTimestamp: fallback))
+    let evB = try #require(AntigravityEventAdapter.event(from: Data(toolB.utf8), fallbackTimestamp: fallback))
+    #expect(evA.state == .working)
+    #expect(evB.state == .working)
+    #expect(evA.id != evB.id)
+    #expect(!evA.id.contains("id-a"))
+
+    // PostToolUse stays .working regardless of empty or non-empty error, and sets hasToolError cleanly.
+    let postToolOK = #"{"hookEventName":"PostToolUse","conversationId":"conv-c","stepIdx":13,"error":"  ","result":"SECRET_RESULT"}"#
+    let postOKResult = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(postToolOK.utf8), fallbackTimestamp: fallback))
+    #expect(postOKResult.event.state == .working)
+    #expect(postOKResult.hasToolError == false)
+
+    let postToolErr = #"{"hookEventName":"PostToolUse","conversationId":"conv-c","stepIdx":14,"error":"SECRET_TOOL_ERR","result":"SECRET_RESULT"}"#
+    let postErrResult = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(postToolErr.utf8), fallbackTimestamp: fallback))
+    #expect(postErrResult.event.state == .working)
+    #expect(postErrResult.hasToolError == true)
+
+    // Stop variants:
+    let stopContinue = #"{"hookEventName":"Stop","conversationId":"conv-c","continuationActive":true,"terminationReason":"NO_TOOL_CALL","error":""}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopContinue.utf8), fallbackTimestamp: fallback)?.event.state == .working)
+
+    let stopCancelled = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"USER_CANCELED","error":""}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopCancelled.utf8), fallbackTimestamp: fallback)?.event.state == .cancelled)
+
+    for reason in ["ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"] {
+        let stopFailed = "{\"hookEventName\":\"Stop\",\"conversationId\":\"conv-c\",\"terminationReason\":\"\(reason)\",\"error\":\"\"}"
+        #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopFailed.utf8), fallbackTimestamp: fallback)?.event.state == .failed)
+    }
+
+    let stopWithErr = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"NO_TOOL_CALL","error":"SECRET_STOP_ERR"}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopWithErr.utf8), fallbackTimestamp: fallback)?.event.state == .failed)
+
+    // Subagent Stop with fullyIdle: false still completes that subagent's task.
+    let subagentStop = #"{"hookEventName":"Stop","conversationId":"sub-1","rootConversationId":"root-1","fullyIdle":false,"continuationActive":false,"executionNum":0,"terminationReason":"NO_TOOL_CALL","error":""}"#
+    let subRes = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(subagentStop.utf8), fallbackTimestamp: fallback))
+    #expect(subRes.event.state == .completed)
+    #expect(subRes.isSubagent == true)
+    #expect(subRes.rootConversationID == "root-1")
+    #expect(subRes.fullyIdle == false)
+    #expect(subRes.continuationActive == false)
+
+    // Verify no forbidden sensitive strings leak into encoded AIEvent.
+    let encoded = String(decoding: try JSONEncoder().encode([askResult.event, postErrResult.event, subRes.event]), as: UTF8.self)
+    for secret in ["SECRET_TOOL_ID", "SECRET_ARGS", "SECRET_INPUT", "/Users/secret", "SECRET_RESULT", "SECRET_TOOL_ERR", "SECRET_STOP_ERR"] {
+        #expect(!encoded.contains(secret))
+    }
+}

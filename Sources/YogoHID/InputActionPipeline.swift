@@ -78,10 +78,12 @@ public actor InputActionPipeline {
 
     private var configuration: YogoConfiguration
     private var foregroundBundleID: String?
+    private var dynamicMultiGestureControls: Set<KeyboardControl> = []
     private var recognizer: GestureRecognizer
     private var learningControl: KeyboardControl?
     private var enableKnobFeedback: Bool
     private var callbacks: InputPipelineCallbacks
+    private var gestureInterceptor: (@Sendable (RecognizedGesture) async -> Bool)?
 
     private var isRunning = false
     private var eventTask: Task<Void, Never>?
@@ -102,7 +104,8 @@ public actor InputActionPipeline {
         nowProvider: @escaping @Sendable () -> Date = { Date() },
         uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         sleepClock: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
-        callbacks: InputPipelineCallbacks = InputPipelineCallbacks()
+        callbacks: InputPipelineCallbacks = InputPipelineCallbacks(),
+        gestureInterceptor: (@Sendable (RecognizedGesture) async -> Bool)? = nil
     ) {
         self.configuration = configuration
         self.inputMonitor = inputMonitor
@@ -118,10 +121,19 @@ public actor InputActionPipeline {
         self.uptimeProvider = uptimeProvider
         self.sleepClock = sleepClock
         self.callbacks = callbacks
+        self.gestureInterceptor = gestureInterceptor
     }
 
     public func updateForegroundBundleID(_ bundleID: String?) {
         self.foregroundBundleID = bundleID
+    }
+
+    public func setDynamicMultiGestureControls(_ controls: Set<KeyboardControl>) {
+        self.dynamicMultiGestureControls = controls
+    }
+
+    public func setGestureInterceptor(_ interceptor: (@Sendable (RecognizedGesture) async -> Bool)?) {
+        self.gestureInterceptor = interceptor
     }
 
     public func setCallbacks(_ callbacks: InputPipelineCallbacks) {
@@ -270,6 +282,9 @@ public actor InputActionPipeline {
     }
 
     private func supportsMultiGesture(for control: KeyboardControl) -> Bool {
+        if dynamicMultiGestureControls.contains(control) {
+            return true
+        }
         let foreground = currentForegroundBundleID()
         let activeScene = configuration.resolveScene(foregroundBundleID: foreground)
         let defaultScene = configuration.scenes.first { $0.id == configuration.defaultSceneID }
@@ -281,6 +296,9 @@ public actor InputActionPipeline {
 
     private func dispatch(_ recognized: RecognizedGesture) async {
         await callbacks.onRecognizedGesture?(recognized)
+        if let gestureInterceptor, await gestureInterceptor(recognized) {
+            return
+        }
         if enableKnobFeedback,
            recognized.control == .rotaryClockwise || recognized.control == .rotaryCounterclockwise {
             await emitKnobFeedback(.step(clockwise: recognized.control == .rotaryClockwise))
@@ -341,5 +359,158 @@ public actor InputActionPipeline {
         deadlineGeneration &+= 1
         deadlineTask?.cancel()
         deadlineTask = nil
+    }
+}
+
+public enum AIAppBundlePolicy {
+    public static func allowedBundleIDs(for source: AIEventSource) -> [String] {
+        switch source {
+        case .codex:
+            ["com.openai.codex"]
+        case .antigravity:
+            ["com.google.antigravity", "com.google.antigravity-ide"]
+        case .custom:
+            []
+        }
+    }
+
+    public static func isBundleID(_ bundleID: String?, allowedFor source: AIEventSource) -> Bool {
+        guard let bundleID else { return false }
+        return allowedBundleIDs(for: source).contains(bundleID)
+    }
+}
+
+public protocol AIWindowActivating: Sendable {
+    func activateAIApplication(for source: AIEventSource) async throws
+}
+
+public protocol AIConfirmationSending: Sendable {
+    func frontmostBundleIdentifier() async -> String?
+    func sendConfirmationShortcut(
+        for source: AIEventSource,
+        keyCode: UInt16,
+        modifiers: Set<ActionModifier>
+    ) async throws
+}
+
+public struct KnobConfirmationShortcut: Equatable, Sendable {
+    public let keyCode: UInt16
+    public let modifiers: Set<ActionModifier>
+
+    public init(keyCode: UInt16 = 36, modifiers: Set<ActionModifier> = []) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+}
+
+public enum KnobAIRoutingOutcome: Equatable, Sendable {
+    case ignored
+    case focusCycled(clockwise: Bool, focusedTask: AIEvent?)
+    case singlePressActivated(task: AIEvent, switchedWindow: Bool)
+    case doublePressSilenced(task: AIEvent?)
+    case longPressBlockedDisabled
+    case longPressBlockedCustomTask(task: AIEvent)
+    case longPressBlockedNotFrontmost(task: AIEvent, frontmostBundleID: String?)
+    case longPressConfirmed(task: AIEvent)
+    case failed(message: String)
+}
+
+public struct KnobAIRouter: Sendable {
+    private let aiMonitor: AIMonitorService
+    private let windowActivator: any AIWindowActivating
+    private let confirmationSender: any AIConfirmationSending
+    private let allowLongPressConfirmationProvider: @Sendable () -> Bool
+    private let confirmationShortcutProvider: @Sendable () -> KnobConfirmationShortcut
+    private let onOutcome: (@Sendable (KnobAIRoutingOutcome) async -> Void)?
+
+    public init(
+        aiMonitor: AIMonitorService,
+        windowActivator: any AIWindowActivating,
+        confirmationSender: any AIConfirmationSending,
+        allowLongPressConfirmationProvider: @escaping @Sendable () -> Bool,
+        confirmationShortcutProvider: @escaping @Sendable () -> KnobConfirmationShortcut = { KnobConfirmationShortcut() },
+        onOutcome: (@Sendable (KnobAIRoutingOutcome) async -> Void)? = nil
+    ) {
+        self.aiMonitor = aiMonitor
+        self.windowActivator = windowActivator
+        self.confirmationSender = confirmationSender
+        self.allowLongPressConfirmationProvider = allowLongPressConfirmationProvider
+        self.confirmationShortcutProvider = confirmationShortcutProvider
+        self.onOutcome = onOutcome
+    }
+
+    public func handle(_ recognized: RecognizedGesture) async -> Bool {
+        let outcome = await route(recognized)
+        if outcome != .ignored {
+            await onOutcome?(outcome)
+            return true
+        }
+        return false
+    }
+
+    public func route(_ recognized: RecognizedGesture) async -> KnobAIRoutingOutcome {
+        switch recognized.control {
+        case .rotaryClockwise, .rotaryCounterclockwise:
+            let snapshot = await aiMonitor.snapshot()
+            guard snapshot.hasInteractableTasks else { return .ignored }
+            let clockwise = (recognized.control == .rotaryClockwise)
+            let updated = await aiMonitor.cycleFocus(clockwise: clockwise)
+            return .focusCycled(clockwise: clockwise, focusedTask: updated.focusedTask)
+
+        case .rotaryPress:
+            let snapshot = await aiMonitor.snapshot()
+            guard snapshot.hasInteractableTasks else { return .ignored }
+
+            switch recognized.gesture {
+            case .singlePress:
+                guard let target = snapshot.focusedTask ?? snapshot.prominentTask else {
+                    return .ignored
+                }
+                _ = await aiMonitor.acknowledge(taskID: target.task)
+                if target.task.source == .custom {
+                    return .singlePressActivated(task: target, switchedWindow: false)
+                }
+                do {
+                    try await windowActivator.activateAIApplication(for: target.task.source)
+                    return .singlePressActivated(task: target, switchedWindow: true)
+                } catch {
+                    return .failed(message: "切换 AI 窗口失败：\(error.localizedDescription)")
+                }
+
+            case .doublePress:
+                let dismissed = await aiMonitor.acknowledgeAlertForDoublePress()
+                return .doublePressSilenced(task: dismissed)
+
+            case .longPress:
+                guard allowLongPressConfirmationProvider() else {
+                    return .longPressBlockedDisabled
+                }
+                guard let target = snapshot.focusedTask ?? snapshot.prominentTask else {
+                    return .ignored
+                }
+                if target.task.source == .custom {
+                    return .longPressBlockedCustomTask(task: target)
+                }
+                let frontmost = await confirmationSender.frontmostBundleIdentifier()
+                guard AIAppBundlePolicy.isBundleID(frontmost, allowedFor: target.task.source) else {
+                    return .longPressBlockedNotFrontmost(task: target, frontmostBundleID: frontmost)
+                }
+                let shortcut = confirmationShortcutProvider()
+                do {
+                    try await confirmationSender.sendConfirmationShortcut(
+                        for: target.task.source,
+                        keyCode: shortcut.keyCode,
+                        modifiers: shortcut.modifiers
+                    )
+                    _ = await aiMonitor.acknowledge(taskID: target.task)
+                    return .longPressConfirmed(task: target)
+                } catch {
+                    return .failed(message: "发送旋钮长按确认失败：\(error.localizedDescription)")
+                }
+            }
+
+        case .sideUpper, .sideLower, .key:
+            return .ignored
+        }
     }
 }

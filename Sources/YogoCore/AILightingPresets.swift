@@ -97,6 +97,8 @@ public enum AILightingPresetLibrary {
             accent = RGBColor(red: 0, green: 190, blue: 150) // teal-green
         case .antigravity:
             accent = RGBColor(red: 40, green: 140, blue: 220) // cyan-blue
+        case .custom:
+            accent = RGBColor(red: 170, green: 90, blue: 240) // violet
         case nil:
             accent = RGBColor(red: 0, green: 165, blue: 200) // neutral cyan
         }
@@ -113,6 +115,7 @@ public enum AILightingPresetLibrary {
         switch source {
         case .codex: glyph = [8, 9, 13, 19, 26, 27] // compact C
         case .antigravity: glyph = [9, 14, 15, 16, 20, 21, 22, 27] // compact star
+        case .custom: glyph = [9, 14, 15, 20, 21, 26] // compact diamond
         case nil: glyph = []
         }
         // Include an explicit closing keyframe at t == duration matching t == 0
@@ -293,6 +296,7 @@ public enum AILightingPresetLibrary {
         case nil: sourceCode = 0
         case .codex: sourceCode = 1
         case .antigravity: sourceCode = 2
+        case .custom: sourceCode = 3
         }
         let channelCode: UInt8
         switch channels {

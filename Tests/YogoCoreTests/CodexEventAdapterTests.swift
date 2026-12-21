@@ -15,6 +15,32 @@ import YogoCore
     #expect(CodexEventAdapter.event(from: Data(#"{"timestamp":"2026-12-20T11:30:16Z","type":"response_item","payload":{"type":"message"}}"#.utf8), sessionIdentifier: "session") == nil)
 }
 
+@Test func decodesTaskCompleteErrorWithoutLeakingMessage() throws {
+    let failedLine = Data(#"{"timestamp":"2026-12-21T06:00:00.100Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-err","error":{"codex_error_info":"usage_limit_exceeded","message":"SECRET_CODEX_ERR_991"}}}"#.utf8)
+    let failedEvent = try #require(CodexEventAdapter.event(from: failedLine, sessionIdentifier: "s.jsonl"))
+    #expect(failedEvent.state == .failed)
+    #expect(failedEvent.task.identifier == "s.jsonl:t-err")
+
+    let encoded = String(decoding: try JSONEncoder().encode(failedEvent), as: UTF8.self)
+    #expect(!encoded.contains("SECRET_CODEX_ERR_991"))
+    #expect(!encoded.contains("usage_limit_exceeded"))
+
+    let nonErrorCases = [
+        #"{"timestamp":"2026-12-21T06:00:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","error":null}}"#,
+        #"{"timestamp":"2026-12-21T06:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","error":""}}"#,
+        #"{"timestamp":"2026-12-21T06:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t3","error":"   "}}"#,
+        #"{"timestamp":"2026-12-21T06:00:04Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t4","error":{}}}"#,
+        #"{"timestamp":"2026-12-21T06:00:05Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t5","error":false}}"#
+    ]
+    for raw in nonErrorCases {
+        let parsed = try #require(CodexEventAdapter.event(from: Data(raw.utf8), sessionIdentifier: "s.jsonl"))
+        #expect(parsed.state == .completed)
+    }
+
+    let boolError = #"{"timestamp":"2026-12-21T06:00:06Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t6","error":true}}"#
+    #expect(CodexEventAdapter.event(from: Data(boolError.utf8), sessionIdentifier: "s.jsonl")?.state == .failed)
+}
+
 @Test func watcherConsumesCompleteLinesAcrossAppends() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -34,4 +60,65 @@ import YogoCore
     #expect(next.map(\.state) == [.completed])
     let empty = await watcher.poll()
     #expect(empty.isEmpty)
+}
+
+@Test func watcherTracksRequestUserInputAsyncAndResumesOnOutput() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let file = directory.appendingPathComponent("rollout-abc.jsonl")
+    let lines = [
+        #"{"timestamp":"2026-12-21T07:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-42"}}"#,
+        #"{"timestamp":"2026-12-21T07:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"call-9","arguments":"{\"prompt\":\"SECRET_Q\"}"}}"#,
+        #"{"timestamp":"2026-12-21T07:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"unrelated-call","output":"ignored"}}"#,
+        #"{"timestamp":"2026-12-21T07:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-9","output":"SECRET_ANSWER"}}"#,
+        #"{"timestamp":"2026-12-21T07:00:04.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-42"}}"#
+    ].joined(separator: "\n") + "\n"
+    try Data(lines.utf8).write(to: file)
+
+    let watcher = CodexSessionWatcher(root: directory)
+    let events = await watcher.poll()
+    #expect(events.map(\.state) == [.working, .awaitingUser, .working, .completed])
+    #expect(events.allSatisfy { $0.task.identifier == "rollout-abc.jsonl:turn-42" })
+
+    let serialized = String(decoding: try JSONEncoder().encode(events), as: UTF8.self)
+    #expect(!serialized.contains("SECRET_Q"))
+    #expect(!serialized.contains("SECRET_ANSWER"))
+}
+
+@Test func parsesCodexHookPayloadsDualCasingAndPrivacy() throws {
+    let fallback = Date(timeIntervalSince1970: 1_797_830_000)
+    let promptJSON = #"{"hook_event_name":"UserPromptSubmit","session_id":"sess-1","transcript_path":"/Users/test/.codex/sessions/rollout-1.jsonl","turn_id":"turn-7","prompt":"SECRET_PROMPT_111","cwd":"/Users/test/secret"}"#
+    let promptEvent = try #require(CodexEventAdapter.hookEvent(from: Data(promptJSON.utf8), fallbackTimestamp: fallback))
+    #expect(promptEvent.task == AITaskID(source: .codex, identifier: "rollout-1.jsonl:turn-7"))
+    #expect(promptEvent.state == .working)
+    #expect(promptEvent.title == nil)
+
+    let permJSON = #"{"hookEventName":"PermissionRequest","sessionId":"sess-1","transcriptPath":"/tmp/rollout-1.jsonl","turnId":"turn-7","toolInput":{"cmd":"SECRET_TOOL_222"}}"#
+    let permEvent = try #require(CodexEventAdapter.hookEvent(from: Data(permJSON.utf8), fallbackTimestamp: fallback))
+    #expect(permEvent.state == .awaitingUser)
+    #expect(permEvent.task == promptEvent.task)
+
+    let stopFailed = #"{"hook_event_name":"Stop","session_id":"sess-1","turn_id":"turn-7","error_message":"SECRET_ERR_333","last_assistant_message":"SECRET_MSG_444"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(stopFailed.utf8), fallbackTimestamp: fallback)?.state == .failed)
+
+    let stopCancelled = #"{"hookEventName":"Stop","sessionId":"sess-1","turnId":"turn-7","stopReason":"cancelled_by_user"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(stopCancelled.utf8), fallbackTimestamp: fallback)?.state == .cancelled)
+
+    let stopSuccessFalse = #"{"hook_event_name":"Stop","session_id":"sess-1","turn_id":"turn-7","success":false}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(stopSuccessFalse.utf8), fallbackTimestamp: fallback)?.state == .failed)
+
+    let stopOK = #"{"hook_event_name":"Stop","session_id":"sess-1","turn_id":"turn-7","error":"","error_message":"  "}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(stopOK.utf8), fallbackTimestamp: fallback)?.state == .completed)
+
+    let sessionStart = #"{"hook_event_name":"SessionStart","session_id":"sess-1"}"#
+    let postCompact = #"{"hook_event_name":"PostCompact","session_id":"sess-1"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(sessionStart.utf8), fallbackTimestamp: fallback) == nil)
+    #expect(CodexEventAdapter.hookEvent(from: Data(postCompact.utf8), fallbackTimestamp: fallback) == nil)
+
+    let serialized = String(decoding: try JSONEncoder().encode([promptEvent, permEvent]), as: UTF8.self)
+    for secret in ["SECRET_PROMPT_111", "SECRET_TOOL_222", "SECRET_ERR_333", "SECRET_MSG_444", "/Users/test/secret", "/Users/test/.codex"] {
+        #expect(!serialized.contains(secret))
+    }
 }

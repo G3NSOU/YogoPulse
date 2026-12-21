@@ -105,3 +105,83 @@ import YogoCore
     #expect(FileManager.default.fileExists(atPath: backupURL.path))
     #expect(recovered.configuration == YogoConfiguration.defaultConfiguration())
 }
+
+@Test func appPreferencesDefaultsAndLegacyConfigDecodeLosslessly() throws {
+    let defaults = AppPreferences()
+    #expect(defaults.allowKnobLongPressConfirmation == false)
+    #expect(defaults.knobConfirmationKeyCode == 36)
+    #expect(defaults.knobConfirmationModifiers.isEmpty)
+
+    // Legacy / live config.json payload lacking M3 knob confirmation preference fields.
+    let legacyJSON = """
+    {
+      "animations": [],
+      "defaultSceneID": "default",
+      "preferences": {
+        "disturbancePolicy": "dotMatrixWithUrgentBacklight",
+        "enableAIMonitoring": true,
+        "enableInputActions": true,
+        "enableInputMethodIndicator": true,
+        "enableKnobFeedback": true,
+        "enableMultiTaskDashboard": true,
+        "launchAtLogin": false,
+        "preferredTransport": "wired"
+      },
+      "scenes": [
+        {
+          "actionRules": [
+            {
+              "action": { "openApplication": { "bundleIdentifier": "com.openai.codex" } },
+              "control": { "sideUpper": {} },
+              "enabled": true,
+              "gesture": "singlePress",
+              "id": "7B9AAF0B-5F27-45A8-97BF-2B4DE9996BB8",
+              "priority": 0,
+              "scope": { "global": {} }
+            }
+          ],
+          "appBundleIdentifiers": [],
+          "id": "default",
+          "name": "默认场景"
+        }
+      ],
+      "triggers": [
+        { "control": { "sideUpper": {} }, "trigger": { "usage": 98 } },
+        { "control": { "sideLower": {} }, "trigger": { "usage": 89 } },
+        { "control": { "rotaryPress": {} }, "trigger": { "usage": 93 } },
+        { "control": { "rotaryClockwise": {} }, "trigger": { "usage": 94 } },
+        { "control": { "rotaryCounterclockwise": {} }, "trigger": { "usage": 92 } }
+      ],
+      "version": 1
+    }
+    """
+
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let decoded = try decoder.decode(YogoConfiguration.self, from: Data(legacyJSON.utf8))
+    #expect(decoded.preferences.preferredTransport == .wired)
+    #expect(decoded.preferences.enableInputActions == true)
+    #expect(decoded.preferences.enableAIMonitoring == true)
+    #expect(decoded.preferences.enableMultiTaskDashboard == true)
+    #expect(decoded.preferences.allowKnobLongPressConfirmation == false)
+    #expect(decoded.preferences.knobConfirmationKeyCode == 36)
+    #expect(decoded.preferences.knobConfirmationModifiers.isEmpty)
+    #expect(decoded.triggers.count == 5)
+    #expect(decoded.scenes.count == 1)
+
+    // Empty preferences dictionary falls back safely to defaults for all fields.
+    let minimalJSON = """
+    {
+      "animations": [],
+      "defaultSceneID": "default",
+      "preferences": {},
+      "scenes": [
+        { "actionRules": [], "appBundleIdentifiers": [], "id": "default", "name": "默认场景" }
+      ],
+      "triggers": [],
+      "version": 1
+    }
+    """
+    let minimal = try decoder.decode(YogoConfiguration.self, from: Data(minimalJSON.utf8))
+    #expect(minimal.preferences == AppPreferences())
+}

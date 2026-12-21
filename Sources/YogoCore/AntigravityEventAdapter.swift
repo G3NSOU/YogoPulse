@@ -1,8 +1,36 @@
 import Foundation
 
+public struct AntigravityHookParseResult: Equatable, Sendable {
+    public let event: AIEvent
+    public let rootConversationID: String?
+    public let isSubagent: Bool
+    public let invocationNum: Int?
+    public let fullyIdle: Bool?
+    public let continuationActive: Bool?
+    public let hasToolError: Bool
+
+    public init(
+        event: AIEvent,
+        rootConversationID: String?,
+        isSubagent: Bool,
+        invocationNum: Int?,
+        fullyIdle: Bool?,
+        continuationActive: Bool?,
+        hasToolError: Bool
+    ) {
+        self.event = event
+        self.rootConversationID = rootConversationID
+        self.isSubagent = isSubagent
+        self.invocationNum = invocationNum
+        self.fullyIdle = fullyIdle
+        self.continuationActive = continuationActive
+        self.hasToolError = hasToolError
+    }
+}
+
 /// Extracts only lifecycle metadata from Antigravity hook payloads or canonical
-/// `AIEvent` JSON. Prompts, message contents, tool arguments, and credentials
-/// are intentionally never decoded.
+/// `AIEvent` JSON. Prompts, message contents, tool arguments, tool results,
+/// workspace/transcript paths, and raw error text are intentionally never decoded or stored.
 public enum AntigravityEventAdapter {
     private static let awaitingNotificationTypes: Set<String> = [
         "permission_prompt",
@@ -10,10 +38,57 @@ public enum AntigravityEventAdapter {
         "approval_required"
     ]
 
+    private static let awaitingToolNames: Set<String> = [
+        "ask_question",
+        "ask_custom_permission"
+    ]
+
+    private static let cancelledTerminationReasons: Set<String> = [
+        "USER_CANCELED",
+        "CANCELED",
+        "CANCELLED"
+    ]
+
+    private static let failedTerminationReasons: Set<String> = [
+        "ERROR",
+        "MAX_INVOCATIONS",
+        "MAX_FORCED_INVOCATIONS",
+        "MAX_TOKEN_BUDGET_EXCEEDED"
+    ]
+
+    private struct PresenceValue: Decodable {
+        let isMeaningful: Bool
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() {
+                isMeaningful = false
+            } else if let boolValue = try? container.decode(Bool.self) {
+                isMeaningful = boolValue
+            } else if let text = try? container.decode(String.self) {
+                isMeaningful = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } else if let array = try? container.decode([PresenceValue].self) {
+                isMeaningful = !array.isEmpty
+            } else if let dict = try? container.decode([String: PresenceValue].self) {
+                isMeaningful = !dict.isEmpty
+            } else if let number = try? container.decode(Double.self) {
+                isMeaningful = number.isFinite
+            } else {
+                isMeaningful = false
+            }
+        }
+    }
+
+    private struct ToolCallPayload: Decodable {
+        let id: String?
+        let name: String?
+    }
+
     private struct HookPayload: Decodable {
         let hookEventName: String?
         let event: String?
         let conversationID: String?
+        let rootConversationID: String?
         let sessionID: String?
         let taskID: String?
         let invocationID: String?
@@ -21,24 +96,104 @@ public enum AntigravityEventAdapter {
         let runID: String?
         let eventID: String?
         let id: String?
+        let toolCall: ToolCallPayload?
         let notificationType: String?
+        let invocationNum: Int?
+        let executionNum: Int?
+        let stepIdx: Int?
+        let terminationReason: String?
+        let fullyIdle: Bool?
+        let continuationActive: Bool?
+        let error: PresenceValue?
         let timestamp: FlexibleTimestamp?
         let title: String?
 
-        enum CodingKeys: String, CodingKey {
-            case hookEventName = "hook_event_name"
-            case event
-            case conversationID = "conversation_id"
-            case sessionID = "session_id"
-            case taskID = "task_id"
-            case invocationID = "invocation_id"
-            case turnID = "turn_id"
-            case runID = "run_id"
-            case eventID = "event_id"
-            case id
-            case notificationType = "notification_type"
+        private enum DynamicKey: String, CodingKey {
+            case hookEventName, hook_event_name, event
+            case conversationId, conversation_id
+            case rootConversationId, root_conversation_id
+            case sessionId, session_id
+            case taskId, task_id
+            case invocationId, invocation_id
+            case turnId, turn_id
+            case runId, run_id
+            case eventId, event_id, id
+            case toolCall, tool_call
+            case notificationType, notification_type
+            case invocationNum, invocation_num
+            case executionNum, execution_num
+            case stepIdx, step_idx
+            case terminationReason, termination_reason
+            case fullyIdle, fully_idle
+            case continuationActive, continuation_active
+            case error
             case timestamp
             case title
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: DynamicKey.self)
+
+            hookEventName = Self.firstString(in: container, keys: [.hookEventName, .hook_event_name])
+            event = Self.firstString(in: container, keys: [.event])
+            conversationID = Self.firstString(in: container, keys: [.conversationId, .conversation_id])
+            rootConversationID = Self.firstString(in: container, keys: [.rootConversationId, .root_conversation_id])
+            sessionID = Self.firstString(in: container, keys: [.sessionId, .session_id])
+            taskID = Self.firstString(in: container, keys: [.taskId, .task_id])
+            invocationID = Self.firstString(in: container, keys: [.invocationId, .invocation_id])
+            turnID = Self.firstString(in: container, keys: [.turnId, .turn_id])
+            runID = Self.firstString(in: container, keys: [.runId, .run_id])
+            eventID = Self.firstString(in: container, keys: [.eventId, .event_id])
+            id = Self.firstString(in: container, keys: [.id])
+            toolCall = (try? container.decodeIfPresent(ToolCallPayload.self, forKey: .toolCall))
+                ?? (try? container.decodeIfPresent(ToolCallPayload.self, forKey: .tool_call))
+            notificationType = Self.firstString(in: container, keys: [.notificationType, .notification_type])
+            invocationNum = Self.firstInt(in: container, keys: [.invocationNum, .invocation_num])
+            executionNum = Self.firstInt(in: container, keys: [.executionNum, .execution_num])
+            stepIdx = Self.firstInt(in: container, keys: [.stepIdx, .step_idx])
+            terminationReason = Self.firstString(in: container, keys: [.terminationReason, .termination_reason])
+            fullyIdle = Self.firstBool(in: container, keys: [.fullyIdle, .fully_idle])
+            continuationActive = Self.firstBool(in: container, keys: [.continuationActive, .continuation_active])
+            error = try container.decodeIfPresent(PresenceValue.self, forKey: .error)
+            timestamp = try container.decodeIfPresent(FlexibleTimestamp.self, forKey: .timestamp)
+            title = Self.firstString(in: container, keys: [.title])
+        }
+
+        private static func firstString(
+            in container: KeyedDecodingContainer<DynamicKey>,
+            keys: [DynamicKey]
+        ) -> String? {
+            for key in keys {
+                if let value = try? container.decodeIfPresent(String.self, forKey: key),
+                   let trimmed = AntigravityEventAdapter.normalized(value) {
+                    return trimmed
+                }
+            }
+            return nil
+        }
+
+        private static func firstInt(
+            in container: KeyedDecodingContainer<DynamicKey>,
+            keys: [DynamicKey]
+        ) -> Int? {
+            for key in keys {
+                if let value = try? container.decodeIfPresent(Int.self, forKey: key) {
+                    return value
+                }
+            }
+            return nil
+        }
+
+        private static func firstBool(
+            in container: KeyedDecodingContainer<DynamicKey>,
+            keys: [DynamicKey]
+        ) -> Bool? {
+            for key in keys {
+                if let value = try? container.decodeIfPresent(Bool.self, forKey: key) {
+                    return value
+                }
+            }
+            return nil
         }
     }
 
@@ -67,24 +222,87 @@ public enum AntigravityEventAdapter {
         if let decoded = decodeCanonicalEvent(from: data) {
             return decoded
         }
+        return parseHookEvent(from: data, fallbackTimestamp: fallbackTimestamp)?.event
+    }
+
+    /// Parses an Antigravity hook JSON payload into an `AntigravityHookParseResult`
+    /// carrying lifecycle state plus subagent / invocation / error metadata.
+    public static func parseHookEvent(from data: Data, fallbackTimestamp: Date? = nil) -> AntigravityHookParseResult? {
+        parseHookEvent(from: data, fallbackTimestamp: fallbackTimestamp, fallbackRunID: nil)
+    }
+
+    internal static func parseHookEvent(
+        from data: Data,
+        fallbackTimestamp: Date? = nil,
+        fallbackRunID: String?,
+        fallbackEventName: String? = nil
+    ) -> AntigravityHookParseResult? {
         guard let payload = try? JSONDecoder().decode(HookPayload.self, from: data),
-              let rawEventName = normalized(payload.hookEventName ?? payload.event),
-              let state = mapState(eventName: rawEventName, notificationType: payload.notificationType),
-              let taskIdentifier = resolveTaskIdentifier(payload),
-              let occurredAt = resolveTimestamp(payload.timestamp, fallback: fallbackTimestamp) else {
+              let rawEventName = normalized(payload.hookEventName ?? payload.event ?? fallbackEventName),
+              let state = mapState(eventName: rawEventName, payload: payload),
+              let taskIdentifier = resolveTaskIdentifier(payload, fallbackRunID: fallbackRunID),
+              let occurredAt = resolveTimestamp(payload.timestamp, fallback: fallbackTimestamp),
+              let millis = Int64(exactly: (occurredAt.timeIntervalSince1970 * 1000).rounded()) else {
             return nil
         }
 
         let explicitID = normalized(payload.eventID ?? payload.id)
-        guard let millis = Int64(exactly: (occurredAt.timeIntervalSince1970 * 1000).rounded()) else { return nil }
-        let eventID = explicitID ?? "ag:\(taskIdentifier):\(rawEventName):\(millis)"
-        let task = AITaskID(source: .antigravity, identifier: taskIdentifier)
-        return AIEvent(
+        let eventID: String
+        if let explicitID {
+            eventID = explicitID
+        } else if let stepIdx = payload.stepIdx {
+            eventID = "ag:\(taskIdentifier):\(rawEventName):s\(stepIdx):\(millis)"
+        } else {
+            eventID = "ag:\(taskIdentifier):\(rawEventName):\(millis)"
+        }
+
+        let event = AIEvent(
             id: eventID,
-            task: task,
+            task: AITaskID(source: .antigravity, identifier: taskIdentifier),
             state: state,
             occurredAt: occurredAt,
             title: normalized(payload.title)
+        )
+
+        let conversationID = normalized(payload.conversationID) ?? normalized(payload.sessionID)
+        let rootConversationID = normalized(payload.rootConversationID)
+        let isSubagent = rootConversationID.map { root in
+            conversationID != nil && root != conversationID
+        } ?? false
+        let hasToolError = (rawEventName == "PostToolUse") && (payload.error?.isMeaningful == true)
+
+        return AntigravityHookParseResult(
+            event: event,
+            rootConversationID: rootConversationID,
+            isSubagent: isSubagent,
+            invocationNum: payload.invocationNum,
+            fullyIdle: payload.fullyIdle,
+            continuationActive: payload.continuationActive,
+            hasToolError: hasToolError
+        )
+    }
+
+    internal struct HookMetadata: Sendable {
+        let eventName: String
+        let conversationID: String?
+        let hasExplicitRunID: Bool
+        let invocationNum: Int?
+        let continuationActive: Bool?
+    }
+
+    internal static func extractHookMetadata(from data: Data, fallbackEventName: String? = nil) -> HookMetadata? {
+        guard let payload = try? JSONDecoder().decode(HookPayload.self, from: data),
+              let eventName = normalized(payload.hookEventName ?? payload.event ?? fallbackEventName) else {
+            return nil
+        }
+        let conversationID = normalized(payload.conversationID) ?? normalized(payload.sessionID)
+        let explicitRun = normalized(payload.invocationID) ?? normalized(payload.turnID) ?? normalized(payload.runID)
+        return HookMetadata(
+            eventName: eventName,
+            conversationID: conversationID,
+            hasExplicitRunID: explicitRun != nil,
+            invocationNum: payload.invocationNum,
+            continuationActive: payload.continuationActive
         )
     }
 
@@ -132,32 +350,59 @@ public enum AntigravityEventAdapter {
         )
     }
 
-    private static func resolveTaskIdentifier(_ payload: HookPayload) -> String? {
+    private static func resolveTaskIdentifier(_ payload: HookPayload, fallbackRunID: String? = nil) -> String? {
         let conversation = normalized(payload.conversationID) ?? normalized(payload.sessionID)
         let run = normalized(payload.invocationID) ?? normalized(payload.turnID) ?? normalized(payload.runID)
         if let run {
             if let conversation, conversation != run { return "\(conversation)#\(run)" }
             return run
         }
+        if let conversation, let fallbackRun = normalized(fallbackRunID), conversation != fallbackRun {
+            return "\(conversation)#\(fallbackRun)"
+        }
         return conversation ?? normalized(payload.taskID)
     }
 
-    private static func mapState(eventName: String, notificationType: String?) -> AITaskState? {
+    private static func mapState(eventName: String, payload: HookPayload) -> AITaskState? {
+        let hasError = payload.error?.isMeaningful == true
         switch eventName {
-        case "SessionStart", "UserPromptSubmit", "PreInvocation", "PreToolUse", "working", "running":
+        case "SessionStart", "UserPromptSubmit", "PreInvocation", "working", "running":
+            return .working
+        case "PostInvocation":
+            return nil
+        case "PreToolUse":
+            if let toolName = normalized(payload.toolCall?.name),
+               awaitingToolNames.contains(toolName) {
+                return .awaitingUser
+            }
+            return .working
+        case "PostToolUse":
             return .working
         case "PermissionRequest", "waiting_confirmation", "awaiting_user", "awaitingUser", "needs_input":
             return .awaitingUser
         case "Notification":
-            guard let kind = normalized(notificationType),
+            guard let kind = normalized(payload.notificationType),
                   awaitingNotificationTypes.contains(kind) else {
                 return nil
             }
             return .awaitingUser
-        case "Stop", "SubagentStop", "TaskCompleted", "completed":
-            return .completed
+        case "Stop":
+            if payload.continuationActive == true {
+                return .working
+            }
+            if let reason = normalized(payload.terminationReason)?.uppercased() {
+                if cancelledTerminationReasons.contains(reason) {
+                    return .cancelled
+                }
+                if failedTerminationReasons.contains(reason) {
+                    return .failed
+                }
+            }
+            return hasError ? .failed : .completed
         case "PostToolUseFailure", "Error", "failed":
             return .failed
+        case "SubagentStop", "TaskCompleted", "completed":
+            return hasError ? .failed : .completed
         case "SessionEnd", "Cancelled", "cancelled":
             return .cancelled
         default:

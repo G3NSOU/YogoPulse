@@ -7,6 +7,7 @@ import YogoCore
         #expect(try AILightingPresetLibrary.animation(for: nil, channels: mode) == nil)
         #expect(try AILightingPresetLibrary.animation(for: .cancelled, source: .codex, channels: mode) == nil)
         #expect(try AILightingPresetLibrary.animation(for: .cancelled, source: .antigravity, channels: mode) == nil)
+        #expect(try AILightingPresetLibrary.animation(for: .cancelled, source: .custom, channels: mode) == nil)
         #expect(try AILightingPresetLibrary.animation(forSceneIdentifier: "ai.idle", channels: mode) == nil)
         #expect(try AILightingPresetLibrary.animation(forSceneIdentifier: "ai.cancelled.codex", channels: mode) == nil)
     }
@@ -14,7 +15,7 @@ import YogoCore
 
 @Test func allActivePresetsProduceValidRoundTrippableAnimations() throws {
     let states: [AITaskState] = [.working, .awaitingUser, .completed, .failed]
-    let sources: [AIEventSource?] = [nil, .codex, .antigravity]
+    let sources: [AIEventSource?] = [nil, .codex, .antigravity, .custom]
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
 
@@ -52,7 +53,13 @@ import YogoCore
     let codexWorking = try #require(codexCandidate)
     let agyCandidate = try AILightingPresetLibrary.animation(for: .working, source: .antigravity)
     let agyWorking = try #require(agyCandidate)
+    let customCandidate = try AILightingPresetLibrary.animation(for: .working, source: .custom)
+    let customWorking = try #require(customCandidate)
     #expect(codexWorking.keyframes[0].frame != agyWorking.keyframes[0].frame)
+    #expect(customWorking.keyframes[0].frame != codexWorking.keyframes[0].frame)
+    #expect(customWorking.keyframes[0].frame != agyWorking.keyframes[0].frame)
+    #expect(customWorking.name == "ai.working.custom")
+    #expect(try AILightingPresetLibrary.animation(forSceneIdentifier: "ai.working.custom") == customWorking)
 
     let completedCandidate = try AILightingPresetLibrary.animation(for: .completed)
     let completed = try #require(completedCandidate)
@@ -90,7 +97,7 @@ import YogoCore
 
 @Test func loopingPresetsCloseSeamlesslyAtCycleBoundary() throws {
     let loopingStates: [AITaskState] = [.working, .awaitingUser, .failed]
-    let sources: [AIEventSource?] = [nil, .codex, .antigravity]
+    let sources: [AIEventSource?] = [nil, .codex, .antigravity, .custom]
 
     for state in loopingStates {
         for source in sources {
