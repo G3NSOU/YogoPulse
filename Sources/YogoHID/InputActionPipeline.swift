@@ -31,6 +31,7 @@ extension LightingEngine: FeedbackLayerSink {
 
 public struct InputPipelineCallbacks: Sendable {
     public var onLearnedTrigger: (@Sendable (KeyboardControl, ActionTrigger) async -> Void)?
+    public var onRecognizedGesture: (@Sendable (RecognizedGesture) async -> Void)?
     public var onExecutedRule: (@Sendable (GestureActionRule) async -> Void)?
     public var onKnobFeedback: (@Sendable (KnobFeedbackKind) async -> Void)?
     public var onRawEvent: (@Sendable (YogoInputEvent) async -> Void)?
@@ -38,12 +39,14 @@ public struct InputPipelineCallbacks: Sendable {
 
     public init(
         onLearnedTrigger: (@Sendable (KeyboardControl, ActionTrigger) async -> Void)? = nil,
+        onRecognizedGesture: (@Sendable (RecognizedGesture) async -> Void)? = nil,
         onExecutedRule: (@Sendable (GestureActionRule) async -> Void)? = nil,
         onKnobFeedback: (@Sendable (KnobFeedbackKind) async -> Void)? = nil,
         onRawEvent: (@Sendable (YogoInputEvent) async -> Void)? = nil,
         onError: (@Sendable (String) async -> Void)? = nil
     ) {
         self.onLearnedTrigger = onLearnedTrigger
+        self.onRecognizedGesture = onRecognizedGesture
         self.onExecutedRule = onExecutedRule
         self.onKnobFeedback = onKnobFeedback
         self.onRawEvent = onRawEvent
@@ -271,6 +274,11 @@ public actor InputActionPipeline {
     }
 
     private func dispatch(_ recognized: RecognizedGesture) async {
+        await callbacks.onRecognizedGesture?(recognized)
+        if enableKnobFeedback,
+           recognized.control == .rotaryClockwise || recognized.control == .rotaryCounterclockwise {
+            await emitKnobFeedback(.step(clockwise: recognized.control == .rotaryClockwise))
+        }
         let foreground = currentForegroundBundleID()
         guard let rule = configuration.resolveAction(
             control: recognized.control,

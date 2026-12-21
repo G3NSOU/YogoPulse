@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import YogoCore
 
@@ -56,4 +57,26 @@ import YogoCore
     #expect(lowerImmediate == [RecognizedGesture(control: .sideLower, gesture: .singlePress, timestamp: 10.1)])
     #expect(recognizer.release(control: .sideLower, at: 10.15).isEmpty)
     #expect(recognizer.advance(to: 10.45) == [RecognizedGesture(control: .sideUpper, gesture: .longPress, timestamp: 10.45)])
+}
+
+@Test func rotaryRotationAcceptsRapidConsecutivePulsesWithoutDebounceDrops() {
+    var recognizer = GestureRecognizer(
+        config: GestureTimingConfig(debounceInterval: 0.03, doublePressWindow: 0.30, longPressThreshold: 0.45)
+    )
+
+    let cwTimes: [TimeInterval] = [1.000, 1.015, 1.030, 1.045]
+    for t in cwTimes {
+        let down = recognizer.press(control: .rotaryClockwise, at: t, supportsMultiGesture: true)
+        #expect(down == [RecognizedGesture(control: .rotaryClockwise, gesture: .singlePress, timestamp: t)])
+        #expect(recognizer.release(control: .rotaryClockwise, at: t + 0.005).isEmpty)
+    }
+
+    let ccwTimes: [TimeInterval] = [2.000, 2.012, 2.024]
+    for t in ccwTimes {
+        let down = recognizer.press(control: .rotaryCounterclockwise, at: t, supportsMultiGesture: true)
+        #expect(down == [RecognizedGesture(control: .rotaryCounterclockwise, gesture: .singlePress, timestamp: t)])
+        #expect(recognizer.release(control: .rotaryCounterclockwise, at: t + 0.005).isEmpty)
+    }
+
+    #expect(recognizer.nextDeadline() == nil)
 }

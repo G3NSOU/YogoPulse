@@ -61,17 +61,20 @@ public struct GestureRecognizer: Sendable {
         if state.isDown {
             return emitted
         }
-        if let lastPress = state.lastAcceptedPressTime,
+        let isRotaryPulse = (control == .rotaryClockwise || control == .rotaryCounterclockwise)
+        if !isRotaryPulse,
+           let lastPress = state.lastAcceptedPressTime,
            time - lastPress < config.debounceInterval {
             return emitted
         }
 
+        let effectiveMultiGesture = isRotaryPulse ? false : supportsMultiGesture
         state.lastAcceptedPressTime = time
         state.isDown = true
         state.longPressFired = false
-        state.supportsMultiGesture = supportsMultiGesture
+        state.supportsMultiGesture = effectiveMultiGesture
 
-        if !supportsMultiGesture {
+        if !effectiveMultiGesture {
             state.pendingSingleDeadline = nil
             state.pressStartTime = nil
             states[control] = state

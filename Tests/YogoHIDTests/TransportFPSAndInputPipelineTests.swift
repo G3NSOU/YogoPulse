@@ -284,4 +284,73 @@ struct TransportFPSAndInputPipelineTests {
         await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x59, pressed: false, transport: .wired, timestamp: 3.20))
         #expect(await executor.snapshot() == [singleRule.action, doubleRule.action])
     }
+
+    @Test func remappedRotaryTriggersEmitDirectionalFeedbackAndRecognizedCallbacks() async throws {
+        let clock = MockTimeClock()
+        let inputMonitor = MockInputMonitor()
+        let executor = RecordingActionExecutor()
+        let sink = RecordingFeedbackSink()
+
+        let pressRule = GestureActionRule(
+            control: .rotaryPress,
+            gesture: .singlePress,
+            action: .switchScene(identifier: "coding")
+        )
+        let config = try YogoConfiguration(
+            triggers: [
+                ControlTrigger(control: .rotaryCounterclockwise, trigger: try ActionTrigger(usage: 0x5C)), // Num 4
+                ControlTrigger(control: .rotaryPress, trigger: try ActionTrigger(usage: 0x5D)),            // Num 5
+                ControlTrigger(control: .rotaryClockwise, trigger: try ActionTrigger(usage: 0x5E))         // Num 6
+            ],
+            scenes: [
+                SceneProfile(id: "default", name: "默认", actionRules: [pressRule]),
+                SceneProfile(id: "coding", name: "编码")
+            ]
+        )
+
+        let recognizedBox = OSAllocatedUnfairLock<[RecognizedGesture]>(initialState: [])
+        let feedbackBox = OSAllocatedUnfairLock<[KnobFeedbackKind]>(initialState: [])
+        let pipeline = InputActionPipeline(
+            configuration: config,
+            inputMonitor: inputMonitor,
+            executor: executor,
+            feedbackSink: sink,
+            nowProvider: { clock.now },
+            uptimeProvider: { clock.uptime },
+            callbacks: InputPipelineCallbacks(
+                onRecognizedGesture: { gesture in
+                    recognizedBox.withLock { $0.append(gesture) }
+                },
+                onKnobFeedback: { kind in
+                    feedbackBox.withLock { $0.append(kind) }
+                }
+            )
+        )
+
+        // Rapid CW / CCW turns with no action rules still fire recognized callbacks and directional feedback.
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5E, pressed: true, transport: .wired, timestamp: 1.000))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5E, pressed: false, transport: .wired, timestamp: 1.005))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5C, pressed: true, transport: .wired, timestamp: 1.015))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5C, pressed: false, transport: .wired, timestamp: 1.020))
+
+        // Press executes bound action rule and reports recognized gesture.
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5D, pressed: true, transport: .wired, timestamp: 1.100))
+        await pipeline.process(YogoInputEvent(usagePage: 0x07, usage: 0x5D, pressed: false, transport: .wired, timestamp: 1.150))
+
+        let recognized = recognizedBox.withLock { $0 }
+        #expect(recognized.map(\.control) == [.rotaryClockwise, .rotaryCounterclockwise, .rotaryPress])
+        #expect(recognized.allSatisfy { $0.gesture == .singlePress })
+        #expect(feedbackBox.withLock { $0 } == [.step(clockwise: true), .step(clockwise: false)])
+        #expect(await executor.snapshot() == [pressRule.action])
+
+        let layer = try #require(await sink.lastLayer())
+        #expect(layer.id == InputActionPipeline.knobLayerID)
+        #expect(layer.priority == .transientFeedback)
+        if case .staticFrame(let frame) = layer.content {
+            #expect(frame.pixels?.count == 36)
+            #expect(frame.keys == nil)
+        } else {
+            Issue.record("Expected staticFrame for remapped rotary feedback")
+        }
+    }
 }

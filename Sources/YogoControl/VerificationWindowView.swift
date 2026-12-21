@@ -263,6 +263,9 @@ struct VerificationWindowView: View {
             if let latest = coordinator.latestInputEventSummary {
                 LabeledContent("最近捕获特殊键", value: latest)
             }
+            if let recognized = coordinator.latestRecognizedGestureSummary {
+                LabeledContent("最近识别控件", value: recognized)
+            }
 
             Divider()
 

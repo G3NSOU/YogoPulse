@@ -52,11 +52,13 @@ public final class AppCoordinator {
     public private(set) var isTriggerKeySuppressionActive = false
     public private(set) var learningControl: KeyboardControl?
     public private(set) var latestInputEventSummary: String?
+    public private(set) var latestRecognizedGestureSummary: String?
     public private(set) var enableInputActions: Bool
     public private(set) var enableKnobFeedback: Bool
 
     private let supportDirectoryURL: URL
     private let triggerKeySuppressor = BoundTriggerKeySuppressor()
+    private var recognizedGestureCount = 0
     private var inputPipeline: InputActionPipeline?
     private var isStarted = false
     private var isPreparedForTermination = false
@@ -788,6 +790,13 @@ public final class AppCoordinator {
         let callbacks = InputPipelineCallbacks(
             onLearnedTrigger: { [weak self] control, trigger in
                 await self?.applyLearnedTrigger(control: control, trigger: trigger)
+            },
+            onRecognizedGesture: { [weak self] recognized in
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.recognizedGestureCount += 1
+                    self.latestRecognizedGestureSummary = "\(AppCoordinator.controlLabel(recognized.control)) · \(recognized.gesture.label)（第 \(self.recognizedGestureCount) 次）"
+                }
             },
             onExecutedRule: { [weak self] rule in
                 await MainActor.run { [weak self] in
