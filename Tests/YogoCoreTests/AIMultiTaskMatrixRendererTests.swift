@@ -203,6 +203,13 @@ struct AIMultiTaskMatrixRendererTests {
             let roundTripped = try JSONDecoder().decode(LightingAnimation.self, from: JSONEncoder().encode(alert))
             #expect(roundTripped == alert)
         }
+
+        let awaitingAlert = try #require(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .awaitingUser))
+        let peakKey = try #require(awaitingAlert.keyframes.first?.frame.keys?.first)
+        #expect(peakKey.red > 200)
+        #expect(peakKey.green < 80)
+        #expect(peakKey.blue == 0)
+        #expect(Double(peakKey.green) / Double(peakKey.red) < 0.35)
     }
 
     @Test func sourceColorsDistinctlySeparateCodexPurpleAntigravityBlueAndCustomTeal() throws {

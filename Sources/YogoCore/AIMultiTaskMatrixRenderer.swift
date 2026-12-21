@@ -13,6 +13,9 @@ public enum AIMultiTaskMatrixRenderer {
     private static let black = RGBColor(red: 0, green: 0, blue: 0)
     private static let white = RGBColor(red: 255, green: 255, blue: 255)
     private static let amber = RGBColor(red: 255, green: 168, blue: 0)
+    /// Switch-compensated amber for full-keyboard backlight (`0x14` observed ratio:
+    /// backlight `RGB(255, 80, 76)` vs dot-matrix `RGB(255, 178, 115)` -> `168 * 80 / 178 ≈ 76`).
+    public static let backlightAmber = RGBColor(red: 255, green: 76, blue: 0)
     private static let red = RGBColor(red: 235, green: 32, blue: 32)
     private static let green = RGBColor(red: 0, green: 210, blue: 95)
     private static let completionCyanGreen = RGBColor(red: 0, green: 235, blue: 175)
@@ -218,11 +221,11 @@ public enum AIMultiTaskMatrixRenderer {
 
         switch state {
         case .awaitingUser:
-            baseColor = amber
+            baseColor = backlightAmber
             name = "ai.urgentAlert.awaitingUser"
             duration = 1.8
-            lowFactor = 0.18
-            highFactor = 0.78
+            lowFactor = 0.22
+            highFactor = 0.88
             kind = 0x11
         case .failed:
             baseColor = red

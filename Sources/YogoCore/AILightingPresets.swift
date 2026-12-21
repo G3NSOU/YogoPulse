@@ -153,7 +153,9 @@ public enum AILightingPresetLibrary {
     ) throws -> LightingAnimation {
         let amber = RGBColor(red: 255, green: 168, blue: 0)
         let warmDim = scaled(amber, by: 0.22)
-        let warmHigh = scaled(amber, by: 0.72)
+        let keyAmber = AIMultiTaskMatrixRenderer.backlightAmber
+        let keyDim = scaled(keyAmber, by: 0.22)
+        let keyHigh = scaled(keyAmber, by: 0.88)
 
         // 6x6 exclamation mark '!'
         let exclamation: Set<Int> = [2, 3, 8, 9, 14, 15, 20, 21, 32, 33]
@@ -164,17 +166,17 @@ public enum AILightingPresetLibrary {
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 0),
                 time: 0.0,
-                frame: makeFrame(pixels: highPixels, keys: Array(repeating: warmHigh, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: highPixels, keys: Array(repeating: keyHigh, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 1),
                 time: 0.75,
-                frame: makeFrame(pixels: lowPixels, keys: Array(repeating: warmDim, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: lowPixels, keys: Array(repeating: keyDim, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 2),
                 time: 1.5,
-                frame: makeFrame(pixels: highPixels, keys: Array(repeating: warmHigh, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: highPixels, keys: Array(repeating: keyHigh, count: keyCount), channels: channels)
             )
         ]
         return try LightingAnimation(
