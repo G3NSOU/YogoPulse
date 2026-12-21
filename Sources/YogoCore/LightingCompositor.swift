@@ -27,7 +27,7 @@ public enum LightingDisturbancePolicy: String, CaseIterable, Codable, Hashable, 
             false
         case .dotMatrixWithUrgentBacklight:
             switch priority {
-            case .urgentAlert, .manualPreview, .sceneAmbient: true
+            case .urgentAlert, .manualPreview, .aiCompletion, .sceneAmbient: true
             case .transientFeedback, .aiWorking, .widget: false
             }
         }
@@ -39,6 +39,7 @@ public enum LightingLayerPriority: Int, CaseIterable, Codable, Hashable, Compara
     case sceneAmbient = 10
     case widget = 20
     case aiWorking = 30
+    case aiCompletion = 35
     case manualPreview = 40
     case transientFeedback = 50
     case urgentAlert = 60

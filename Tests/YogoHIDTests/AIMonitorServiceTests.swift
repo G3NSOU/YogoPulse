@@ -437,4 +437,68 @@ struct AIMonitorServiceTests {
         await h.service.stop()
         await h.engine.stop()
     }
+
+    @Test func freshCompletionTriggersOneShotRippleOnceAndRespectsUrgentAlert() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        // 1. Stale completed event predating service.start() must NOT trigger ripple.
+        let staleDone = AIEvent(
+            id: "stale-done-1",
+            task: AITaskID(source: .codex, identifier: "rollout-old:turn-1"),
+            state: .completed,
+            occurredAt: h.clock.now.addingTimeInterval(-3.0)
+        )
+        _ = await h.service.injectSyntheticEvent(staleDone)
+        var engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == nil)
+        #expect(h.registry.wired.count(command: 0x2E) == 0)
+
+        // 2. Fresh completed event triggers one-shot ripple on backlight.
+        let freshDone = AIEvent(
+            id: "fresh-done-1",
+            task: AITaskID(source: .antigravity, identifier: "conv-live#run-1"),
+            state: .completed,
+            occurredAt: h.clock.now
+        )
+        _ = await h.service.injectSyntheticEvent(freshDone)
+        engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == AIMonitorService.completionRippleLayerID)
+        #expect(h.registry.wired.count(command: 0x2E) > 0)
+
+        // 3. Advance past ripple expiry (+1.5s): fire engine tick so LightingEngine prunes expired ripple,
+        //    then poll service to verify it does NOT re-trigger for the same event ID while the green row stays visible.
+        _ = try await h.engineSleepClock.waitUntilScheduled()
+        h.clock.advance(by: 1.5)
+        try h.engineSleepClock.fireNext()
+        _ = try await h.engineSleepClock.waitUntilScheduled()
+        let snapAfter = await h.service.pollNow()
+        #expect(snapAfter.visibleTasks.contains(where: { $0.id == freshDone.id }))
+        engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == nil)
+        #expect(engineStatus.activePixelLayerID == AIMonitorService.dashboardLayerID)
+
+        // 4. Urgent alert suppresses ripple for a fresh completed event arriving concurrently.
+        let waitingEvent = AIEvent(
+            id: "wait-1",
+            task: AITaskID(source: .codex, identifier: "rollout-live:turn-2"),
+            state: .awaitingUser,
+            occurredAt: h.clock.now
+        )
+        _ = await h.service.injectSyntheticEvent(waitingEvent)
+        let doneDuringAlert = AIEvent(
+            id: "fresh-done-during-alert",
+            task: AITaskID(source: .antigravity, identifier: "conv-live#run-2"),
+            state: .completed,
+            occurredAt: h.clock.now
+        )
+        _ = await h.service.injectSyntheticEvent(doneDuringAlert)
+        engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == AIMonitorService.urgentAlertLayerID)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
 }

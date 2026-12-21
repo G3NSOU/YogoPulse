@@ -15,7 +15,8 @@ public enum AIMultiTaskMatrixRenderer {
     private static let amber = RGBColor(red: 255, green: 168, blue: 0)
     private static let red = RGBColor(red: 235, green: 32, blue: 32)
     private static let green = RGBColor(red: 0, green: 210, blue: 95)
-    private static let slate = RGBColor(red: 55, green: 60, blue: 70)
+    private static let completionCyanGreen = RGBColor(red: 0, green: 235, blue: 175)
+    private static let completionMintCore = RGBColor(red: 70, green: 255, blue: 215)
 
     public static func sourceColor(for source: AIEventSource) -> RGBColor {
         switch source {
@@ -118,7 +119,7 @@ public enum AIMultiTaskMatrixRenderer {
                 }
             case .cancelled:
                 for col in 1...4 {
-                    pixels[rowStart + col] = slate
+                    pixels[rowStart + col] = red
                 }
             }
 
@@ -253,6 +254,96 @@ public enum AIMultiTaskMatrixRenderer {
         }
     }
 
+    /// Backlight celebration style triggered once when an AI task reaches `.completed`.
+    public enum AICompletionBacklightStyle: String, CaseIterable, Codable, Hashable, Sendable {
+        case rightToLeftRipple
+        case doublePulse
+    }
+
+    /// Builds a one-shot `keys`-only (84-key) cyan-green backlight animation for task completion.
+    public static func completionBacklightAnimation(
+        style: AICompletionBacklightStyle = .rightToLeftRipple
+    ) throws -> LightingAnimation {
+        switch style {
+        case .rightToLeftRipple:
+            let duration: TimeInterval = 1.15
+            let stepCount = 23
+            let positions = YogoKeyLayout.positions
+            let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+                let progress = Double(step) / Double(stepCount)
+                let time = step == stepCount ? duration : progress * duration
+                let keys: [RGBColor]
+                if step == 0 || step == stepCount {
+                    keys = [RGBColor](repeating: black, count: keyCount)
+                } else {
+                    let front = -0.22 + progress * 1.54
+                    let fadeIn = min(1.0, progress / 0.06)
+                    let fadeOut = progress > 0.88 ? max(0.0, (1.0 - progress) / 0.12) : 1.0
+                    let envelope = fadeIn * fadeOut
+                    keys = positions.map { pos in
+                        let dist = hypot(1.0 - pos.x, pos.y * 0.28)
+                        let delta = front - dist
+                        let sigma = delta < 0 ? 0.09 : 0.22
+                        let wave = exp(-(delta * delta) / (2.0 * sigma * sigma))
+                        let intensity = min(1.0, max(0.0, wave * envelope))
+                        if intensity <= 0.01 {
+                            return black
+                        }
+                        if intensity > 0.82 {
+                            let blendFactor = min(1.0, (intensity - 0.82) / 0.18) * 0.65
+                            return blended(
+                                scaled(completionCyanGreen, by: intensity),
+                                to: completionMintCore,
+                                fraction: blendFactor
+                            )
+                        }
+                        return scaled(completionCyanGreen, by: intensity)
+                    }
+                }
+                let frame = try LightingFrame(pixels: nil, keys: keys)
+                return LightingKeyframe(
+                    id: keyframeID(kind: 0x21, index: step),
+                    time: time,
+                    frame: frame
+                )
+            }
+            return try LightingAnimation(
+                name: "ai.completion.rightToLeftRipple",
+                duration: duration,
+                loops: false,
+                interpolation: .linear,
+                keyframes: keyframes
+            )
+
+        case .doublePulse:
+            let peak = try LightingFrame(
+                pixels: nil,
+                keys: [RGBColor](repeating: scaled(completionCyanGreen, by: 0.85), count: keyCount)
+            )
+            let trough = try LightingFrame(
+                pixels: nil,
+                keys: [RGBColor](repeating: scaled(completionCyanGreen, by: 0.12), count: keyCount)
+            )
+            let off = try LightingFrame(
+                pixels: nil,
+                keys: [RGBColor](repeating: black, count: keyCount)
+            )
+            return try LightingAnimation(
+                name: "ai.completion.doublePulse",
+                duration: 1.10,
+                loops: false,
+                interpolation: .linear,
+                keyframes: [
+                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 0), time: 0.00, frame: off),
+                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 1), time: 0.22, frame: peak),
+                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 2), time: 0.48, frame: trough),
+                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 3), time: 0.74, frame: peak),
+                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 4), time: 1.10, frame: off)
+                ]
+            )
+        }
+    }
+
     // MARK: - Helpers
 
     private static func normalizedPhase(_ phase: TimeInterval) -> TimeInterval {
@@ -272,6 +363,18 @@ public enum AIMultiTaskMatrixRenderer {
             red: UInt8((Double(color.red) * clamped).rounded()),
             green: UInt8((Double(color.green) * clamped).rounded()),
             blue: UInt8((Double(color.blue) * clamped).rounded())
+        )
+    }
+
+    private static func blended(_ base: RGBColor, to target: RGBColor, fraction: Double) -> RGBColor {
+        let t = min(1.0, max(0.0, fraction))
+        func mix(_ a: UInt8, _ b: UInt8) -> UInt8 {
+            UInt8((Double(a) + (Double(b) - Double(a)) * t).rounded())
+        }
+        return RGBColor(
+            red: mix(base.red, target.red),
+            green: mix(base.green, target.green),
+            blue: mix(base.blue, target.blue)
         )
     }
 

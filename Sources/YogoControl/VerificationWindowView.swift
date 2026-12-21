@@ -457,9 +457,9 @@ struct VerificationWindowView: View {
                     matrixPreviewGrid
                     VStack(alignment: .leading, spacing: 2) {
                         Text("第1列（来源）：Codex 紫 · Antigravity 蓝 · 自定义 青绿")
-                        Text("第2–5列（状态）：来源色跑马灯=进行中 · 琥珀呼吸=等待确认 · 红呼吸=失败 · 绿常亮=完成")
+                        Text("第2–5列（状态）：来源色跑马灯=进行中 · 琥珀呼吸=等待确认 · 红呼吸=失败 · 红常亮=取消 · 绿常亮=完成")
                         Text("第6列（焦点）：亮白=当前旋钮焦点 · 非焦点未消警=黄/红闪烁点")
-                        Text("全键背光（Plan A）：平时不改原厂背光，仅未消警等待/失败时联动呼吸")
+                        Text("全键背光（Plan A）：等待/失败时琥珀/红呼吸；任务完成时右→左青绿波纹（仅点阵模式永不接管背光）")
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -593,6 +593,12 @@ struct VerificationWindowView: View {
                     Button("双源联测（Codex等待 + AGY运行）") {
                         Task { await coordinator.injectDualSourceLinkageDemo() }
                     }
+                    Button("测试完成波纹") {
+                        Task { await coordinator.previewCompletionBacklight(style: .rightToLeftRipple) }
+                    }
+                    Button("对比备选（青绿双呼吸）") {
+                        Task { await coordinator.previewCompletionBacklight(style: .doublePulse) }
+                    }
                     Button("清除模拟任务", role: .destructive) {
                         Task { await coordinator.clearSimulatedAITasks() }
                     }
@@ -613,8 +619,8 @@ struct VerificationWindowView: View {
                     Button("Codex 失败") {
                         Task { await coordinator.injectSimulatedAITask(source: .codex, state: .failed) }
                     }
-                    Button("自定义 完成") {
-                        Task { await coordinator.injectSimulatedAITask(source: .custom, state: .completed) }
+                    Button("自定义 已取消") {
+                        Task { await coordinator.injectSimulatedAITask(source: .custom, state: .cancelled) }
                     }
                 }
             }
@@ -733,7 +739,7 @@ struct VerificationWindowView: View {
         case .awaitingUser: .orange
         case .failed: .red
         case .completed: .green
-        case .cancelled: .secondary
+        case .cancelled: .red
         }
     }
 

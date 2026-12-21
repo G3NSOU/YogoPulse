@@ -895,6 +895,38 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
+    public func previewCompletionBacklight(style: AIMultiTaskMatrixRenderer.AICompletionBacklightStyle) async {
+        switch style {
+        case .rightToLeftRipple:
+            await injectSimulatedAITask(source: .antigravity, state: .completed)
+            statusMessage = "已触发完成灯效：右→左青绿色波纹（点阵屏位置扫过）"
+        case .doublePulse:
+            guard let anim = try? AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .doublePulse) else {
+                statusMessage = "生成备选青绿双呼吸灯效失败"
+                return
+            }
+            let now = Date()
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: "verify.completionDoublePulse",
+                    priority: .aiCompletion,
+                    content: .animation(anim, framesPerSecond: 15.0),
+                    expiresAt: now.addingTimeInterval(anim.duration + 0.05),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+            statusMessage = "已触发备选完成灯效：全键盘快速呼吸两次青绿色"
+            await diagnosticsLog.log(
+                "预览备选完成灯效：doublePulse",
+                category: .app,
+                level: .info,
+                timestamp: now
+            )
+            await refreshLogs()
+        }
+    }
+
     public static func aiSourceLabel(_ source: AIEventSource) -> String {
         switch source {
         case .codex: "Codex"

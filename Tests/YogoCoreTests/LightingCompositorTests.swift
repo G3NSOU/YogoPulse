@@ -68,4 +68,29 @@ import YogoCore
     let pixelsOnlyResult = pixelsOnly.composite(at: now)
     #expect(pixelsOnlyResult.frame?.pixels != nil)
     #expect(pixelsOnlyResult.frame?.keys == nil)
+
+    // aiCompletion backlight policy and priority ordering
+    let ambientFrame = try LightingFrame(keys: Array(repeating: RGBColor(red: 1, green: 2, blue: 3), count: 84))
+    let completionFrame = try LightingFrame(keys: Array(repeating: RGBColor(red: 0, green: 235, blue: 175), count: 84))
+    let previewFrame = try LightingFrame(keys: Array(repeating: RGBColor(red: 255, green: 255, blue: 255), count: 84))
+    let alertFrame = try LightingFrame(keys: Array(repeating: RGBColor(red: 235, green: 32, blue: 32), count: 84))
+
+    #expect(LightingDisturbancePolicy.dotMatrixWithUrgentBacklight.allowsBacklight(for: .aiCompletion))
+    #expect(LightingDisturbancePolicy.bothChannels.allowsBacklight(for: .aiCompletion))
+    #expect(!LightingDisturbancePolicy.pixelsOnly.allowsBacklight(for: .aiCompletion))
+
+    var completionStack = LightingLayerStack(policy: .dotMatrixWithUrgentBacklight)
+    completionStack.upsert(LightingLayer(id: "scene", priority: .sceneAmbient, frame: ambientFrame))
+    completionStack.upsert(LightingLayer(id: "done", priority: .aiCompletion, frame: completionFrame))
+    #expect(completionStack.composite(at: now).activeKeyLayerID == "done")
+
+    completionStack.upsert(LightingLayer(id: "preview", priority: .manualPreview, frame: previewFrame))
+    #expect(completionStack.composite(at: now).activeKeyLayerID == "preview")
+
+    completionStack.upsert(LightingLayer(id: "urgent", priority: .urgentAlert, frame: alertFrame))
+    #expect(completionStack.composite(at: now).activeKeyLayerID == "urgent")
+
+    var pixelsOnlyCompletion = LightingLayerStack(policy: .pixelsOnly)
+    pixelsOnlyCompletion.upsert(LightingLayer(id: "done", priority: .aiCompletion, frame: completionFrame))
+    #expect(pixelsOnlyCompletion.composite(at: now).activeKeyLayerID == nil)
 }

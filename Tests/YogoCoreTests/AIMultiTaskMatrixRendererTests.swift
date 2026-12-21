@@ -65,10 +65,10 @@ struct AIMultiTaskMatrixRendererTests {
         }
         #expect(pixels0[11] == white)
 
-        // Row 2 (custom, unfocused, cancelled)
+        // Row 2 (custom, unfocused, cancelled -> calm steady red)
         #expect(pixels0[12] == customColor)
         for col in 1...4 {
-            #expect(pixels0[12 + col] == RGBColor(red: 55, green: 60, blue: 70))
+            #expect(pixels0[12 + col] == RGBColor(red: 235, green: 32, blue: 32))
         }
         #expect(pixels0[17] == black)
 
@@ -224,5 +224,61 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(codexPixels != agyPixels)
         #expect(codexPixels.contains(codexColor))
         #expect(agyPixels.contains(agyColor))
+    }
+
+    @Test func yogoKeyLayoutCoversAll84KeysAndCompletionRippleSweepsRightToLeft() throws {
+        let positions = YogoKeyLayout.positions
+        #expect(positions.count == 84)
+        #expect(positions.map(\.index) == Array(0..<84))
+        #expect(positions.allSatisfy { $0.x >= 0.0 && $0.x <= 1.0 && $0.y >= 0.0 && $0.y <= 1.0 })
+
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        let ripple = try AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .rightToLeftRipple)
+        #expect(!ripple.loops)
+        #expect(ripple.keyframes.allSatisfy { $0.frame.pixels == nil && $0.frame.keys?.count == 84 })
+        #expect(try ripple.frame(at: 0).keys == Array(repeating: black, count: 84))
+        #expect(try ripple.frame(at: ripple.duration).keys == Array(repeating: black, count: 84))
+
+        var peakTimeRight: TimeInterval = 0
+        var peakGreenRight: UInt8 = 0
+        var peakTimeLeft: TimeInterval = 0
+        var peakGreenLeft: UInt8 = 0
+        var peakTimeBottomLeft: TimeInterval = 0
+        var peakGreenBottomLeft: UInt8 = 0
+
+        for kf in ripple.keyframes {
+            let keys = try #require(kf.frame.keys)
+            if keys[15].green > peakGreenRight {
+                peakGreenRight = keys[15].green
+                peakTimeRight = kf.time
+            }
+            if keys[0].green > peakGreenLeft {
+                peakGreenLeft = keys[0].green
+                peakTimeLeft = kf.time
+            }
+            if keys[73].green > peakGreenBottomLeft {
+                peakGreenBottomLeft = keys[73].green
+                peakTimeBottomLeft = kf.time
+            }
+        }
+        #expect(peakGreenRight > 150)
+        #expect(peakGreenLeft > 150)
+        #expect(peakGreenBottomLeft > 150)
+        #expect(peakTimeRight < peakTimeLeft)
+        #expect(peakTimeRight < peakTimeBottomLeft)
+
+        let doublePulse = try AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .doublePulse)
+        #expect(!doublePulse.loops)
+        #expect(doublePulse.keyframes.allSatisfy { $0.frame.pixels == nil && $0.frame.keys?.count == 84 })
+        let startKeys = try #require(try doublePulse.frame(at: 0.0).keys)
+        let peak1Keys = try #require(try doublePulse.frame(at: 0.22).keys)
+        let troughKeys = try #require(try doublePulse.frame(at: 0.48).keys)
+        let peak2Keys = try #require(try doublePulse.frame(at: 0.74).keys)
+        let endKeys = try #require(try doublePulse.frame(at: doublePulse.duration).keys)
+        #expect(startKeys == Array(repeating: black, count: 84))
+        #expect(endKeys == Array(repeating: black, count: 84))
+        #expect(peak1Keys[0].green > troughKeys[0].green)
+        #expect(peak2Keys[0].green > troughKeys[0].green)
+        #expect(peak1Keys[0] == peak2Keys[0])
     }
 }

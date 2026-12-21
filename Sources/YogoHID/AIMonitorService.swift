@@ -96,6 +96,7 @@ public struct AIMonitorSnapshot: Equatable, Sendable {
 public actor AIMonitorService {
     public static let dashboardLayerID = "ai.dashboard"
     public static let urgentAlertLayerID = "ai.urgentAlert"
+    public static let completionRippleLayerID = "ai.completionRipple"
     public static let prominentLayerID = "ai.prominent"
 
     private static let syntheticHookRunMarker = "#hook-run-"
@@ -134,6 +135,8 @@ public actor AIMonitorService {
     private var lastProminentEventID: String?
 
     private var isStarted = false
+    private var startedAt: Date?
+    private var triggeredCompletionEventIDs: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var onSnapshotChanged: (@Sendable (AIMonitorSnapshot) -> Void)?
     private var snapshotContinuations: [UUID: AsyncStream<AIMonitorSnapshot>.Continuation] = [:]
@@ -172,6 +175,7 @@ public actor AIMonitorService {
     public func start() async {
         guard !isStarted else { return }
         isStarted = true
+        startedAt = nowProvider()
         await pollNow()
         guard isStarted else { return }
         startPollingLoop()
@@ -346,6 +350,7 @@ public actor AIMonitorService {
             .map(\.task)
             .filter { $0.identifier.hasPrefix(prefix) }
         let targets = syntheticTaskIDs.filter { $0.identifier.hasPrefix(prefix) }.union(visibleMatches)
+        let removedAny = !targets.isEmpty
         for taskID in targets {
             aggregator.removeTask(taskID)
             acknowledgedEventIDs.removeValue(forKey: taskID)
@@ -353,6 +358,9 @@ public actor AIMonitorService {
                 focusedTaskID = nil
             }
             syntheticTaskIDs.remove(taskID)
+        }
+        if removedAny && activeManagedLayerIDs.contains(Self.completionRippleLayerID) {
+            await removeLayerIfManaged(Self.completionRippleLayerID)
         }
         return await reconcileStateAndLighting(at: now, forceRefresh: true)
     }
@@ -610,6 +618,36 @@ public actor AIMonitorService {
             urgentAlertState: urgentAlertState
         )
 
+        var shouldTriggerCompletionRipple = false
+        for event in visible where event.state == .completed && !triggeredCompletionEventIDs.contains(event.id) {
+            triggeredCompletionEventIDs.insert(event.id)
+            let isFresh = now.timeIntervalSince(event.occurredAt) <= 5.0
+            let isAfterStartup = event.task.identifier.hasPrefix("sim-")
+                || (startedAt.map { event.occurredAt >= $0 } ?? true)
+            if isFresh && isAfterStartup {
+                shouldTriggerCompletionRipple = true
+            }
+        }
+        if triggeredCompletionEventIDs.count > 256 {
+            let visibleIDs = Set(visible.map(\.id))
+            triggeredCompletionEventIDs = triggeredCompletionEventIDs.intersection(visibleIDs)
+        }
+
+        if shouldTriggerCompletionRipple && urgentAlertState == nil,
+           let ripple = try? AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .rightToLeftRipple) {
+            activeManagedLayerIDs.insert(Self.completionRippleLayerID)
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: Self.completionRippleLayerID,
+                    priority: .aiCompletion,
+                    content: .animation(ripple, framesPerSecond: 15.0),
+                    expiresAt: now.addingTimeInterval(ripple.duration + 0.05),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+        }
+
         guard forceRefresh || signature != lastVisualSignature else {
             return
         }
@@ -691,7 +729,7 @@ public actor AIMonitorService {
                         EngineLayerSpec(
                             id: Self.urgentAlertLayerID,
                             priority: .urgentAlert,
-                            content: .animation(alertAnim, framesPerSecond: 3.0),
+                            content: .animation(alertAnim, framesPerSecond: 12.0),
                             startedAt: startedAt
                         ),
                         forceRefresh: forceRefresh
@@ -752,8 +790,12 @@ public actor AIMonitorService {
     }
 
     private func removeAllManagedLayers() async {
-        let toRemove = [Self.dashboardLayerID, Self.urgentAlertLayerID, Self.prominentLayerID]
-            .filter { activeManagedLayerIDs.contains($0) }
+        let toRemove = [
+            Self.dashboardLayerID,
+            Self.urgentAlertLayerID,
+            Self.completionRippleLayerID,
+            Self.prominentLayerID
+        ].filter { activeManagedLayerIDs.contains($0) }
         activeManagedLayerIDs.removeAll()
         dashboardStartedAt = nil
         urgentAlertStartedAt = nil
