@@ -8,10 +8,12 @@ if ! swift --version | grep -Eq 'Swift version 6\.4([. ]|$)'; then
   exit 1
 fi
 swift build --configuration "$configuration" --product YogoControl
+swift build --configuration "$configuration" --product yogoctl
 binary_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 app="$PWD/build/YogoControl.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 "$binary_dir/YogoControl" "$app/Contents/MacOS/YogoControl"
+install -m 755 "$binary_dir/yogoctl" "$app/Contents/MacOS/yogoctl"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 sign_identity="${YOGO_SIGN_IDENTITY:-}"
@@ -30,6 +32,8 @@ else
   fi
 fi
 printf 'Signing with: %s\n' "$sign_label"
+codesign --force --sign "$sign_identity" "$app/Contents/MacOS/yogoctl"
 codesign --force --sign "$sign_identity" "$app"
+codesign --verify --strict "$app/Contents/MacOS/yogoctl"
 codesign --verify --strict "$app"
 printf 'App: %s\n' "$app"
