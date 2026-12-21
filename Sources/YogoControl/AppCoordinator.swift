@@ -27,6 +27,10 @@ public enum VerificationLayerPreset: String, CaseIterable, Identifiable, Sendabl
 @MainActor
 @Observable
 public final class AppCoordinator {
+    public static let sceneAmbientLayerID = "scene.ambient"
+    public static let libraryPreviewLayerID = "preview.library"
+    public static let keyScannerLayerID = "preview.keyScanner"
+
     public let configurationStore: YogoConfigurationStore
     public private(set) var configuration: YogoConfiguration
     public let transportMonitor: any DeviceTransportMonitoring
@@ -59,6 +63,10 @@ public final class AppCoordinator {
     public private(set) var enableAIMonitoring: Bool
     public private(set) var enableMultiTaskDashboard: Bool
     public private(set) var allowKnobLongPressConfirmation: Bool
+    public private(set) var enableInputMethodIndicator: Bool
+    public private(set) var inputMethodIndicatorMode: InputMethodIndicatorMode
+    public private(set) var inputMethodSnapshot: InputMethodIndicatorSnapshot
+    public private(set) var activeScannerSummary: String?
     public private(set) var aiSnapshot: AIMonitorSnapshot
     public private(set) var hookStatus: DualHookStatus
     public let hookConfigManager: HookConfigManager
@@ -75,11 +83,15 @@ public final class AppCoordinator {
     private var recognizedGestureCount = 0
     private var inputPipeline: InputActionPipeline?
     private var aiMonitorService: AIMonitorService?
+    private var inputMethodService: InputMethodIndicatorService?
     private var isStarted = false
     private var isPreparedForTermination = false
     private var statusObservationTask: Task<Void, Never>?
     private var aiSnapshotObservationTask: Task<Void, Never>?
+    private var inputMethodObservationTask: Task<Void, Never>?
     private var workspaceObserver: (any NSObjectProtocol)?
+    private var activeSceneAmbientAnimationID: UUID?
+    private var activeSceneAmbientTransport: YogoTransport?
 
     public init(
         supportDirectoryURL: URL? = nil,
@@ -134,6 +146,15 @@ public final class AppCoordinator {
         self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
         self.enableMultiTaskDashboard = defaultConfig.preferences.enableMultiTaskDashboard
         self.allowKnobLongPressConfirmation = defaultConfig.preferences.allowKnobLongPressConfirmation
+        self.enableInputMethodIndicator = defaultConfig.preferences.enableInputMethodIndicator
+        self.inputMethodIndicatorMode = defaultConfig.preferences.inputMethodIndicatorMode
+        self.inputMethodSnapshot = InputMethodIndicatorSnapshot(
+            enabled: defaultConfig.preferences.enableInputMethodIndicator,
+            mode: defaultConfig.preferences.inputMethodIndicatorMode,
+            state: nil,
+            descriptor: nil,
+            previewFrame: nil
+        )
         self.aiSnapshot = AIMonitorSnapshot(
             enableAIMonitoring: defaultConfig.preferences.enableAIMonitoring,
             enableMultiTaskDashboard: defaultConfig.preferences.enableMultiTaskDashboard,
@@ -203,11 +224,32 @@ public final class AppCoordinator {
         enableAIMonitoring = configuration.preferences.enableAIMonitoring
         enableMultiTaskDashboard = configuration.preferences.enableMultiTaskDashboard
         allowKnobLongPressConfirmation = configuration.preferences.allowKnobLongPressConfirmation
+        enableInputMethodIndicator = configuration.preferences.enableInputMethodIndicator
+        inputMethodIndicatorMode = configuration.preferences.inputMethodIndicatorMode
         syncKnobAIConfigLock()
 
         await lightingEngine.setSelectedTransport(configuration.preferences.preferredTransport)
         await lightingEngine.setPolicy(configuration.preferences.disturbancePolicy)
         await lightingEngine.start()
+
+        let imService = InputMethodIndicatorService(
+            lightingEngine: lightingEngine,
+            monitor: CarbonInputMethodMonitor(),
+            initialEnabled: enableInputMethodIndicator,
+            initialMode: inputMethodIndicatorMode,
+            diagnosticsLog: diagnosticsLog
+        )
+        self.inputMethodService = imService
+        let imStream = await imService.snapshotStream()
+        inputMethodObservationTask?.cancel()
+        inputMethodObservationTask = Task { [weak self] in
+            for await snapshot in imStream {
+                guard let self, !Task.isCancelled else { break }
+                self.inputMethodSnapshot = snapshot
+            }
+        }
+        await imService.start()
+        await syncActiveSceneAmbientLayer(force: true)
 
         let monitorService = AIMonitorService(
             lightingEngine: lightingEngine,
@@ -265,6 +307,7 @@ public final class AppCoordinator {
         selectedTransport = transport
         persistConfiguration(context: "保存目标接口偏好")
         await lightingEngine.setSelectedTransport(transport)
+        await syncActiveSceneAmbientLayer(force: true)
         await diagnosticsLog.log("切换目标接口为：\(transport.label)", category: .config, level: .info)
         await refreshLogs()
     }
@@ -348,6 +391,9 @@ public final class AppCoordinator {
     }
 
     public func clearAllLayers() async {
+        activeSceneAmbientAnimationID = nil
+        activeSceneAmbientTransport = nil
+        activeScannerSummary = nil
         await lightingEngine.clearLayersAndRestore()
         statusMessage = "已清除所有验证图层并恢复硬件配置。"
         await diagnosticsLog.log("清除所有验证图层并恢复硬件配置", category: .lighting, level: .info)
@@ -568,10 +614,7 @@ public final class AppCoordinator {
     public func activateManualScene(identifier: String?) async {
         manualSceneID = identifier
         updateActiveSceneName()
-        if let identifier, let scene = configuration.scenes.first(where: { $0.id == identifier }),
-           let override = scene.disturbanceOverride {
-            await lightingEngine.setPolicy(override)
-        }
+        await syncActiveSceneAmbientLayer(force: true)
         statusMessage = identifier == nil ? "已恢复按前台应用自动切换场景。" : "已切换场景：\(activeSceneName)"
         await diagnosticsLog.log("切换活动场景：\(activeSceneName)", category: .actions, level: .info)
         await refreshLogs()
@@ -985,16 +1028,381 @@ public final class AppCoordinator {
         statusObservationTask = nil
         aiSnapshotObservationTask?.cancel()
         aiSnapshotObservationTask = nil
+        inputMethodObservationTask?.cancel()
+        inputMethodObservationTask = nil
 
         await inputPipeline?.stop()
         isInputListenerRunning = false
         triggerKeySuppressor.stop()
         isTriggerKeySuppressionActive = false
 
+        await inputMethodService?.stop()
         await aiMonitorService?.stop()
         await lightingEngine.stop()
         await diagnosticsLog.log("YogoControl 准备退出，已完成 HID 清理", category: .app, level: .info)
         await refreshLogs()
+    }
+
+    // MARK: - M4 Multi-Animation Library, 84-Key Scanner & Input Method Indicator
+
+    public func bindSceneAmbientAnimation(sceneID: String, animationID: UUID?) async {
+        guard let idx = configuration.scenes.firstIndex(where: { $0.id == sceneID }) else {
+            statusMessage = "目标场景不存在：\(sceneID)"
+            return
+        }
+        var updated = configuration
+        updated.scenes[idx].ambientAnimationID = animationID
+        do {
+            let validated = try YogoConfiguration(
+                preferences: updated.preferences,
+                triggers: updated.triggers,
+                animations: updated.animations,
+                scenes: updated.scenes,
+                defaultSceneID: updated.defaultSceneID
+            )
+            configuration = validated
+            persistConfiguration(context: "绑定场景常驻动画")
+            await inputPipeline?.updateConfiguration(validated)
+            await syncActiveSceneAmbientLayer(force: true)
+            if let animationID, let saved = configuration.animations.first(where: { $0.id == animationID }) {
+                statusMessage = "已将「\(saved.animation.name)」设为场景「\(updated.scenes[idx].name)」的常驻动画。"
+            } else {
+                statusMessage = "已清除场景「\(updated.scenes[idx].name)」的常驻动画。"
+            }
+            await diagnosticsLog.log(statusMessage ?? "更新场景常驻动画", category: .config, level: .info)
+        } catch {
+            statusMessage = "绑定场景常驻动画失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func saveBuiltInPresetToLibrary(_ preset: LightingBuiltInPresets.BuiltInPreset) async {
+        do {
+            var library = try LightingLibrary(configuration: configuration)
+            let saved = try library.create(animation: preset.animation)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "保存内置动画到素材库")
+            await inputPipeline?.updateConfiguration(validated)
+            statusMessage = "已将内置作品「\(saved.animation.name)」存入素材库。"
+            await diagnosticsLog.log("存入内置预设：\(saved.animation.name)", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "存入素材库失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func createCustomAnimation(name: String, includeBacklight: Bool) async {
+        do {
+            let template = try LightingBuiltInPresets.makeStarterTemplate(
+                name: name,
+                includeBacklight: includeBacklight
+            )
+            var library = try LightingLibrary(configuration: configuration)
+            let saved = try library.create(animation: template)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "新建自定义动画")
+            await inputPipeline?.updateConfiguration(validated)
+            statusMessage = "已新建动画作品「\(saved.animation.name)」。"
+            await diagnosticsLog.log("新建动画作品：\(saved.animation.name)", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "新建作品失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func duplicateLibraryAnimation(id: UUID) async {
+        do {
+            var library = try LightingLibrary(configuration: configuration)
+            let copy = try library.duplicate(id: id)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "复制动画作品")
+            await inputPipeline?.updateConfiguration(validated)
+            statusMessage = "已复制生成独立作品「\(copy.animation.name)」（新 ID）。"
+            await diagnosticsLog.log("复制动画作品：\(copy.animation.name)", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "复制作品失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func renameLibraryAnimation(id: UUID, to newName: String) async {
+        do {
+            var library = try LightingLibrary(configuration: configuration)
+            let updatedItem = try library.rename(id: id, to: newName)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "重命名动画作品")
+            await inputPipeline?.updateConfiguration(validated)
+            statusMessage = "已重命名为「\(updatedItem.animation.name)」。"
+            await diagnosticsLog.log("重命名动画作品：\(updatedItem.animation.name)", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "重命名失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func deleteLibraryAnimation(id: UUID) async {
+        let removedName = configuration.animations.first(where: { $0.id == id })?.animation.name ?? id.uuidString
+        do {
+            let outcome = try LightingLibrary.deleteAnimation(id: id, from: configuration)
+            configuration = outcome.configuration
+            persistConfiguration(context: "删除动画作品")
+            await inputPipeline?.updateConfiguration(outcome.configuration)
+            await syncActiveSceneAmbientLayer(force: true)
+            if outcome.clearedSceneIDs.isEmpty {
+                statusMessage = "已删除动画作品「\(removedName)」。"
+            } else {
+                statusMessage = "已删除「\(removedName)」，并安全解除场景引用：\(outcome.clearedSceneIDs.joined(separator: "、"))。"
+            }
+            await diagnosticsLog.log(statusMessage ?? "删除动画作品", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "删除作品失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func previewLibraryAnimation(
+        _ animation: LightingAnimation,
+        label: String? = nil,
+        boundedDuration: TimeInterval = 8.0
+    ) async {
+        let now = Date()
+        let includesBacklight = animation.keyframes.first?.frame.keys != nil
+        let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: includesBacklight)
+        let content: LightingContent
+        if animation.keyframes.count == 1, let onlyFrame = animation.keyframes.first?.frame {
+            content = .staticFrame(onlyFrame)
+        } else {
+            let fps = min(20.0, maxFPS)
+            content = .animation(animation, framesPerSecond: fps)
+        }
+        let expiresAt = animation.loops
+            ? now.addingTimeInterval(boundedDuration)
+            : now.addingTimeInterval(animation.duration + 0.1)
+        await lightingEngine.upsertLayer(
+            EngineLayerSpec(
+                id: Self.libraryPreviewLayerID,
+                priority: .manualPreview,
+                content: content,
+                expiresAt: expiresAt,
+                startedAt: now
+            ),
+            forceRefresh: true
+        )
+        var notes: [String] = []
+        if selectedTransport == .wireless && includesBacklight {
+            notes.append("2.4G 含背光限幅 3 FPS，动画可能掉帧")
+        }
+        if disturbancePolicy == .pixelsOnly && includesBacklight {
+            notes.append("当前为「仅点阵」策略，背光通道未接管")
+        }
+        let suffix = notes.isEmpty ? "" : "（\(notes.joined(separator: "；"))）"
+        let displayName = label ?? animation.name
+        statusMessage = "正在预览「\(displayName)」\(suffix)"
+        await diagnosticsLog.log("预览动画：\(displayName)\(suffix)", category: .lighting, level: .info, timestamp: now)
+        await refreshLogs()
+    }
+
+    public func stopLibraryPreview() async {
+        await lightingEngine.removeLayer(id: Self.libraryPreviewLayerID)
+        statusMessage = "已停止素材库预览。"
+        await refreshLogs()
+    }
+
+    public func exportLibraryItemJSON(id: UUID, to url: URL) async {
+        do {
+            let library = try LightingLibrary(configuration: configuration)
+            let data = try library.exportItemJSON(id: id)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            statusMessage = "已导出单作品 JSON 至：\(url.path)"
+            await diagnosticsLog.log("导出单作品 JSON：\(url.path)", category: .config, level: .info)
+        } catch {
+            statusMessage = "导出单作品失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func exportWholeLibraryJSON(to url: URL) async {
+        do {
+            let library = try LightingLibrary(configuration: configuration)
+            let data = try library.exportLibraryJSON()
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            statusMessage = "已导出整库 JSON（\(library.items.count) 项）至：\(url.path)"
+            await diagnosticsLog.log("导出整库 JSON：\(url.path)", category: .config, level: .info)
+        } catch {
+            statusMessage = "导出整库失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func importLibraryJSON(
+        from url: URL,
+        conflictPolicy: LightingImportConflictPolicy
+    ) async {
+        do {
+            let data = try Data(contentsOf: url)
+            var library = try LightingLibrary(configuration: configuration)
+            let result = try library.importJSON(data, conflictPolicy: conflictPolicy)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "导入动画 JSON")
+            await inputPipeline?.updateConfiguration(validated)
+            await syncActiveSceneAmbientLayer(force: true)
+            statusMessage = "导入成功：共 \(result.importedItems.count) 项（新 ID \(result.reassignedIDCount)、重命名 \(result.renamedCount)、覆盖 \(result.overwrittenCount)）。"
+            await diagnosticsLog.log(statusMessage ?? "导入动画 JSON 成功", category: .config, level: .info)
+        } catch {
+            statusMessage = "导入失败（原库未改动）：\(error.localizedDescription)"
+            await diagnosticsLog.log("导入动画 JSON 失败并已回滚：\(error.localizedDescription)", category: .config, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func startKeyLayoutScan(mode: KeyLayoutScanMode) async {
+        do {
+            let anim = try KeyLayoutScanner.scanAnimation(mode: mode, transport: selectedTransport)
+            let fps = KeyLayoutScanner.recommendedPlaybackFPS(for: selectedTransport)
+            let now = Date()
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: Self.keyScannerLayerID,
+                    priority: .manualPreview,
+                    content: anim.keyframes.count == 1 ? .staticFrame(anim.keyframes[0].frame) : .animation(anim, framesPerSecond: fps),
+                    expiresAt: now.addingTimeInterval(anim.duration + 0.1),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+            var warnings: [String] = []
+            if disturbancePolicy == .pixelsOnly {
+                warnings.append("当前为「仅点阵」策略，请切换 Plan A 或双通道后观察背光")
+            }
+            if selectedTransport == .wireless {
+                warnings.append("2.4G 下限幅 3 FPS，已自动放宽单步驻留时长")
+            }
+            let summary = "正在执行：\(mode.label)（\(String(format: "%.1f", anim.duration))s，播完自动恢复）"
+            activeScannerSummary = summary
+            statusMessage = warnings.isEmpty ? summary : "\(summary) · \(warnings.joined(separator: "；"))"
+            await diagnosticsLog.log("启动 84 键坐标核验：\(mode.rawValue)（\(selectedTransport.rawValue)）", category: .lighting, level: .info, timestamp: now)
+        } catch {
+            statusMessage = "启动扫灯失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func highlightSingleRow(_ row: Int) async {
+        do {
+            let frame = try KeyLayoutScanner.singleRowFrame(row: row)
+            let now = Date()
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: Self.keyScannerLayerID,
+                    priority: .manualPreview,
+                    content: .staticFrame(frame),
+                    expiresAt: now.addingTimeInterval(10.0),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+            let count = YogoKeyLayout.positions(inRow: row).count
+            let summary = "单行高亮：Row \(row)（\(count) 键，10s 自动恢复）"
+            activeScannerSummary = summary
+            statusMessage = disturbancePolicy == .pixelsOnly
+                ? "\(summary) · 当前为「仅点阵」策略，背光未接管"
+                : summary
+        } catch {
+            statusMessage = "单行高亮失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func highlightSingleKey(_ index: Int) async {
+        do {
+            let frame = try KeyLayoutScanner.singleKeyFrame(index: index)
+            let now = Date()
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: Self.keyScannerLayerID,
+                    priority: .manualPreview,
+                    content: .staticFrame(frame),
+                    expiresAt: now.addingTimeInterval(10.0),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+            let desc: String
+            if let pos = YogoKeyLayout.position(for: index) {
+                desc = "#\(pos.index) · \(pos.label)（R\(pos.row), C\(pos.column)）"
+            } else {
+                desc = "#\(index)"
+            }
+            let summary = "单键高亮：\(desc)（10s 自动恢复）"
+            activeScannerSummary = summary
+            statusMessage = disturbancePolicy == .pixelsOnly
+                ? "\(summary) · 当前为「仅点阵」策略，背光未接管"
+                : summary
+        } catch {
+            statusMessage = "单键高亮失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func stopKeyLayoutScan() async {
+        await lightingEngine.removeLayer(id: Self.keyScannerLayerID)
+        activeScannerSummary = nil
+        statusMessage = "已停止 84 键坐标核验并恢复灯效。"
+        await refreshLogs()
+    }
+
+    public func setEnableInputMethodIndicator(_ enabled: Bool) async {
+        configuration.preferences.enableInputMethodIndicator = enabled
+        enableInputMethodIndicator = enabled
+        persistConfiguration(context: "保存输入法指示开关")
+        if let inputMethodService {
+            let snap = await inputMethodService.updatePreferences(enabled: enabled)
+            inputMethodSnapshot = snap
+        }
+        statusMessage = enabled ? "已开启 6×6 输入法「中/英」状态指示。" : "已关闭 6×6 输入法状态指示。"
+        await diagnosticsLog.log("输入法指示开关：\(enabled ? "已开启" : "已关闭")", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func setInputMethodIndicatorMode(_ mode: InputMethodIndicatorMode) async {
+        configuration.preferences.inputMethodIndicatorMode = mode
+        inputMethodIndicatorMode = mode
+        persistConfiguration(context: "保存输入法显示模式")
+        if let inputMethodService {
+            let snap = await inputMethodService.updatePreferences(mode: mode)
+            inputMethodSnapshot = snap
+        }
+        statusMessage = "已切换输入法指示模式：\(mode.label)"
+        await diagnosticsLog.log("输入法显示模式：\(mode.rawValue)", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func previewInputMethodIndicator(_ state: InputMethodState) async {
+        await inputMethodService?.preview(state: state)
+        statusMessage = "已预览输入法角标：「\(state.label)」（1.5s 自动恢复）。"
+        await refreshLogs()
+    }
+
+    public func refreshInputMethodIndicator() async {
+        if let snap = await inputMethodService?.refreshNow() {
+            inputMethodSnapshot = snap
+            statusMessage = "当前输入法：\(snap.state?.label ?? "未识别")（\(snap.descriptor?.sourceID ?? "未知")）"
+        }
+        await refreshLogs()
+    }
+
+    public var inputMethodSummaryText: String {
+        guard enableInputMethodIndicator else { return "已关闭" }
+        let stateText = inputMethodSnapshot.state?.label ?? "检测中"
+        let modeText = inputMethodIndicatorMode == .transientOnSwitch ? "瞬时 1.5s" : "常驻"
+        return "\(stateText)（\(modeText)）"
     }
 
     public func quitApp() {
@@ -1130,6 +1538,7 @@ public final class AppCoordinator {
     }
 
     private func updateActiveSceneName() {
+        let previousSceneID = activeSceneID
         let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         if let pipeline = inputPipeline {
             Task {
@@ -1140,11 +1549,66 @@ public final class AppCoordinator {
            let matched = configuration.scenes.first(where: { $0.id == manualSceneID }) {
             activeSceneID = matched.id
             activeSceneName = matched.name
+        } else {
+            let resolved = configuration.resolveScene(foregroundBundleID: bundleID)
+            activeSceneID = resolved.id
+            activeSceneName = resolved.name
+        }
+        if activeSceneID != previousSceneID && isStarted {
+            Task { [weak self] in
+                await self?.syncActiveSceneAmbientLayer(force: false)
+            }
+        }
+    }
+
+    private func syncActiveSceneAmbientLayer(force: Bool = false) async {
+        guard let scene = configuration.scenes.first(where: { $0.id == activeSceneID }) else {
+            activeSceneAmbientAnimationID = nil
+            activeSceneAmbientTransport = nil
+            await lightingEngine.removeLayer(id: Self.sceneAmbientLayerID)
             return
         }
-        let resolved = configuration.resolveScene(foregroundBundleID: bundleID)
-        activeSceneID = resolved.id
-        activeSceneName = resolved.name
+
+        let effectivePolicy = scene.disturbanceOverride ?? configuration.preferences.disturbancePolicy
+        await lightingEngine.setPolicy(effectivePolicy)
+
+        guard let animationID = scene.ambientAnimationID,
+              let saved = configuration.animations.first(where: { $0.id == animationID }) else {
+            if activeSceneAmbientAnimationID != nil || force {
+                activeSceneAmbientAnimationID = nil
+                activeSceneAmbientTransport = nil
+                await lightingEngine.removeLayer(id: Self.sceneAmbientLayerID)
+            }
+            return
+        }
+
+        if !force,
+           activeSceneAmbientAnimationID == animationID,
+           activeSceneAmbientTransport == selectedTransport {
+            return
+        }
+
+        let anim = saved.animation
+        let includesBacklight = anim.keyframes.first?.frame.keys != nil
+        let content: LightingContent
+        if anim.keyframes.count == 1, let onlyFrame = anim.keyframes.first?.frame {
+            content = .staticFrame(onlyFrame)
+        } else {
+            let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: includesBacklight)
+            content = .animation(anim, framesPerSecond: min(20.0, maxFPS))
+        }
+        activeSceneAmbientAnimationID = animationID
+        activeSceneAmbientTransport = selectedTransport
+        await lightingEngine.upsertLayer(
+            EngineLayerSpec(
+                id: Self.sceneAmbientLayerID,
+                priority: .sceneAmbient,
+                content: content,
+                expiresAt: nil,
+                startedAt: Date()
+            ),
+            forceRefresh: false
+        )
     }
 
     private func setupInputPipeline(aiMonitorService: AIMonitorService) {

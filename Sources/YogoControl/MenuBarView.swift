@@ -17,6 +17,7 @@ struct MenuBarView: View {
             Text("帧率策略：\(coordinator.currentAnimationFPSDescription)")
             Text("活动图层：点阵 \(coordinator.engineStatus.activePixelLayerID ?? "无") · 背光 \(coordinator.engineStatus.activeKeyLayerID ?? "无")")
             Text("AI 任务：\(aiTasksSummary)")
+            Text("输入法指示：\(coordinator.inputMethodSummaryText)")
             if let highlight = coordinator.aiSnapshot.focusedTask ?? coordinator.aiSnapshot.prominentTask {
                 Text("当前焦点：\(AppCoordinator.aiTaskSummary(highlight))")
             }
@@ -57,6 +58,13 @@ struct MenuBarView: View {
         Toggle("旋钮长按确认（仅前台 AI 窗生效）", isOn: knobLongPressBinding)
         Toggle("启用后台输入动作", isOn: inputActionsBinding)
         Toggle("旋钮 6×6 视觉反馈", isOn: knobFeedbackBinding)
+        Toggle("6×6 输入法「中/英」指示", isOn: inputMethodIndicatorBinding)
+
+        Picker("输入法显示模式", selection: inputMethodModeBinding) {
+            ForEach(InputMethodIndicatorMode.allCases, id: \.self) { mode in
+                Text(mode.label).tag(mode)
+            }
+        }
 
         Picker("快速切换场景", selection: sceneBinding) {
             Text("自动（按前台应用）").tag(Optional<String>.none)
@@ -168,6 +176,28 @@ struct MenuBarView: View {
             set: { newValue in
                 Task {
                     await coordinator.setEnableKnobFeedback(newValue)
+                }
+            }
+        )
+    }
+
+    private var inputMethodIndicatorBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableInputMethodIndicator },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableInputMethodIndicator(newValue)
+                }
+            }
+        )
+    }
+
+    private var inputMethodModeBinding: Binding<InputMethodIndicatorMode> {
+        Binding(
+            get: { coordinator.inputMethodIndicatorMode },
+            set: { newValue in
+                Task {
+                    await coordinator.setInputMethodIndicatorMode(newValue)
                 }
             }
         )

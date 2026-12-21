@@ -79,6 +79,18 @@ public struct SavedLightingAnimation: Codable, Equatable, Identifiable, Sendable
     }
 }
 
+public enum InputMethodIndicatorMode: String, CaseIterable, Codable, Hashable, Sendable {
+    case transientOnSwitch
+    case persistent
+
+    public var label: String {
+        switch self {
+        case .transientOnSwitch: "切换时瞬时提示 1.5s（默认）"
+        case .persistent: "常驻显示"
+        }
+    }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     public var preferredTransport: YogoTransport
     public var disturbancePolicy: LightingDisturbancePolicy
@@ -86,6 +98,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var enableInputActions: Bool
     public var enableKnobFeedback: Bool
     public var enableInputMethodIndicator: Bool
+    public var inputMethodIndicatorMode: InputMethodIndicatorMode
     public var enableMultiTaskDashboard: Bool
     public var launchAtLogin: Bool
     public var allowKnobLongPressConfirmation: Bool
@@ -99,6 +112,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case enableInputActions
         case enableKnobFeedback
         case enableInputMethodIndicator
+        case inputMethodIndicatorMode
         case enableMultiTaskDashboard
         case launchAtLogin
         case allowKnobLongPressConfirmation
@@ -113,6 +127,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         enableInputActions: Bool = false,
         enableKnobFeedback: Bool = true,
         enableInputMethodIndicator: Bool = true,
+        inputMethodIndicatorMode: InputMethodIndicatorMode = .transientOnSwitch,
         enableMultiTaskDashboard: Bool = true,
         launchAtLogin: Bool = false,
         allowKnobLongPressConfirmation: Bool = false,
@@ -125,6 +140,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.enableInputActions = enableInputActions
         self.enableKnobFeedback = enableKnobFeedback
         self.enableInputMethodIndicator = enableInputMethodIndicator
+        self.inputMethodIndicatorMode = inputMethodIndicatorMode
         self.enableMultiTaskDashboard = enableMultiTaskDashboard
         self.launchAtLogin = launchAtLogin
         self.allowKnobLongPressConfirmation = allowKnobLongPressConfirmation
@@ -140,6 +156,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.enableInputActions = try container.decodeIfPresent(Bool.self, forKey: .enableInputActions) ?? false
         self.enableKnobFeedback = try container.decodeIfPresent(Bool.self, forKey: .enableKnobFeedback) ?? true
         self.enableInputMethodIndicator = try container.decodeIfPresent(Bool.self, forKey: .enableInputMethodIndicator) ?? true
+        self.inputMethodIndicatorMode = try container.decodeIfPresent(InputMethodIndicatorMode.self, forKey: .inputMethodIndicatorMode) ?? .transientOnSwitch
         self.enableMultiTaskDashboard = try container.decodeIfPresent(Bool.self, forKey: .enableMultiTaskDashboard) ?? true
         self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         self.allowKnobLongPressConfirmation = try container.decodeIfPresent(Bool.self, forKey: .allowKnobLongPressConfirmation) ?? false

@@ -52,6 +52,12 @@ struct VerificationWindowView: View {
     @State private var useOption = false
     @State private var useShift = true
     @State private var targetSceneID = YogoConfiguration.defaultSceneID
+    @State private var newAnimationName = ""
+    @State private var newAnimationIncludesBacklight = false
+    @State private var renamingItemID: UUID?
+    @State private var renameDraft = ""
+    @State private var importConflictPolicy: LightingImportConflictPolicy = .renameAndReassignID
+    @State private var scannerSelectedKeyIndex = 0
 
     var body: some View {
         NavigationStack {
@@ -60,6 +66,8 @@ struct VerificationWindowView: View {
                 scenePolicyAndLayerSection
                 actionsGesturesAndPermissionsSection
                 aiEventCenterSection
+                libraryAndScannerSection
+                inputMethodIndicatorSection
                 diagnosticsSection
             }
             .formStyle(.grouped)
@@ -184,6 +192,12 @@ struct VerificationWindowView: View {
             }
 
             LabeledContent("当前活动场景", value: coordinator.activeSceneName)
+            Picker("当前场景常驻动画", selection: activeSceneAmbientBinding) {
+                Text("无（交回原厂）").tag(Optional<UUID>.none)
+                ForEach(coordinator.configuration.animations) { saved in
+                    Text(saved.animation.name).tag(Optional(saved.id))
+                }
+            }
             LabeledContent("点阵层 (Pixel)", value: coordinator.engineStatus.activePixelLayerID ?? "空闲")
             LabeledContent("背光层 (Key)", value: coordinator.engineStatus.activeKeyLayerID ?? "空闲")
             LabeledContent(
@@ -743,7 +757,343 @@ struct VerificationWindowView: View {
         }
     }
 
-    // MARK: - 5. 诊断日志与导出
+    // MARK: - 5. 多动画素材库与 84 键坐标核验（M4）
+
+    private var libraryAndScannerSection: some View {
+        Section("多动画素材库与 84 键坐标核验（M4）") {
+            if coordinator.selectedTransport == .wireless {
+                Label(
+                    "2.4G 下含背光动画与扫灯限幅 3 FPS（动画可能掉帧）；纯点阵作品最高 6 FPS。流畅体验建议使用有线 USB（最高 30 FPS）。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("内置示例作品（可直接预览或存入素材库）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(LightingBuiltInPresets.all) { preset in
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preset.title)
+                                .font(.subheadline.weight(.medium))
+                            Text(preset.summary)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("预览") {
+                            Task {
+                                await coordinator.previewLibraryAnimation(preset.animation, label: preset.title)
+                            }
+                        }
+                        Button("存入素材库") {
+                            Task {
+                                await coordinator.saveBuiltInPresetToLibrary(preset)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("我的动画素材库（\(coordinator.configuration.animations.count) / \(LightingLibrary.defaultMaxItems)）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    TextField("新作品名称（例如：深夜护眼）", text: $newAnimationName)
+                        .textFieldStyle(.roundedBorder)
+                    Toggle("含背光", isOn: $newAnimationIncludesBacklight)
+                        .toggleStyle(.checkbox)
+                    Button("新建作品") {
+                        let draft = newAnimationName
+                        let withBacklight = newAnimationIncludesBacklight
+                        Task {
+                            await coordinator.createCustomAnimation(name: draft, includeBacklight: withBacklight)
+                            if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                newAnimationName = ""
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                if coordinator.configuration.animations.isEmpty {
+                    Text("素材库暂无自定义作品，可从上方内置示例存入或新建作品。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                } else {
+                    let activeScene = coordinator.configuration.scenes.first { $0.id == coordinator.activeSceneID }
+                    ForEach(coordinator.configuration.animations) { saved in
+                        libraryItemRow(saved, activeSceneAmbientID: activeScene?.ambientAnimationID)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Picker("导入冲突策略", selection: $importConflictPolicy) {
+                        ForEach(LightingImportConflictPolicy.allCases, id: \.self) { policy in
+                            Text(policy.label).tag(policy)
+                        }
+                    }
+                    .labelsHidden()
+                    Button("导入 JSON…") {
+                        importLibraryWithPanel()
+                    }
+                    Button("导出整库 JSON…") {
+                        exportWholeLibraryWithPanel()
+                    }
+                    .disabled(coordinator.configuration.animations.isEmpty)
+                    Button("停止预览") {
+                        Task { await coordinator.stopLibraryPreview() }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("84 键物理坐标核验（M4-CP1）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(YogoKeyLayout.unmappedHardwareControlsNote)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("行色图例：R0 红 · R1 橙琥珀 · R2 绿 · R3 青 · R4 蓝 · R5 紫")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                if let summary = coordinator.activeScannerSummary {
+                    Label(summary, systemImage: "lightbulb.max.fill")
+                        .font(.caption)
+                        .foregroundStyle(.cyan)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(KeyLayoutScanMode.allCases) { mode in
+                        Button(mode.label) {
+                            Task { await coordinator.startKeyLayoutScan(mode: mode) }
+                        }
+                    }
+                    Button("停止扫灯并恢复", role: .destructive) {
+                        Task { await coordinator.stopKeyLayoutScan() }
+                    }
+                }
+                .disabled(coordinator.isBusy)
+
+                HStack(spacing: 6) {
+                    Text("单行快选：")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(0..<YogoKeyLayout.rowCount, id: \.self) { row in
+                        Button("R\(row)") {
+                            Task { await coordinator.highlightSingleRow(row) }
+                        }
+                    }
+                }
+                .disabled(coordinator.isBusy)
+
+                HStack(spacing: 8) {
+                    Text("单键步进：")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("上一个") {
+                        scannerSelectedKeyIndex = (scannerSelectedKeyIndex + YogoKeyLayout.keyCount - 1) % YogoKeyLayout.keyCount
+                        Task { await coordinator.highlightSingleKey(scannerSelectedKeyIndex) }
+                    }
+                    if let pos = YogoKeyLayout.position(for: scannerSelectedKeyIndex) {
+                        Text("#\(pos.index) · \(pos.label) (R\(pos.row), C\(pos.column))")
+                            .font(.caption.monospaced())
+                            .frame(minWidth: 165, alignment: .center)
+                    }
+                    Button("下一个") {
+                        scannerSelectedKeyIndex = (scannerSelectedKeyIndex + 1) % YogoKeyLayout.keyCount
+                        Task { await coordinator.highlightSingleKey(scannerSelectedKeyIndex) }
+                    }
+                    Button("亮起该键") {
+                        Task { await coordinator.highlightSingleKey(scannerSelectedKeyIndex) }
+                    }
+                }
+                .disabled(coordinator.isBusy)
+            }
+        }
+    }
+
+    private func libraryItemRow(_ saved: SavedLightingAnimation, activeSceneAmbientID: UUID?) -> some View {
+        let isAmbientBound = (activeSceneAmbientID == saved.id)
+        let hasPixels = saved.animation.keyframes.first?.frame.pixels != nil
+        let hasKeys = saved.animation.keyframes.first?.frame.keys != nil
+        let channelTag: String = switch (hasPixels, hasKeys) {
+        case (true, true): "双通道"
+        case (true, false): "纯点阵"
+        case (false, true): "纯背光"
+        case (false, false): "空"
+        }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(saved.animation.name)
+                    .font(.subheadline.weight(.medium))
+                Text(channelTag)
+                    .font(.caption2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                Text("\(String(format: "%.1f", saved.animation.duration))s\(saved.animation.loops ? " 循环" : " 单次")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if isAmbientBound {
+                    Text("当前场景常驻")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+                Spacer()
+                Button("预览") {
+                    Task { await coordinator.previewLibraryAnimation(saved.animation) }
+                }
+                .buttonStyle(.borderless)
+                Button(isAmbientBound ? "取消常驻" : "设为常驻") {
+                    Task {
+                        await coordinator.bindSceneAmbientAnimation(
+                            sceneID: coordinator.activeSceneID,
+                            animationID: isAmbientBound ? nil : saved.id
+                        )
+                    }
+                }
+                .buttonStyle(.borderless)
+                Button("复制") {
+                    Task { await coordinator.duplicateLibraryAnimation(id: saved.id) }
+                }
+                .buttonStyle(.borderless)
+                Button("重命名") {
+                    renamingItemID = saved.id
+                    renameDraft = saved.animation.name
+                }
+                .buttonStyle(.borderless)
+                Button("导出") {
+                    exportLibraryItemWithPanel(item: saved)
+                }
+                .buttonStyle(.borderless)
+                Button("删除", role: .destructive) {
+                    Task { await coordinator.deleteLibraryAnimation(id: saved.id) }
+                }
+                .buttonStyle(.borderless)
+            }
+
+            if renamingItemID == saved.id {
+                HStack(spacing: 6) {
+                    TextField("新名称", text: $renameDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("确定") {
+                        let targetID = saved.id
+                        let targetName = renameDraft
+                        renamingItemID = nil
+                        Task { await coordinator.renameLibraryAnimation(id: targetID, to: targetName) }
+                    }
+                    Button("取消", role: .cancel) {
+                        renamingItemID = nil
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    // MARK: - 6. 6×6 输入法「中/英」状态指示（M4-CP2）
+
+    private var inputMethodIndicatorSection: some View {
+        Section("6×6 输入法「中/英」状态指示（M4-CP2）") {
+            Toggle("启用 6×6 输入法状态指示（纯 Carbon HIToolbox，零输入监控/零击键记录）", isOn: inputMethodIndicatorBinding)
+
+            Picker("显示模式", selection: inputMethodModeBinding) {
+                ForEach(InputMethodIndicatorMode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("6×6 角标实时预览")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    inputMethodPreviewGrid
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("暖红珊瑚：中文「中」 · 天青蓝：英文「A」 · 浅灰白：其他「?」")
+                        Text("图层优先级：.widget (20)，自动让位给 AI 看板 (30)、旋钮 (50) 与紧急提醒 (60)")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("当前识别", value: coordinator.inputMethodSnapshot.state?.label ?? "未识别")
+                    LabeledContent("输入源 ID", value: coordinator.inputMethodSnapshot.descriptor?.sourceID ?? "无")
+                    if let modeID = coordinator.inputMethodSnapshot.descriptor?.inputModeID, !modeID.isEmpty {
+                        LabeledContent("子模式 ID", value: modeID)
+                    }
+                    if let langs = coordinator.inputMethodSnapshot.descriptor?.languages, !langs.isEmpty {
+                        LabeledContent("语言标签", value: langs.joined(separator: ", "))
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("预览「中」") {
+                            Task { await coordinator.previewInputMethodIndicator(.chinese) }
+                        }
+                        Button("预览「英」") {
+                            Task { await coordinator.previewInputMethodIndicator(.english) }
+                        }
+                        Button("刷新当前输入法") {
+                            Task { await coordinator.refreshInputMethodIndicator() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var inputMethodPreviewGrid: some View {
+        let frame = coordinator.inputMethodSnapshot.previewFrame
+            ?? (try? InputMethodIndicatorRenderer.frame(for: coordinator.inputMethodSnapshot.state ?? .english))
+        let pixels = frame?.pixels ?? Array(repeating: RGBColor(red: 0, green: 0, blue: 0), count: 36)
+
+        return VStack(spacing: 4) {
+            ForEach(0..<6, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(0..<6, id: \.self) { col in
+                        let idx = row * 6 + col
+                        let rgb = idx < pixels.count ? pixels[idx] : RGBColor(red: 0, green: 0, blue: 0)
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color(
+                                red: Double(rgb.red) / 255.0,
+                                green: Double(rgb.green) / 255.0,
+                                blue: Double(rgb.blue) / 255.0
+                            ))
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3)
+                                    .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                            )
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.88))
+        )
+    }
+
+    // MARK: - 7. 诊断日志与导出
 
     private var diagnosticsSection: some View {
         Section("诊断日志与导出") {
@@ -903,6 +1253,84 @@ struct VerificationWindowView: View {
                 }
             }
         )
+    }
+
+    private var activeSceneAmbientBinding: Binding<UUID?> {
+        Binding(
+            get: {
+                coordinator.configuration.scenes.first { $0.id == coordinator.activeSceneID }?.ambientAnimationID
+            },
+            set: { newValue in
+                let sceneID = coordinator.activeSceneID
+                Task {
+                    await coordinator.bindSceneAmbientAnimation(sceneID: sceneID, animationID: newValue)
+                }
+            }
+        )
+    }
+
+    private var inputMethodIndicatorBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableInputMethodIndicator },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableInputMethodIndicator(newValue)
+                }
+            }
+        )
+    }
+
+    private var inputMethodModeBinding: Binding<InputMethodIndicatorMode> {
+        Binding(
+            get: { coordinator.inputMethodIndicatorMode },
+            set: { newValue in
+                Task {
+                    await coordinator.setInputMethodIndicatorMode(newValue)
+                }
+            }
+        )
+    }
+
+    private func exportLibraryItemWithPanel(item: SavedLightingAnimation) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        let safeName = item.animation.name.replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = "\(safeName).json"
+        panel.title = "导出单作品 JSON"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                await coordinator.exportLibraryItemJSON(id: item.id, to: url)
+            }
+        }
+    }
+
+    private func exportWholeLibraryWithPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "yogo-lighting-library.json"
+        panel.title = "导出整库 JSON"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                await coordinator.exportWholeLibraryJSON(to: url)
+            }
+        }
+    }
+
+    private func importLibraryWithPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.title = "导入动画 JSON（支持单作品 / 整库 / 旧单文件）"
+        if panel.runModal() == .OK, let url = panel.url {
+            let policy = importConflictPolicy
+            Task {
+                await coordinator.importLibraryJSON(from: url, conflictPolicy: policy)
+            }
+        }
     }
 
     private func exportWithSavePanel() {
