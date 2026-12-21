@@ -640,7 +640,7 @@ public actor AIMonitorService {
                 EngineLayerSpec(
                     id: Self.completionRippleLayerID,
                     priority: .aiCompletion,
-                    content: .animation(ripple, framesPerSecond: 15.0),
+                    content: .animation(ripple, framesPerSecond: 30.0),
                     expiresAt: now.addingTimeInterval(ripple.duration + 0.05),
                     startedAt: now
                 ),
@@ -729,7 +729,7 @@ public actor AIMonitorService {
                         EngineLayerSpec(
                             id: Self.urgentAlertLayerID,
                             priority: .urgentAlert,
-                            content: .animation(alertAnim, framesPerSecond: 12.0),
+                            content: .animation(alertAnim, framesPerSecond: 30.0),
                             startedAt: startedAt
                         ),
                         forceRefresh: forceRefresh

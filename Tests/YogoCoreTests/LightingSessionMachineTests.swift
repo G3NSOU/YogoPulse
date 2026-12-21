@@ -252,18 +252,35 @@ private final class MockHIDSession: HIDTransportSession {
     let color = RGBColor(red: 100, green: 100, blue: 100)
     let both = try LightingFrame(pixels: Array(repeating: color, count: 36), keys: Array(repeating: color, count: 84))
     let pixelsOnly = try LightingFrame(pixels: Array(repeating: color, count: 36))
+    let keysOnly = try LightingFrame(keys: Array(repeating: color, count: 84))
 
+    // Dropping keys while pixels stay active releases ONLY backlight (0x2F + 0x15 restoring key mode while keeping dot mode muted)
+    // with ZERO 0x3D blanking and ZERO session close/reopen.
     try machine.apply(frame: both, now: 0)
     try machine.apply(frame: pixelsOnly, now: 1)
 
-    #expect(wireless.openCount == 2)
-    #expect(wireless.closeCount == 1)
-    #expect(wireless.configWriteCount == 3) // 24 + 24 + 16 wireless restore
+    #expect(wireless.openCount == 1)
+    #expect(wireless.closeCount == 0)
+    #expect(wireless.requests.filter { $0.command == 0x2F }.count == 1)
+    #expect(wireless.requests.filter { $0.command == 0x3D }.count == 1) // initial mode-5 mute only
+    #expect(wireless.config[2] == 6)
+    #expect(wireless.config[30] == 0)
     #expect(store.record?.keysStarted == false)
     #expect(store.record?.pixelsStarted == true)
+    #expect(store.record?.original[30] == 5)
+
+    // Dropping pixels while keys stay active still cleanly ends/restores and reopens.
+    try machine.apply(frame: keysOnly, now: 2)
+    #expect(wireless.openCount == 2)
+    #expect(wireless.closeCount == 1)
+    #expect(wireless.config[30] == 5)
+    #expect(store.record?.pixelsStarted == false)
+    #expect(store.record?.keysStarted == true)
 
     try machine.endAndRestore()
     #expect(store.record == nil)
+    #expect(wireless.config[30] == 5)
+    #expect(wireless.closeCount == 2)
 }
 
 @Test func staticStreamRefreshPreventsFirmwareWatchdogBlankingWhileDeduplicatingBurstWrites() throws {

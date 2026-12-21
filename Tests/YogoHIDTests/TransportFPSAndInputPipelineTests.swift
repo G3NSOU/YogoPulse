@@ -107,6 +107,7 @@ struct TransportFPSAndInputPipelineTests {
         let wired12 = try await sleepClock.waitUntilScheduled()
         #expect(abs(wired12 - (1.0 / 12.0)) < 0.001)
 
+        // Wired allows 30 FPS and clamps 60 FPS to 30 FPS.
         await engine.upsertLayer(EngineLayerSpec(
             id: "fps",
             priority: .aiWorking,
@@ -114,7 +115,16 @@ struct TransportFPSAndInputPipelineTests {
             startedAt: clock.now
         ))
         let wired30 = try await sleepClock.waitUntilScheduled()
-        #expect(abs(wired30 - (1.0 / 15.0)) < 0.001)
+        #expect(abs(wired30 - (1.0 / 30.0)) < 0.001)
+
+        await engine.upsertLayer(EngineLayerSpec(
+            id: "fps",
+            priority: .aiWorking,
+            content: .animation(anim, framesPerSecond: 60.0),
+            startedAt: clock.now
+        ))
+        let wired60 = try await sleepClock.waitUntilScheduled()
+        #expect(abs(wired60 - (1.0 / 30.0)) < 0.001)
 
         // Wireless pixels-only clamps 12 FPS to 6 FPS.
         await engine.setSelectedTransport(.wireless)

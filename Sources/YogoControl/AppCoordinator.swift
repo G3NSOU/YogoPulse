@@ -645,7 +645,7 @@ public final class AppCoordinator {
     public var currentAnimationFPSDescription: String {
         switch selectedTransport {
         case .wired:
-            "有线 USB：最高 15 FPS 流畅动画"
+            "有线 USB：最高 30 FPS 流畅动画"
         case .wireless:
             if disturbancePolicy == .bothChannels {
                 "2.4G 双通道背光同步：限幅 3 FPS（动画可能掉帧）"
@@ -910,7 +910,7 @@ public final class AppCoordinator {
                 EngineLayerSpec(
                     id: "verify.completionDoublePulse",
                     priority: .aiCompletion,
-                    content: .animation(anim, framesPerSecond: 15.0),
+                    content: .animation(anim, framesPerSecond: 30.0),
                     expiresAt: now.addingTimeInterval(anim.duration + 0.05),
                     startedAt: now
                 ),

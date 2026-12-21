@@ -206,52 +206,60 @@ public enum AIMultiTaskMatrixRenderer {
     }
 
     /// Builds a closed-loop `keys`-only (84-key) urgent backlight alert animation
-    /// for `.awaitingUser` (amber) or `.failed` (red). Returns `nil` for all other states.
+    /// for `.awaitingUser` (amber) or `.failed` (red) using a high-resolution
+    /// raised-cosine + perceptual-gamma curve. Returns `nil` for all other states.
     public static func urgentAlertAnimation(for state: AITaskState) throws -> LightingAnimation? {
+        let baseColor: RGBColor
+        let name: String
+        let duration: TimeInterval
+        let lowFactor: Double
+        let highFactor: Double
+        let kind: UInt8
+
         switch state {
         case .awaitingUser:
-            let high = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(amber, by: 0.72), count: keyCount)
-            )
-            let low = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(amber, by: 0.22), count: keyCount)
-            )
-            return try LightingAnimation(
-                name: "ai.urgentAlert.awaitingUser",
-                duration: 1.5,
-                loops: true,
-                interpolation: .linear,
-                keyframes: [
-                    LightingKeyframe(id: keyframeID(kind: 0x11, index: 0), time: 0.0, frame: high),
-                    LightingKeyframe(id: keyframeID(kind: 0x11, index: 1), time: 0.75, frame: low),
-                    LightingKeyframe(id: keyframeID(kind: 0x11, index: 2), time: 1.5, frame: high)
-                ]
-            )
+            baseColor = amber
+            name = "ai.urgentAlert.awaitingUser"
+            duration = 1.8
+            lowFactor = 0.18
+            highFactor = 0.78
+            kind = 0x11
         case .failed:
-            let high = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(red, by: 0.62), count: keyCount)
-            )
-            let low = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(red, by: 0.20), count: keyCount)
-            )
-            return try LightingAnimation(
-                name: "ai.urgentAlert.failed",
-                duration: 1.2,
-                loops: true,
-                interpolation: .linear,
-                keyframes: [
-                    LightingKeyframe(id: keyframeID(kind: 0x12, index: 0), time: 0.0, frame: high),
-                    LightingKeyframe(id: keyframeID(kind: 0x12, index: 1), time: 0.6, frame: low),
-                    LightingKeyframe(id: keyframeID(kind: 0x12, index: 2), time: 1.2, frame: high)
-                ]
-            )
+            baseColor = red
+            name = "ai.urgentAlert.failed"
+            duration = 1.4
+            lowFactor = 0.16
+            highFactor = 0.68
+            kind = 0x12
         case .working, .completed, .cancelled:
             return nil
         }
+
+        let stepCount = 32
+        let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+            let progress = Double(step) / Double(stepCount)
+            let time = step == stepCount ? duration : progress * duration
+            let rawCos = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
+            let eased = pow(rawCos, 1.45)
+            let factor = lowFactor + (highFactor - lowFactor) * eased
+            let frame = try LightingFrame(
+                pixels: nil,
+                keys: [RGBColor](repeating: scaled(baseColor, by: factor), count: keyCount)
+            )
+            return LightingKeyframe(
+                id: keyframeID(kind: kind, index: step),
+                time: time,
+                frame: frame
+            )
+        }
+
+        return try LightingAnimation(
+            name: name,
+            duration: duration,
+            loops: true,
+            interpolation: .linear,
+            keyframes: keyframes
+        )
     }
 
     /// Backlight celebration style triggered once when an AI task reaches `.completed`.
@@ -266,8 +274,8 @@ public enum AIMultiTaskMatrixRenderer {
     ) throws -> LightingAnimation {
         switch style {
         case .rightToLeftRipple:
-            let duration: TimeInterval = 1.15
-            let stepCount = 23
+            let duration: TimeInterval = 1.35
+            let stepCount = 48
             let positions = YogoKeyLayout.positions
             let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
                 let progress = Double(step) / Double(stepCount)
@@ -276,21 +284,21 @@ public enum AIMultiTaskMatrixRenderer {
                 if step == 0 || step == stepCount {
                     keys = [RGBColor](repeating: black, count: keyCount)
                 } else {
-                    let front = -0.22 + progress * 1.54
-                    let fadeIn = min(1.0, progress / 0.06)
-                    let fadeOut = progress > 0.88 ? max(0.0, (1.0 - progress) / 0.12) : 1.0
+                    let front = -0.38 + progress * 2.12
+                    let fadeIn = min(1.0, progress / 0.05)
+                    let fadeOut = progress > 0.92 ? max(0.0, (1.0 - progress) / 0.08) : 1.0
                     let envelope = fadeIn * fadeOut
                     keys = positions.map { pos in
-                        let dist = hypot(1.0 - pos.x, pos.y * 0.28)
+                        let dist = hypot(1.0 - pos.x, pos.y * 0.22)
                         let delta = front - dist
-                        let sigma = delta < 0 ? 0.09 : 0.22
-                        let wave = exp(-(delta * delta) / (2.0 * sigma * sigma))
-                        let intensity = min(1.0, max(0.0, wave * envelope))
-                        if intensity <= 0.01 {
+                        let sigma = delta < 0 ? 0.12 : 0.22
+                        let rawWave = exp(-(delta * delta) / (2.0 * sigma * sigma))
+                        let intensity = min(1.0, max(0.0, pow(rawWave, 1.35) * envelope))
+                        if intensity <= 0.008 {
                             return black
                         }
-                        if intensity > 0.82 {
-                            let blendFactor = min(1.0, (intensity - 0.82) / 0.18) * 0.65
+                        if intensity > 0.80 {
+                            let blendFactor = min(1.0, (intensity - 0.80) / 0.20) * 0.65
                             return blended(
                                 scaled(completionCyanGreen, by: intensity),
                                 to: completionMintCore,
@@ -316,30 +324,34 @@ public enum AIMultiTaskMatrixRenderer {
             )
 
         case .doublePulse:
-            let peak = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(completionCyanGreen, by: 0.85), count: keyCount)
-            )
-            let trough = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: scaled(completionCyanGreen, by: 0.12), count: keyCount)
-            )
-            let off = try LightingFrame(
-                pixels: nil,
-                keys: [RGBColor](repeating: black, count: keyCount)
-            )
+            let duration: TimeInterval = 1.25
+            let stepCount = 44
+            let midpointStep = stepCount / 2
+            let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+                let progress = Double(step) / Double(stepCount)
+                let time = step == stepCount ? duration : progress * duration
+                let keys: [RGBColor]
+                if step == 0 || step == midpointStep || step == stepCount {
+                    keys = [RGBColor](repeating: black, count: keyCount)
+                } else {
+                    let local = (progress * 2.0).truncatingRemainder(dividingBy: 1.0)
+                    let breath = pow(0.5 - 0.5 * cos(local * 2.0 * .pi), 1.45)
+                    let factor = min(1.0, max(0.0, breath * 0.85))
+                    keys = [RGBColor](repeating: scaled(completionCyanGreen, by: factor), count: keyCount)
+                }
+                let frame = try LightingFrame(pixels: nil, keys: keys)
+                return LightingKeyframe(
+                    id: keyframeID(kind: 0x22, index: step),
+                    time: time,
+                    frame: frame
+                )
+            }
             return try LightingAnimation(
                 name: "ai.completion.doublePulse",
-                duration: 1.10,
+                duration: duration,
                 loops: false,
                 interpolation: .linear,
-                keyframes: [
-                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 0), time: 0.00, frame: off),
-                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 1), time: 0.22, frame: peak),
-                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 2), time: 0.48, frame: trough),
-                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 3), time: 0.74, frame: peak),
-                    LightingKeyframe(id: keyframeID(kind: 0x22, index: 4), time: 1.10, frame: off)
-                ]
+                keyframes: keyframes
             )
         }
     }

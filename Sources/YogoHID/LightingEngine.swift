@@ -1104,14 +1104,14 @@ public actor LightingEngine {
                 activeTransport = selectedTransport
                 lastKeepaliveUptime = uptime
             }
-            let shrinkingChannels = (lastAppliedHasPixels && frame.pixels == nil) || (lastAppliedHasKeys && frame.keys == nil)
+            let restartedFullSession = (lastAppliedHasPixels && frame.pixels == nil)
             _ = try activeMachine?.apply(
                 frame: frame,
                 now: uptime,
                 refreshInterval: refreshInterval,
                 forceRefresh: forceRefresh
             )
-            if shrinkingChannels {
+            if restartedFullSession {
                 lastKeepaliveUptime = uptime
             }
             lastAppliedHasPixels = frame.pixels != nil
@@ -1135,10 +1135,13 @@ public actor LightingEngine {
             return
         }
 
-        let keepaliveDelay = max(0.01, 2.0 - max(0, uptime - (lastKeepaliveUptime ?? uptime)))
-        let expiryDelay = earliestExpiryDelay(now: now)
-        let animationDelay = computeAnimationDelay(composite: composite, now: now)
-        let streamRefreshDelay = activeMachine?.nextStreamRefreshDelay(now: uptime, refreshInterval: refreshInterval) ?? .infinity
+        let postApplyUptime = uptimeProvider()
+        let sendElapsed = max(0, postApplyUptime - uptime)
+        let keepaliveDelay = max(0.01, 2.0 - max(0, postApplyUptime - (lastKeepaliveUptime ?? postApplyUptime)))
+        let expiryDelay = earliestExpiryDelay(now: nowProvider())
+        let rawAnimationDelay = computeAnimationDelay(composite: composite, now: now)
+        let animationDelay = rawAnimationDelay.isFinite ? max(0.005, rawAnimationDelay - sendElapsed) : .infinity
+        let streamRefreshDelay = activeMachine?.nextStreamRefreshDelay(now: postApplyUptime, refreshInterval: refreshInterval) ?? .infinity
         let nextDelay = min(keepaliveDelay, expiryDelay, animationDelay, streamRefreshDelay)
         scheduleNextWake(after: nextDelay)
         emitStatus(at: now)

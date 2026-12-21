@@ -208,6 +208,10 @@ public final class LightingSessionStateMachine {
         if let current = activeRecovery {
             let droppingPixels = current.pixelsStarted && frame.pixels == nil
             let droppingKeys = current.keysStarted && frame.keys == nil
+            if droppingKeys && !droppingPixels && current.pixelsStarted, let pixels = frame.pixelPayload {
+                try releaseKeysChannelPreservingPixels(recovery: current, pixelPayload: pixels, now: now)
+                return true
+            }
             if droppingPixels || droppingKeys {
                 try endAndRestore()
             }
@@ -382,6 +386,61 @@ public final class LightingSessionStateMachine {
         lastPixelsSentTime = nil
         lastKeysSentTime = nil
         lastKeepaliveTime = nil
+    }
+
+    private func releaseKeysChannelPreservingPixels(
+        recovery: SessionRecoveryRecord,
+        pixelPayload: [UInt8],
+        now: TimeInterval
+    ) throws {
+        try session.request(command: 0x2F)
+        let currentConfig = try session.read(command: 0x14, count: recovery.original.count)
+        guard LightingConfigurationRestore.permitsRestore(
+            original: recovery.original,
+            current: currentConfig,
+            keysStarted: true,
+            pixelsStarted: true
+        ) else {
+            throw LightingSessionError.externalConfigurationChanged
+        }
+
+        if currentConfig.count > 2 && recovery.original.count > 2 && currentConfig[2] != recovery.original[2] {
+            var targetConfig = recovery.original
+            if targetConfig.count > 30 && currentConfig.count > 30 {
+                // Keep onboard dot-matrix mode muted in RAM while pixel stream remains active.
+                targetConfig[30] = currentConfig[30]
+            }
+            try send(command: 0x15, payload: targetConfig)
+            if session.transport == .wired {
+                try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+            }
+            try send(command: 0x3C, payload: pixelPayload)
+            var restored = false
+            for attempt in 0..<maxRestorePolls {
+                if try session.read(command: 0x14, count: targetConfig.count) == targetConfig {
+                    restored = true
+                    break
+                }
+                if attempt + 1 < maxRestorePolls {
+                    sleepAction(sleepInterval)
+                }
+            }
+            guard restored else {
+                throw LightingSessionError.restorationFailed
+            }
+            try send(command: 0x3C, payload: pixelPayload)
+        } else if pixelPayload != lastPixelsPayload {
+            try send(command: 0x3C, payload: pixelPayload)
+        }
+
+        var updated = recovery
+        updated.keysStarted = false
+        try recoveryStore.save(updated)
+        activeRecovery = updated
+        lastKeysPayload = nil
+        lastKeysSentTime = nil
+        lastPixelsPayload = pixelPayload
+        lastPixelsSentTime = now
     }
 
     private func finish(recovery: SessionRecoveryRecord) throws {

@@ -232,6 +232,14 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(positions.map(\.index) == Array(0..<84))
         #expect(positions.allSatisfy { $0.x >= 0.0 && $0.x <= 1.0 && $0.y >= 0.0 && $0.y <= 1.0 })
 
+        // Verify firmware 1.26 physical edge alignment (LEDs 30, 45, 59, 73 sit on far right, not far left).
+        for rightEdge in [15, 30, 45, 59, 73, 83] {
+            #expect(positions[rightEdge].x == 1.0)
+        }
+        #expect(positions[0].x == 0.0)
+        #expect(positions[16].x == 0.0)
+        #expect(positions[77].x > 0.35 && positions[77].x < 0.50)
+
         let black = RGBColor(red: 0, green: 0, blue: 0)
         let ripple = try AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .rightToLeftRipple)
         #expect(!ripple.loops)
@@ -239,46 +247,52 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(try ripple.frame(at: 0).keys == Array(repeating: black, count: 84))
         #expect(try ripple.frame(at: ripple.duration).keys == Array(repeating: black, count: 84))
 
-        var peakTimeRight: TimeInterval = 0
-        var peakGreenRight: UInt8 = 0
-        var peakTimeLeft: TimeInterval = 0
-        var peakGreenLeft: UInt8 = 0
-        var peakTimeBottomLeft: TimeInterval = 0
-        var peakGreenBottomLeft: UInt8 = 0
-
-        for kf in ripple.keyframes {
-            let keys = try #require(kf.frame.keys)
-            if keys[15].green > peakGreenRight {
-                peakGreenRight = keys[15].green
-                peakTimeRight = kf.time
+        // Every row's rightmost key peaks strictly before its leftmost key, and zero right-edge keys re-ignite in the final 25%.
+        let rowPairs: [(left: Int, right: Int)] = [
+            (0, 15), (16, 30), (31, 45), (46, 59), (60, 73), (74, 83)
+        ]
+        for pair in rowPairs {
+            var peakTimeRight: TimeInterval = 0
+            var peakGreenRight: UInt8 = 0
+            var peakTimeLeft: TimeInterval = 0
+            var peakGreenLeft: UInt8 = 0
+            for kf in ripple.keyframes {
+                let keys = try #require(kf.frame.keys)
+                if keys[pair.right].green > peakGreenRight {
+                    peakGreenRight = keys[pair.right].green
+                    peakTimeRight = kf.time
+                }
+                if keys[pair.left].green > peakGreenLeft {
+                    peakGreenLeft = keys[pair.left].green
+                    peakTimeLeft = kf.time
+                }
+                if kf.time >= ripple.duration * 0.75 {
+                    #expect(keys[pair.right].green == 0)
+                }
             }
-            if keys[0].green > peakGreenLeft {
-                peakGreenLeft = keys[0].green
-                peakTimeLeft = kf.time
-            }
-            if keys[73].green > peakGreenBottomLeft {
-                peakGreenBottomLeft = keys[73].green
-                peakTimeBottomLeft = kf.time
-            }
+            #expect(peakGreenRight > 150)
+            #expect(peakGreenLeft > 150)
+            #expect(peakTimeRight < peakTimeLeft)
         }
-        #expect(peakGreenRight > 150)
-        #expect(peakGreenLeft > 150)
-        #expect(peakGreenBottomLeft > 150)
-        #expect(peakTimeRight < peakTimeLeft)
-        #expect(peakTimeRight < peakTimeBottomLeft)
+
+        // Penultimate keyframe fades naturally below 20 green before reaching exact black at duration.
+        let penultimateKeys = try #require(ripple.keyframes[ripple.keyframes.count - 2].frame.keys)
+        for pair in rowPairs {
+            #expect(penultimateKeys[pair.left].green < 20)
+        }
 
         let doublePulse = try AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .doublePulse)
         #expect(!doublePulse.loops)
         #expect(doublePulse.keyframes.allSatisfy { $0.frame.pixels == nil && $0.frame.keys?.count == 84 })
         let startKeys = try #require(try doublePulse.frame(at: 0.0).keys)
-        let peak1Keys = try #require(try doublePulse.frame(at: 0.22).keys)
-        let troughKeys = try #require(try doublePulse.frame(at: 0.48).keys)
-        let peak2Keys = try #require(try doublePulse.frame(at: 0.74).keys)
+        let peak1Keys = try #require(try doublePulse.frame(at: doublePulse.duration * 0.25).keys)
+        let troughKeys = try #require(try doublePulse.frame(at: doublePulse.duration * 0.50).keys)
+        let peak2Keys = try #require(try doublePulse.frame(at: doublePulse.duration * 0.75).keys)
         let endKeys = try #require(try doublePulse.frame(at: doublePulse.duration).keys)
         #expect(startKeys == Array(repeating: black, count: 84))
+        #expect(troughKeys == Array(repeating: black, count: 84))
         #expect(endKeys == Array(repeating: black, count: 84))
-        #expect(peak1Keys[0].green > troughKeys[0].green)
-        #expect(peak2Keys[0].green > troughKeys[0].green)
+        #expect(peak1Keys[0].green > 150)
         #expect(peak1Keys[0] == peak2Keys[0])
     }
 }

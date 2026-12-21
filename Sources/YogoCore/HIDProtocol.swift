@@ -19,7 +19,7 @@ public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     public func maxAnimationFPS(includesBacklight: Bool) -> Double {
         switch self {
         case .wired:
-            15.0
+            30.0
         case .wireless:
             includesBacklight ? 3.0 : 6.0
         }
