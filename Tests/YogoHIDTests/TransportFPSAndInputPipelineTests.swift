@@ -51,7 +51,7 @@ private struct MockAudioReader: SystemLevelReading {
 private actor RecordingFeedbackSink: FeedbackLayerSink {
     var layers: [EngineLayerSpec] = []
 
-    func upsertFeedbackLayer(_ spec: EngineLayerSpec) async {
+    func upsertFeedbackLayer(_ spec: EngineLayerSpec, forceRefresh: Bool) async {
         layers.append(spec)
     }
 

@@ -54,11 +54,16 @@ public enum LightingController {
                     if now >= nextFrame {
                         let frame = frames[framesSent % frames.count]
                         if let pixels = frame.pixelPayload {
-                            if !recovery.pixelsStarted {
+                            let isFirstPixelFrame = !recovery.pixelsStarted
+                            if isFirstPixelFrame {
                                 recovery.pixelsStarted = true
                                 try recovery.save()
                             }
                             try send(session, command: 0x3C, payload: pixels)
+                            if isFirstPixelFrame && original.count > 30 && original[30] != 0 {
+                                try session.request(command: 0x3D)
+                                try send(session, command: 0x3C, payload: pixels)
+                            }
                         }
                         if let keys = frame.keyPayload {
                             if !recovery.keysStarted {

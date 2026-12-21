@@ -20,12 +20,18 @@ public protocol ActionExecuting: Sendable {
 }
 
 public protocol FeedbackLayerSink: Sendable {
-    func upsertFeedbackLayer(_ spec: EngineLayerSpec) async
+    func upsertFeedbackLayer(_ spec: EngineLayerSpec, forceRefresh: Bool) async
+}
+
+public extension FeedbackLayerSink {
+    func upsertFeedbackLayer(_ spec: EngineLayerSpec) async {
+        await upsertFeedbackLayer(spec, forceRefresh: false)
+    }
 }
 
 extension LightingEngine: FeedbackLayerSink {
-    public func upsertFeedbackLayer(_ spec: EngineLayerSpec) async {
-        await upsertLayer(spec)
+    public func upsertFeedbackLayer(_ spec: EngineLayerSpec, forceRefresh: Bool) async {
+        await upsertLayer(spec, forceRefresh: forceRefresh)
     }
 }
 
@@ -226,7 +232,7 @@ public actor InputActionPipeline {
                 content: .staticFrame(frame),
                 expiresAt: now.addingTimeInterval(Self.knobFeedbackDuration),
                 startedAt: now
-            ))
+            ), forceRefresh: true)
         } catch {
             await diagnosticsLog.log(
                 "生成旋钮反馈帧失败: \(error.localizedDescription)",

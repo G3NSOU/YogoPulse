@@ -131,6 +131,7 @@ public final class LightingSessionStateMachine {
     private let recoveryStore: RecoveryStore
     private let sleepInterval: TimeInterval
     private let maxRestorePolls: Int
+    private let muteOnboardDotModeOnStart: Bool
     private let sleepAction: (TimeInterval) -> Void
 
     private var activeRecovery: SessionRecoveryRecord?
@@ -149,12 +150,14 @@ public final class LightingSessionStateMachine {
         recoveryStore: RecoveryStore,
         sleepInterval: TimeInterval = 0.1,
         maxRestorePolls: Int = 15,
+        muteOnboardDotModeOnStart: Bool = true,
         sleepAction: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) {
         self.session = session
         self.recoveryStore = recoveryStore
         self.sleepInterval = sleepInterval
         self.maxRestorePolls = max(1, maxRestorePolls)
+        self.muteOnboardDotModeOnStart = muteOnboardDotModeOnStart
         self.sleepAction = sleepAction
     }
 
@@ -199,7 +202,8 @@ public final class LightingSessionStateMachine {
     public func apply(
         frame: LightingFrame,
         now: TimeInterval = 0,
-        refreshInterval: TimeInterval? = nil
+        refreshInterval: TimeInterval? = nil,
+        forceRefresh: Bool = false
     ) throws -> Bool {
         if let current = activeRecovery {
             let droppingPixels = current.pixelsStarted && frame.pixels == nil
@@ -226,6 +230,7 @@ public final class LightingSessionStateMachine {
 
         var transmitted = false
         if let pixels = frame.pixelPayload {
+            let isFirstPixelFrame = !recovery.pixelsStarted
             let changed = pixels != lastPixelsPayload
             let refreshDue: Bool
             if let validRefresh, let lastSent = lastPixelsSentTime {
@@ -233,13 +238,32 @@ public final class LightingSessionStateMachine {
             } else {
                 refreshDue = false
             }
-            if changed || refreshDue {
-                if !recovery.pixelsStarted {
+            let forcedDue: Bool
+            if forceRefresh {
+                if let lastSent = lastPixelsSentTime {
+                    let minInterval = 1.0 / session.transport.maxAnimationFPS(includesBacklight: frame.keys != nil)
+                    forcedDue = (now - lastSent + Self.timeEpsilon) >= minInterval
+                } else {
+                    forcedDue = true
+                }
+            } else {
+                forcedDue = false
+            }
+            if changed || refreshDue || forcedDue {
+                if isFirstPixelFrame {
                     recovery.pixelsStarted = true
                     try recoveryStore.save(recovery)
                     activeRecovery = recovery
                 }
                 try send(command: 0x3C, payload: pixels)
+                // Firmware 1.26 reactive dot-matrix modes (e.g. mode 5 "Terminal")
+                // keep painting on keypress/encoder events while 0x3C streams run.
+                // Sending 0x3D resets dotDisplayMode to 0 in RAM (no 0x15 Flash write),
+                // then immediately re-sending 0x3C paints onto a quiet matrix.
+                if isFirstPixelFrame && muteOnboardDotModeOnStart && recovery.original.count > 30 && recovery.original[30] != 0 {
+                    try session.request(command: 0x3D)
+                    try send(command: 0x3C, payload: pixels)
+                }
                 lastPixelsPayload = pixels
                 lastPixelsSentTime = now
                 transmitted = true

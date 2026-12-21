@@ -87,7 +87,8 @@ struct LightingEngineTests {
         let hw = h.registry.wired
         #expect(hw.openCount == 1)
         #expect(hw.count(command: 0x14, kind: .read) == 1)
-        #expect(hw.count(command: 0x3C, kind: .request) == 2) // 72B / 56B = 2 packets
+        #expect(hw.count(command: 0x3C, kind: .request) == 4) // 0x3C -> 0x3D (mute mode 5) -> 0x3C
+        #expect(hw.config[30] == 0)
         #expect(hw.count(command: 0x2E, kind: .request) == 0)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
         #expect(hw.count(command: 0x10, kind: .request) == 1)
@@ -104,7 +105,7 @@ struct LightingEngineTests {
         #expect(abs(delay2 - 2.0) < 0.001)
 
         #expect(hw.count(command: 0x10, kind: .request) == 2)
-        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        #expect(hw.count(command: 0x3C, kind: .request) == 4)
         #expect(hw.count(command: 0x14, kind: .read) == 1)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
 
@@ -116,7 +117,7 @@ struct LightingEngineTests {
             startedAt: h.clock.now
         ))
         _ = try await h.sleepClock.waitUntilScheduled()
-        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        #expect(hw.count(command: 0x3C, kind: .request) == 4)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
 
         // Updating to a new static color sends only the new 0x3C frame without 0x15 or re-opening.
@@ -128,12 +129,13 @@ struct LightingEngineTests {
         ))
         _ = try await h.sleepClock.waitUntilScheduled()
         #expect(hw.openCount == 1)
-        #expect(hw.count(command: 0x3C, kind: .request) == 4)
+        #expect(hw.count(command: 0x3C, kind: .request) == 6)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
         #expect(hw.count(command: 0x14, kind: .read) == 1)
 
         await h.engine.stop()
-        #expect(hw.count(command: 0x3D, kind: .request) == 1)
+        #expect(hw.count(command: 0x3D, kind: .request) == 2) // 1 mute prime + 1 end
+        #expect(hw.config[30] == 5)
         #expect(hw.count(command: 0x15, kind: .request) == 2) // wired 56B + 8B completion
         #expect(h.store.record == nil)
         #expect(h.lock.activeHoldCount == 0)
@@ -326,7 +328,8 @@ struct LightingEngineTests {
         var status = await h.engine.status()
         #expect(status.activePixelLayerID == "ai")
         #expect(status.activeKeyLayerID == nil)
-        #expect(hw.count(command: 0x3C) == 2)
+        #expect(hw.count(command: 0x3C) == 4) // 0x3C -> 0x3D (mute mode 5) -> 0x3C
+        #expect(hw.config[30] == 0)
         #expect(hw.count(command: 0x2E) == 0)
         #expect(hw.count(command: 0x15) == 0)
 
@@ -840,7 +843,7 @@ struct LightingEngineTests {
         }
         #expect(status.activePixelLayerID == "hotplug-layer")
         #expect(h.registry.wireless.openCount == 3) // 1 initial + 1 recovery + 1 resumed
-        #expect(h.registry.wireless.count(command: 0x3D) == 1)
+        #expect(h.registry.wireless.count(command: 0x3D) == 3) // mute #1 + recovery + mute #2
         #expect(h.registry.wireless.count(command: 0x15) > 0)
         #expect(h.lock.activeHoldCount == 1)
 
@@ -888,7 +891,8 @@ struct LightingEngineTests {
             expiresAt: clock.now.addingTimeInterval(0.5),
             startedAt: clock.now
         ))
-        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        #expect(hw.count(command: 0x3C, kind: .request) == 4) // 0x3C -> 0x3D (mute mode 5) -> 0x3C
+        #expect(hw.config[30] == 0)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
         let firstWake = try await sleepClock.waitUntilScheduled()
         #expect(abs(firstWake - 0.25) < 0.001)
@@ -902,7 +906,7 @@ struct LightingEngineTests {
             expiresAt: clock.now.addingTimeInterval(0.5),
             startedAt: clock.now
         ))
-        #expect(hw.count(command: 0x3C, kind: .request) == 2)
+        #expect(hw.count(command: 0x3C, kind: .request) == 4)
         let secondWake = try await sleepClock.waitUntilScheduled()
         #expect(abs(secondWake - 0.13) < 0.001)
 
@@ -910,7 +914,7 @@ struct LightingEngineTests {
         clock.advance(by: 0.13)
         try sleepClock.fireNext()
         _ = try await sleepClock.waitUntilScheduled()
-        #expect(hw.count(command: 0x3C, kind: .request) == 4)
+        #expect(hw.count(command: 0x3C, kind: .request) == 6)
         #expect(hw.count(command: 0x15, kind: .request) == 0)
 
         // Switch immediately to CCW at t=0.30 (extends expiry to 0.80s): sends immediately.
@@ -922,7 +926,7 @@ struct LightingEngineTests {
             expiresAt: clock.now.addingTimeInterval(0.5),
             startedAt: clock.now
         ))
-        #expect(hw.count(command: 0x3C, kind: .request) == 6)
+        #expect(hw.count(command: 0x3C, kind: .request) == 8)
         let ccwRefresh = try await sleepClock.waitUntilScheduled()
         #expect(abs(ccwRefresh - 0.25) < 0.001)
 
@@ -931,13 +935,14 @@ struct LightingEngineTests {
         try sleepClock.fireNext()
         let expiryWake = try await sleepClock.waitUntilScheduled()
         #expect(abs(expiryWake - 0.25) < 0.001)
-        #expect(hw.count(command: 0x3C, kind: .request) == 8)
+        #expect(hw.count(command: 0x3C, kind: .request) == 10)
 
         clock.advance(by: 0.25)
         try sleepClock.fireNext()
         let status = try await MockLightingFixtures.waitForStatus(of: engine) { $0.phase == .idle }
         #expect(status.phase == .idle)
-        #expect(hw.count(command: 0x3D, kind: .request) == 1)
+        #expect(hw.count(command: 0x3D, kind: .request) == 2) // 1 mute prime + 1 end
+        #expect(hw.config[30] == 5)
         #expect(hw.count(command: 0x15, kind: .request) == 2)
 
         await engine.stop()

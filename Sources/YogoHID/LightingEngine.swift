@@ -427,10 +427,10 @@ public actor LightingEngine {
         await reconcile()
     }
 
-    public func upsertLayer(_ layer: EngineLayerSpec) async {
+    public func upsertLayer(_ layer: EngineLayerSpec, forceRefresh: Bool = false) async {
         nextRevision &+= 1
         layerEntries[layer.id] = LayerEntry(spec: layer, revision: nextRevision)
-        await reconcile()
+        await reconcile(forceRefresh: forceRefresh)
     }
 
     public func removeLayer(id: String) async {
@@ -915,7 +915,7 @@ public actor LightingEngine {
 
     // MARK: - Private Reconciliation & Scheduling
 
-    private func reconcile() async {
+    private func reconcile(forceRefresh: Bool = false) async {
         let now = nowProvider()
         let uptime = uptimeProvider()
 
@@ -1105,7 +1105,12 @@ public actor LightingEngine {
                 lastKeepaliveUptime = uptime
             }
             let shrinkingChannels = (lastAppliedHasPixels && frame.pixels == nil) || (lastAppliedHasKeys && frame.keys == nil)
-            _ = try activeMachine?.apply(frame: frame, now: uptime, refreshInterval: refreshInterval)
+            _ = try activeMachine?.apply(
+                frame: frame,
+                now: uptime,
+                refreshInterval: refreshInterval,
+                forceRefresh: forceRefresh
+            )
             if shrinkingChannels {
                 lastKeepaliveUptime = uptime
             }

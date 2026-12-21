@@ -275,22 +275,61 @@ private final class MockHIDSession: HIDTransportSession {
     let ccw = try LightingFrame(pixels: Array(repeating: RGBColor(red: 255, green: 168, blue: 0), count: 36))
 
     #expect(try machine.apply(frame: cw, now: 0.0, refreshInterval: 0.25) == true)
-    #expect(wired.pixelPackets == 2)
+    #expect(wired.pixelPackets == 4) // 0x3C -> 0x3D (mute mode 5) -> 0x3C
+    #expect(wired.config[30] == 0)
     #expect(wired.configWriteCount == 0)
 
     // Duplicate frames within 0.25s refresh window transmit zero packets.
     #expect(try machine.apply(frame: cw, now: 0.10, refreshInterval: 0.25) == false)
     #expect(try machine.apply(frame: cw, now: 0.24, refreshInterval: 0.25) == false)
-    #expect(wired.pixelPackets == 2)
+    #expect(wired.pixelPackets == 4)
 
     // At 0.25s, watchdog refresh re-transmits 0x3C without writing 0x15.
     #expect(try machine.apply(frame: cw, now: 0.25, refreshInterval: 0.25) == true)
-    #expect(wired.pixelPackets == 4)
+    #expect(wired.pixelPackets == 6)
     #expect(wired.configWriteCount == 0)
 
     // Direction change transmits immediately at 0.30s and resets refresh deadline to +0.25s.
     #expect(try machine.apply(frame: ccw, now: 0.30, refreshInterval: 0.25) == true)
-    #expect(wired.pixelPackets == 6)
+    #expect(wired.pixelPackets == 8)
     #expect(wired.configWriteCount == 0)
     #expect(abs(machine.nextStreamRefreshDelay(now: 0.30, refreshInterval: 0.25) - 0.25) < 0.001)
+}
+
+@Test func pixelSessionMutesReactiveOnboardDotModeOnlyWhenNonZero() throws {
+    let frame = try LightingFrame(pixels: Array(repeating: RGBColor(red: 0, green: 200, blue: 220), count: 36))
+
+    // Case 1: onboard dot mode 5 ("Terminal") -> primes 0x3C -> 0x3D -> 0x3C, zero 0x15 during active session.
+    let reactive = MockHIDSession(transport: .wired)
+    let reactiveStore = InMemoryRecoveryStore()
+    let reactiveMachine = LightingSessionStateMachine(session: reactive, recoveryStore: reactiveStore, sleepAction: { _ in })
+
+    #expect(try reactiveMachine.apply(frame: frame, now: 0.0) == true)
+    #expect(reactive.pixelPackets == 4)
+    #expect(reactive.requests.filter { $0.command == 0x3D }.count == 1)
+    #expect(reactive.config[30] == 0)
+    #expect(reactive.configWriteCount == 0)
+
+    try reactiveMachine.endAndRestore()
+    #expect(reactive.config[30] == 5)
+    #expect(reactive.configWriteCount == 2)
+
+    // Case 2: onboard dot mode already 0 -> single 0x3C, no extra 0x3D prime.
+    var quietConfig = [UInt8](repeating: 0, count: YogoTransport.wired.configurationSize)
+    quietConfig[2] = 6
+    quietConfig[30] = 0
+    let quiet = MockHIDSession(transport: .wired, config: quietConfig)
+    quiet.config[30] = 0
+    let quietStore = InMemoryRecoveryStore()
+    let quietMachine = LightingSessionStateMachine(session: quiet, recoveryStore: quietStore, sleepAction: { _ in })
+
+    #expect(try quietMachine.apply(frame: frame, now: 0.0) == true)
+    #expect(quiet.pixelPackets == 2)
+    #expect(quiet.requests.filter { $0.command == 0x3D }.count == 0)
+
+    // forceRefresh respects transport rate floor (~67ms on wired 15 FPS).
+    #expect(try quietMachine.apply(frame: frame, now: 0.03, forceRefresh: true) == false)
+    #expect(quiet.pixelPackets == 2)
+    #expect(try quietMachine.apply(frame: frame, now: 0.07, forceRefresh: true) == true)
+    #expect(quiet.pixelPackets == 4)
 }
