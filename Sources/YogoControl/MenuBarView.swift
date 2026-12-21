@@ -12,7 +12,14 @@ struct MenuBarView: View {
             Text("已连接设备：\(connectedTransportsSummary)")
             Text("目标接口：\(coordinator.selectedTransport.label)\(isSelectedTransportOnline ? "（在线）" : "（未连接）")")
             Text("引擎状态：\(coordinator.phaseDisplayText)")
+            Text("活动场景：\(coordinator.activeSceneName)")
+            Text("输入监听：\(coordinator.isInputListenerRunning ? "运行中" : "已停止")")
+            Text("帧率策略：\(coordinator.currentAnimationFPSDescription)")
             Text("活动图层：点阵 \(coordinator.engineStatus.activePixelLayerID ?? "无") · 背光 \(coordinator.engineStatus.activeKeyLayerID ?? "无")")
+
+            if showsWirelessBacklightWarning {
+                Text("提示：2.4G 下开启背光同步限幅 3 FPS，动画可能掉帧；高帧率建议使用有线 USB。")
+            }
 
             if coordinator.engineStatus.hasPendingRecovery {
                 let pendingLabel = coordinator.engineStatus.pendingRecoveryTransport?.label ?? "未知接口"
@@ -32,6 +39,16 @@ struct MenuBarView: View {
             }
         }
         .disabled(coordinator.isBusy || (!coordinator.engineStatus.hasPendingRecovery && coordinator.engineStatus.phase != .active))
+
+        Toggle("启用后台输入动作", isOn: inputActionsBinding)
+        Toggle("旋钮 6×6 视觉反馈", isOn: knobFeedbackBinding)
+
+        Picker("快速切换场景", selection: sceneBinding) {
+            Text("自动（按前台应用）").tag(Optional<String>.none)
+            ForEach(coordinator.configuration.scenes) { scene in
+                Text(scene.name).tag(Optional(scene.id))
+            }
+        }
 
         Picker("打扰策略", selection: policyBinding) {
             ForEach(LightingDisturbancePolicy.allCases, id: \.self) { policy in
@@ -63,11 +80,48 @@ struct MenuBarView: View {
         coordinator.availableTransports.contains(coordinator.selectedTransport)
     }
 
+    private var showsWirelessBacklightWarning: Bool {
+        coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
+    }
+
     private var connectedTransportsSummary: String {
         if coordinator.availableTransports.isEmpty {
             return "未连接"
         }
         return coordinator.availableTransports.map(\.label).joined(separator: "、")
+    }
+
+    private var inputActionsBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableInputActions },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableInputActions(newValue)
+                }
+            }
+        )
+    }
+
+    private var knobFeedbackBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableKnobFeedback },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableKnobFeedback(newValue)
+                }
+            }
+        )
+    }
+
+    private var sceneBinding: Binding<String?> {
+        Binding(
+            get: { coordinator.manualSceneID },
+            set: { newValue in
+                Task {
+                    await coordinator.activateManualScene(identifier: newValue)
+                }
+            }
+        )
     }
 
     private var policyBinding: Binding<LightingDisturbancePolicy> {

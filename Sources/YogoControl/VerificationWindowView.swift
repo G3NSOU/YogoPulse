@@ -5,18 +5,66 @@ import YogoCore
 import YogoHID
 
 struct VerificationWindowView: View {
+    private enum ActionKind: String, CaseIterable, Identifiable {
+        case openApplication
+        case shortcut
+        case switchScene
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .openApplication: "打开应用"
+            case .shortcut: "快捷键"
+            case .switchScene: "切换场景"
+            }
+        }
+    }
+
+    private let editableControls: [KeyboardControl] = [
+        .sideUpper, .sideLower, .rotaryPress, .rotaryClockwise, .rotaryCounterclockwise
+    ]
+    private let presetApps: [(name: String, bundleID: String)] = [
+        ("Codex", "com.openai.codex"),
+        ("Antigravity", "com.google.antigravity"),
+        ("Antigravity IDE", "com.google.antigravity-ide")
+    ]
+    private let commonKeys: [(label: String, keyCode: UInt16)] = [
+        ("4（截图等）", 21),
+        ("Space", 49),
+        ("K", 40),
+        ("P", 35),
+        ("C", 8),
+        ("V", 9),
+        ("Escape", 53)
+    ]
+
     let coordinator: AppCoordinator
+
+    @State private var learnControl: KeyboardControl = .sideUpper
+    @State private var ruleControl: KeyboardControl = .sideUpper
+    @State private var ruleGesture: KeyGesture = .singlePress
+    @State private var actionKind: ActionKind = .openApplication
+    @State private var targetBundleID = "com.openai.codex"
+    @State private var targetAppDisplayName = "Codex"
+    @State private var shortcutKeyCode: UInt16 = 21
+    @State private var useCommand = true
+    @State private var useControl = false
+    @State private var useOption = false
+    @State private var useShift = true
+    @State private var targetSceneID = YogoConfiguration.defaultSceneID
 
     var body: some View {
         NavigationStack {
             Form {
                 deviceAndRecoverySection
                 scenePolicyAndLayerSection
+                actionsGesturesAndPermissionsSection
                 diagnosticsSection
             }
             .formStyle(.grouped)
             .navigationTitle("YOGO 75 PRO 开发验证")
             .task {
+                coordinator.refreshPermissions()
                 await coordinator.refreshLogs()
             }
         }
@@ -106,6 +154,33 @@ struct VerificationWindowView: View {
             }
             .disabled(coordinator.isBusy)
 
+            LabeledContent("帧率上限说明", value: coordinator.currentAnimationFPSDescription)
+
+            if coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly {
+                Label(
+                    "2.4G 模式下保留背光同步能力，但背光帧包量较大且与按键共享射频，背光联动期间限幅 3 FPS，动画可能掉帧；高帧率流畅动效请切换到有线 USB。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+
+            HStack {
+                Picker("活动场景模式", selection: sceneBinding) {
+                    Text("自动（按前台应用）").tag(Optional<String>.none)
+                    ForEach(coordinator.configuration.scenes) { scene in
+                        Text(scene.name).tag(Optional(scene.id))
+                    }
+                }
+                if !coordinator.configuration.scenes.contains(where: { $0.id == "coding" }) {
+                    Button("添加示例编码场景") {
+                        Task {
+                            await coordinator.ensureSampleCodingScene()
+                        }
+                    }
+                }
+            }
+
             LabeledContent("当前活动场景", value: coordinator.activeSceneName)
             LabeledContent("点阵层 (Pixel)", value: coordinator.engineStatus.activePixelLayerID ?? "空闲")
             LabeledContent("背光层 (Key)", value: coordinator.engineStatus.activeKeyLayerID ?? "空闲")
@@ -144,7 +219,220 @@ struct VerificationWindowView: View {
         }
     }
 
-    // MARK: - 3. 诊断日志与导出
+    // MARK: - 3. 动作、手势与权限（M2）
+
+    private var actionsGesturesAndPermissionsSection: some View {
+        Section("动作、手势与权限（M2）") {
+            HStack {
+                LabeledContent("输入监控（监听 F13–F24 / 旋钮）") {
+                    Text(coordinator.isInputMonitoringAuthorized ? "已授权" : "未授权")
+                        .foregroundStyle(coordinator.isInputMonitoringAuthorized ? .green : .orange)
+                }
+                Button("打开设置") {
+                    coordinator.openInputMonitoringSettings()
+                }
+            }
+
+            HStack {
+                LabeledContent("辅助功能（执行快捷键）") {
+                    Text(coordinator.isAccessibilityAuthorized ? "已授权" : "未授权")
+                        .foregroundStyle(coordinator.isAccessibilityAuthorized ? .green : .orange)
+                }
+                Button("打开设置") {
+                    coordinator.openAccessibilitySettings()
+                }
+            }
+
+            HStack {
+                Button("刷新权限状态") {
+                    coordinator.refreshPermissions()
+                }
+                Text("输入监听：\(coordinator.isInputListenerRunning ? "运行中" : "已停止")")
+                    .font(.caption)
+                    .foregroundStyle(coordinator.isInputListenerRunning ? .green : .secondary)
+            }
+
+            Toggle("启用后台输入动作监听", isOn: inputActionsBinding)
+            Toggle("旋钮 6×6 视觉反馈（仅点阵，不打扰背光）", isOn: knobFeedbackBinding)
+
+            if let latest = coordinator.latestInputEventSummary {
+                LabeledContent("最近捕获特殊键", value: latest)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("触发键学习（请在原厂驱动中将目标控件设为 F13–F24）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Picker("目标控件", selection: $learnControl) {
+                        ForEach(editableControls, id: \.self) { control in
+                            Text(AppCoordinator.controlLabel(control)).tag(control)
+                        }
+                    }
+                    .labelsHidden()
+
+                    if coordinator.learningControl != nil {
+                        Button("取消学习", role: .cancel) {
+                            Task { await coordinator.cancelLearningTrigger() }
+                        }
+                    } else {
+                        Button("学习触发键 (F13–F24)") {
+                            Task { await coordinator.beginLearningTrigger(for: learnControl) }
+                        }
+                        .disabled(!coordinator.isInputListenerRunning)
+                    }
+                }
+
+                if !coordinator.configuration.triggers.isEmpty {
+                    ForEach(coordinator.configuration.triggers, id: \.control) { binding in
+                        HStack {
+                            Text(AppCoordinator.controlLabel(binding.control))
+                            Spacer()
+                            Text(binding.trigger.label)
+                                .font(.body.monospaced())
+                                .foregroundStyle(.secondary)
+                            Button("移除") {
+                                Task { await coordinator.removeTrigger(for: binding.control) }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("手势与动作规则（保存至默认场景）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Picker("控件", selection: $ruleControl) {
+                        ForEach(editableControls, id: \.self) { control in
+                            Text(AppCoordinator.controlLabel(control)).tag(control)
+                        }
+                    }
+                    Picker("手势", selection: $ruleGesture) {
+                        ForEach(KeyGesture.allCases, id: \.self) { gesture in
+                            Text(gesture.label).tag(gesture)
+                        }
+                    }
+                    Picker("动作", selection: $actionKind) {
+                        ForEach(ActionKind.allCases) { kind in
+                            Text(kind.label).tag(kind)
+                        }
+                    }
+                }
+
+                switch actionKind {
+                case .openApplication:
+                    HStack {
+                        Menu("预设：\(targetAppDisplayName)") {
+                            ForEach(presetApps, id: \.bundleID) { app in
+                                Button(app.name) {
+                                    targetAppDisplayName = app.name
+                                    targetBundleID = app.bundleID
+                                }
+                            }
+                        }
+                        Button("浏览 /Applications…") {
+                            if let picked = coordinator.pickApplicationBundleID() {
+                                targetAppDisplayName = picked.name
+                                targetBundleID = picked.bundleID
+                            }
+                        }
+                    }
+                    Text("Bundle ID：\(targetBundleID)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+
+                case .shortcut:
+                    HStack {
+                        Picker("按键", selection: $shortcutKeyCode) {
+                            ForEach(commonKeys, id: \.keyCode) { item in
+                                Text(item.label).tag(item.keyCode)
+                            }
+                        }
+                        Toggle("⌘", isOn: $useCommand)
+                        Toggle("⌃", isOn: $useControl)
+                        Toggle("⌥", isOn: $useOption)
+                        Toggle("⇧", isOn: $useShift)
+                    }
+
+                case .switchScene:
+                    Picker("目标场景", selection: $targetSceneID) {
+                        ForEach(coordinator.configuration.scenes) { scene in
+                            Text(scene.name).tag(scene.id)
+                        }
+                    }
+                }
+
+                Button("保存动作规则") {
+                    let action = buildSelectedAction()
+                    Task {
+                        await coordinator.saveGestureRule(
+                            control: ruleControl,
+                            gesture: ruleGesture,
+                            action: action
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+
+                if let defaultScene = coordinator.configuration.scenes.first(where: { $0.id == coordinator.configuration.defaultSceneID }),
+                   !defaultScene.actionRules.isEmpty {
+                    ForEach(defaultScene.actionRules) { rule in
+                        HStack {
+                            Text("\(AppCoordinator.controlLabel(rule.control)) · \(rule.gesture.label)")
+                            Spacer()
+                            Text(AppCoordinator.actionLabel(rule.action))
+                                .foregroundStyle(.secondary)
+                            Button("模拟触发") {
+                                Task {
+                                    await coordinator.simulateGesture(control: rule.control, gesture: rule.gesture)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            Button("删除", role: .destructive) {
+                                Task {
+                                    await coordinator.removeGestureRule(id: rule.id)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("旋钮 6×6 点阵反馈离线模拟（仅显式点击时发送到当前连接设备）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button("音量 60%") {
+                        Task { await coordinator.simulateKnobFeedback(.volume(level: 0.6, muted: false)) }
+                    }
+                    Button("静音") {
+                        Task { await coordinator.simulateKnobFeedback(.volume(level: 0.0, muted: true)) }
+                    }
+                    Button("亮度 75%") {
+                        Task { await coordinator.simulateKnobFeedback(.brightness(level: 0.75)) }
+                    }
+                    Button("顺时针步进") {
+                        Task { await coordinator.simulateKnobFeedback(.step(clockwise: true)) }
+                    }
+                }
+                .disabled(coordinator.isBusy)
+            }
+        }
+    }
+
+    // MARK: - 4. 诊断日志与导出
 
     private var diagnosticsSection: some View {
         Section("诊断日志与导出") {
@@ -199,6 +487,25 @@ struct VerificationWindowView: View {
 
     // MARK: - Bindings & Helpers
 
+    private func buildSelectedAction() -> KeyboardAction {
+        switch actionKind {
+        case .openApplication:
+            return .openApplication(bundleIdentifier: targetBundleID)
+        case .shortcut:
+            var modifiers: Set<ActionModifier> = []
+            if useCommand { modifiers.insert(.command) }
+            if useControl { modifiers.insert(.control) }
+            if useOption { modifiers.insert(.option) }
+            if useShift { modifiers.insert(.shift) }
+            return .shortcut(keyCode: shortcutKeyCode, modifiers: modifiers)
+        case .switchScene:
+            let validID = coordinator.configuration.scenes.contains(where: { $0.id == targetSceneID })
+                ? targetSceneID
+                : coordinator.configuration.defaultSceneID
+            return .switchScene(identifier: validID)
+        }
+    }
+
     private var transportBinding: Binding<YogoTransport> {
         Binding(
             get: { coordinator.selectedTransport },
@@ -216,6 +523,39 @@ struct VerificationWindowView: View {
             set: { newValue in
                 Task {
                     await coordinator.setDisturbancePolicy(newValue)
+                }
+            }
+        )
+    }
+
+    private var sceneBinding: Binding<String?> {
+        Binding(
+            get: { coordinator.manualSceneID },
+            set: { newValue in
+                Task {
+                    await coordinator.activateManualScene(identifier: newValue)
+                }
+            }
+        )
+    }
+
+    private var inputActionsBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableInputActions },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableInputActions(newValue)
+                }
+            }
+        )
+    }
+
+    private var knobFeedbackBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.enableKnobFeedback },
+            set: { newValue in
+                Task {
+                    await coordinator.setEnableKnobFeedback(newValue)
                 }
             }
         )

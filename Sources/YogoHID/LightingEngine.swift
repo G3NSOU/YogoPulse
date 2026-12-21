@@ -1274,7 +1274,8 @@ public actor LightingEngine {
             let isAdvancing = anim.loops || elapsed < anim.duration
             guard isAdvancing else { continue }
             let safeFPS = fps.isFinite ? fps : 3.0
-            let clampedFPS = min(6.0, max(1.0, safeFPS))
+            let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: composite.frame?.keys != nil)
+            let clampedFPS = min(maxFPS, max(1.0, safeFPS))
             minimumDelay = min(minimumDelay, 1.0 / clampedFPS)
         }
         return minimumDelay

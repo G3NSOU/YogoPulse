@@ -232,9 +232,10 @@ struct LightingEngineTests {
     }
 
     @Test func multiLayerAnimationUsesMinimumIntervalAcrossWinningChannelsOnly() async throws {
+        // Uses wired transport so 5 FPS backlight winner is not capped by the 2.4G 3 FPS protection rule.
         let h = TestHarness(
-            initialTransport: .wireless,
-            initialTransports: [.wireless],
+            initialTransport: .wired,
+            initialTransports: [.wired],
             initialPolicy: .dotMatrixWithUrgentBacklight
         )
         try await h.startAndDrainInitial()

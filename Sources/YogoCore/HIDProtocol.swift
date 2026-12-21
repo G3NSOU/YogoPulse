@@ -13,6 +13,17 @@ public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     public var payloadCapacity: Int { reportSize - 8 }
     public var configurationSize: Int { self == .wired ? 56 : 64 }
     public var label: String { self == .wired ? "有线 USB" : "2.4G 接收器" }
+
+    /// Maximum safe animation refresh rate per transport and channel configuration.
+    /// Wired USB carries 56B payloads; 2.4G carries 24B payloads shared with keystrokes.
+    public func maxAnimationFPS(includesBacklight: Bool) -> Double {
+        switch self {
+        case .wired:
+            15.0
+        case .wireless:
+            includesBacklight ? 3.0 : 6.0
+        }
+    }
 }
 
 public enum YogoProtocolError: Error, LocalizedError, Equatable {
