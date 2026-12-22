@@ -90,6 +90,7 @@ struct YogoKeyboardCanvasView: View {
     let frame: LightingFrame?
     var selectedControl: KeyboardControl? = nil
     var highlightedControl: KeyboardControl? = nil
+    var rotaryAngleDegrees: Double = 0
     var triggers: [ControlTrigger] = []
     var maxBoardWidth: CGFloat = .infinity
     var showsStatusLine = true
@@ -341,15 +342,16 @@ struct YogoKeyboardCanvasView: View {
             }
             ctx.stroke(path, with: .color(isHovered ? Color.white.opacity(0.85) : (lit ? Color.white.opacity(0.28) : YogoBoardPalette.keyEdge)), lineWidth: isHovered ? max(1, u * 0.04) : 0.6)
 
-            if u >= 16, let label = YogoKeyLayout.position(for: index)?.label {
+            if u >= 16, let rawLabel = YogoKeyLayout.position(for: index)?.label {
+                let label = Self.v3Legend(for: rawLabel)
                 let textColor: Color = lit ? Color.black.opacity(0.75) : (dimKeys ? YogoBoardPalette.legendDim : YogoBoardPalette.legend)
-                let baseSize = legendSize * (label.count >= 4 && frameU.width <= 1.05 ? 0.80 : 1.0)
-                let initial = ctx.resolve(Text(label).font(.system(size: baseSize, weight: .medium, design: .rounded)).foregroundStyle(textColor))
+                let baseSize = legendSize * (label.count >= 4 && frameU.width <= 1.05 ? 0.78 : 0.96)
+                let initial = ctx.resolve(Text(label).font(.system(size: baseSize, weight: .regular, design: .rounded)).foregroundStyle(textColor))
                 let availableWidth = max(4, rect.width - 4)
                 let measured = initial.measure(in: CGSize(width: 200, height: rect.height))
                 if measured.width > availableWidth, measured.width > 0 {
                     let shrunk = max(5.5, baseSize * (availableWidth / measured.width))
-                    let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: .medium, design: .rounded)).foregroundStyle(textColor))
+                    let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: .regular, design: .rounded)).foregroundStyle(textColor))
                     ctx.draw(fitted, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
                 } else {
                     ctx.draw(initial, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
@@ -368,7 +370,7 @@ struct YogoKeyboardCanvasView: View {
         let bezel = m.rect(YogoKeyLayout.dotMatrixFrame)
         let bezelPath = Path(roundedRect: bezel, cornerRadius: u * 0.16, style: .continuous)
         ctx.fill(bezelPath, with: .color(YogoBoardPalette.screenBezel))
-        ctx.stroke(bezelPath, with: .color(Color.white.opacity(0.12)), lineWidth: 0.75)
+        ctx.stroke(bezelPath, with: .color(Color.white.opacity(0.18)), lineWidth: 0.9)
 
         for i in 0..<36 {
             let r = pixelRect(i, metrics: m)
@@ -385,6 +387,28 @@ struct YogoKeyboardCanvasView: View {
                 ctx.stroke(p, with: .color(Color.white.opacity(0.9)), lineWidth: 1)
             }
         }
+
+        // Subtle horizontal fluted-glass reed lines + 4 corner hex bolts (matching V3 hardware).
+        let reedCount = 12
+        for k in 1..<reedCount {
+            let y = bezel.minY + bezel.height * CGFloat(k) / CGFloat(reedCount)
+            var line = Path()
+            line.move(to: CGPoint(x: bezel.minX + u * 0.08, y: y))
+            line.addLine(to: CGPoint(x: bezel.maxX - u * 0.08, y: y))
+            ctx.stroke(line, with: .color(Color.white.opacity(0.055)), lineWidth: 0.5)
+        }
+        let boltInset = u * 0.11
+        let boltSize = max(2.2, u * 0.085)
+        for (bx, by) in [
+            (bezel.minX + boltInset, bezel.minY + boltInset),
+            (bezel.maxX - boltInset, bezel.minY + boltInset),
+            (bezel.minX + boltInset, bezel.maxY - boltInset),
+            (bezel.maxX - boltInset, bezel.maxY - boltInset)
+        ] {
+            let bRect = CGRect(x: bx - boltSize / 2, y: by - boltSize / 2, width: boltSize, height: boltSize)
+            ctx.fill(Path(ellipseIn: bRect), with: .color(Color(red: 0.12, green: 0.13, blue: 0.15)))
+            ctx.stroke(Path(ellipseIn: bRect), with: .color(Color.white.opacity(0.24)), lineWidth: 0.5)
+        }
     }
 
     private func drawKnob(in ctx: inout GraphicsContext, metrics m: Metrics) {
@@ -392,33 +416,55 @@ struct YogoKeyboardCanvasView: View {
         let rect = m.rect(YogoKeyLayout.rotaryEncoderFrame)
         let anyActive = isActive(.rotaryPress) || isActive(.rotaryClockwise) || isActive(.rotaryCounterclockwise)
         let hoveredKnob = hovered == .control(.rotaryPress)
-        let knob = Path(ellipseIn: rect)
 
+        // Concentric recessed machined seat ring (matching V3 hardware).
+        let seatRect = rect.insetBy(dx: -u * 0.12, dy: -u * 0.12)
+        let seatPath = Path(ellipseIn: seatRect)
+        ctx.fill(seatPath, with: .color(Color.white.opacity(0.05)))
+        ctx.stroke(seatPath, with: .color(Color.white.opacity(0.14)), lineWidth: 0.75)
+
+        let barrelRect = rect.insetBy(dx: u * 0.06, dy: u * 0.06)
+        let barrel = Path(ellipseIn: barrelRect)
         var shadowed = ctx
-        shadowed.addFilter(.shadow(color: anyActive ? Color.accentColor.opacity(0.6) : Color.black.opacity(0.55), radius: u * (anyActive ? 0.22 : 0.12), y: anyActive ? 0 : u * 0.04))
-        shadowed.fill(knob, with: .radialGradient(
-            Gradient(colors: [Color(red: 0.62, green: 0.65, blue: 0.70), Color(red: 0.30, green: 0.32, blue: 0.37), Color(red: 0.18, green: 0.19, blue: 0.23)]),
-            center: CGPoint(x: rect.minX + rect.width * 0.32, y: rect.minY + rect.height * 0.28),
+        shadowed.addFilter(.shadow(color: anyActive ? Color.accentColor.opacity(0.65) : Color.black.opacity(0.55), radius: u * (anyActive ? 0.22 : 0.12), y: anyActive ? 0 : u * 0.04))
+        shadowed.fill(barrel, with: .radialGradient(
+            Gradient(colors: [Color(red: 0.76, green: 0.78, blue: 0.82), Color(red: 0.42, green: 0.45, blue: 0.50)]),
+            center: CGPoint(x: barrelRect.minX + barrelRect.width * 0.32, y: barrelRect.minY + barrelRect.height * 0.28),
             startRadius: 0,
-            endRadius: rect.width * 0.85
+            endRadius: barrelRect.width * 0.85
         ))
-        // Knurled rim.
-        let ticks = 36
+        // Knurled metallic rim ticks.
+        let ticks = 24
+        let baseAngle = rotaryAngleDegrees * .pi / 180.0
         for t in 0..<ticks {
-            let a = Double(t) / Double(ticks) * .pi * 2
-            let r0 = rect.width / 2 * 0.86
-            let r1 = rect.width / 2 * 0.98
+            let a = baseAngle + Double(t) / Double(ticks) * .pi * 2
+            let r0 = barrelRect.width / 2 * 0.80
+            let r1 = barrelRect.width / 2 * 0.98
             var tick = Path()
-            tick.move(to: CGPoint(x: rect.midX + CGFloat(cos(a)) * r0, y: rect.midY + CGFloat(sin(a)) * r0))
-            tick.addLine(to: CGPoint(x: rect.midX + CGFloat(cos(a)) * r1, y: rect.midY + CGFloat(sin(a)) * r1))
-            ctx.stroke(tick, with: .color(Color.black.opacity(0.22)), lineWidth: max(0.5, u * 0.018))
+            tick.move(to: CGPoint(x: barrelRect.midX + CGFloat(cos(a)) * r0, y: barrelRect.midY + CGFloat(sin(a)) * r0))
+            tick.addLine(to: CGPoint(x: barrelRect.midX + CGFloat(cos(a)) * r1, y: barrelRect.midY + CGFloat(sin(a)) * r1))
+            ctx.stroke(tick, with: .color(Color.black.opacity(0.35)), lineWidth: max(0.6, u * 0.022))
         }
-        ctx.stroke(knob, with: .color(anyActive ? Color.accentColor : (hoveredKnob ? Color.white.opacity(0.8) : Color.white.opacity(0.22))), lineWidth: anyActive ? max(1.5, u * 0.05) : 0.9)
-        // Indicator notch.
-        var notch = Path()
-        notch.move(to: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.14))
-        notch.addLine(to: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.30))
-        ctx.stroke(notch, with: .color(Color.white.opacity(0.75)), style: StrokeStyle(lineWidth: max(1, u * 0.04), lineCap: .round))
+
+        // Matte black flat dial top face + white orientation dot.
+        let faceRect = barrelRect.insetBy(dx: barrelRect.width * 0.14, dy: barrelRect.height * 0.14)
+        let facePath = Path(ellipseIn: faceRect)
+        ctx.fill(facePath, with: .linearGradient(
+            Gradient(colors: [Color(red: 0.15, green: 0.16, blue: 0.19), Color(red: 0.07, green: 0.08, blue: 0.10)]),
+            startPoint: CGPoint(x: faceRect.midX, y: faceRect.minY),
+            endPoint: CGPoint(x: faceRect.midX, y: faceRect.maxY)
+        ))
+        ctx.stroke(barrel, with: .color(anyActive ? Color.accentColor : (hoveredKnob ? Color.white.opacity(0.85) : Color.white.opacity(0.24))), lineWidth: anyActive ? max(1.5, u * 0.05) : 0.9)
+
+        let dotAngle = baseAngle - .pi / 2
+        let dotDist = faceRect.width * 0.30
+        let dotSize = max(2.2, u * 0.085)
+        let dotCenter = CGPoint(
+            x: faceRect.midX + CGFloat(cos(dotAngle)) * dotDist,
+            y: faceRect.midY + CGFloat(sin(dotAngle)) * dotDist
+        )
+        let dotRect = CGRect(x: dotCenter.x - dotSize / 2, y: dotCenter.y - dotSize / 2, width: dotSize, height: dotSize)
+        ctx.fill(Path(ellipseIn: dotRect), with: .color(Color.white.opacity(0.92)))
 
         if mode == .controlPicker {
             for clockwise in [false, true] {
@@ -442,25 +488,50 @@ struct YogoKeyboardCanvasView: View {
         let path = Path(roundedRect: rect, cornerRadius: u * 0.2, style: .continuous)
         let active = isActive(control)
         let isHovered = hovered == .control(control)
-        // Black (upper) / white (lower) two-tone side keys as on the real board.
-        let face: Color = control == .sideUpper ? Color(red: 0.10, green: 0.105, blue: 0.125) : Color(red: 0.86, green: 0.87, blue: 0.89)
+        // V3 physical hardware: M1 (upper) is pearl white with black center dot; M2 (lower) is matte black with white center dot.
+        let isUpper = (control == .sideUpper)
+        let face: Color = isUpper ? Color(red: 0.89, green: 0.90, blue: 0.92) : Color(red: 0.10, green: 0.105, blue: 0.125)
         var shadowed = ctx
-        shadowed.addFilter(.shadow(color: active ? Color.accentColor.opacity(0.6) : Color.black.opacity(0.45), radius: u * (active ? 0.2 : 0.08), y: active ? 0 : u * 0.03))
+        shadowed.addFilter(.shadow(color: active ? Color.accentColor.opacity(0.65) : Color.black.opacity(0.45), radius: u * (active ? 0.2 : 0.08), y: active ? 0 : u * 0.03))
         shadowed.fill(path, with: .color(face))
-        ctx.stroke(path, with: .color(active ? Color.accentColor : (isHovered ? Color.white.opacity(0.85) : Color.white.opacity(0.16))), lineWidth: active ? max(1.5, u * 0.05) : 0.8)
+        ctx.stroke(path, with: .color(active ? Color.accentColor : (isHovered ? Color.white.opacity(0.85) : Color.white.opacity(0.18))), lineWidth: active ? max(1.5, u * 0.05) : 0.8)
 
-        if u >= 16 {
-            let title = control == .sideUpper ? "上" : "下"
-            let hint = triggerLabel(for: control)
-            let ink: Color = control == .sideUpper ? Color.white.opacity(0.78) : Color.black.opacity(0.68)
-            let main = Text(title).font(.system(size: max(7, u * 0.26), weight: .semibold, design: .rounded)).foregroundStyle(ink)
-            if let hint, u >= 26 {
-                ctx.draw(main, at: CGPoint(x: rect.midX, y: rect.midY - u * 0.13), anchor: .center)
-                let sub = Text(hint).font(.system(size: max(6, u * 0.17), weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.75))
-                ctx.draw(sub, at: CGPoint(x: rect.midX, y: rect.midY + u * 0.17), anchor: .center)
-            } else {
-                ctx.draw(main, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
-            }
+        let ink: Color = isUpper ? Color.black.opacity(0.76) : Color.white.opacity(0.86)
+        let dotSize = max(2.4, u * 0.10)
+        let hint = triggerLabel(for: control)
+        if let hint, u >= 26 {
+            let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - u * 0.14 - dotSize / 2, width: dotSize, height: dotSize)
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(ink))
+            let sub = Text(hint).font(.system(size: max(6, u * 0.165), weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.72))
+            ctx.draw(sub, at: CGPoint(x: rect.midX, y: rect.midY + u * 0.17), anchor: .center)
+        } else {
+            let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - dotSize / 2, width: dotSize, height: dotSize)
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(ink))
+        }
+    }
+
+    private static func v3Legend(for label: String) -> String {
+        switch label {
+        case "Esc": "esc"
+        case "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12": label.lowercased()
+        case "PrtSc": "prt"
+        case "Ins": "ins"
+        case "Del": "del"
+        case "Bksp": "bksp"
+        case "Home": "home"
+        case "Tab": "tab"
+        case "End": "end"
+        case "Caps": "caps"
+        case "Enter": "enter"
+        case "PgUp": "pgup"
+        case "LShift", "RShift": "shift"
+        case "PgDn": "pgdn"
+        case "LCtrl", "RCtrl": "ctrl"
+        case "LWin": "opt"
+        case "LAlt", "RAlt": "cmd"
+        case "Fn": "fn"
+        case "Space": ""
+        default: label
         }
     }
 

@@ -8,11 +8,11 @@
     <key>CFBundleExecutable</key><string>YogoPulse</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 G3NSOU · 杭州九宸幻映文化传媒有限公司. Open source under MIT License.</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

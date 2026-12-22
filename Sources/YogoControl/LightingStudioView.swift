@@ -70,6 +70,22 @@ struct LightingStudioView: View {
     // Hardware scanner drawer
     @State private var showScannerDrawer = false
     @State private var scannerKeyIndex = 0
+    @State private var previewMode: StudioBoardPreviewMode = .schematic2D
+
+    private enum StudioBoardPreviewMode: String, CaseIterable, Identifiable {
+        case schematic2D
+        case realistic
+        case closeUp3D
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .schematic2D: "2D 画板"
+            case .realistic: "实景预览"
+            case .closeUp3D: "3D 玻璃"
+            }
+        }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -572,27 +588,56 @@ struct LightingStudioView: View {
                         .padding(.vertical, 4)
                     }
 
-                    // Full board preview (also interactive when backlight channel is enabled).
+                    // Full board preview (defaults to refined 2D schematic for key painting; optional realistic / 3D glass preview).
                     SectionCard(
-                        draftHasKeys ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
-                        systemImage: "keyboard"
+                        draftHasKeys && previewMode == .schematic2D ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
+                        systemImage: previewMode == .closeUp3D ? "cube.transparent" : "keyboard"
                     ) {
+                        Picker("预览模式", selection: $previewMode) {
+                            ForEach(StudioBoardPreviewMode.allCases) { m in
+                                Text(m.label).tag(m)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(width: 178)
+                    } content: {
                         VStack {
                             Spacer(minLength: 0)
-                            YogoKeyboardCanvasView(
-                                mode: draftHasKeys ? .keyPainter : .liveMirror,
-                                frame: displayFrame,
-                                showsStatusLine: true,
-                                statusOverride: draftHasKeys ? nil : "整机实时预览（开启背光通道后可直接涂色）",
-                                onTapKey: { keyIndex in
-                                    guard draftHasKeys else { return }
-                                    applyTool(toKey: keyIndex)
-                                },
-                                onTapPixel: { pixelIndex in
-                                    guard draftHasPixels else { return }
-                                    applyTool(toPixel: pixelIndex)
-                                }
-                            )
+                            switch previewMode {
+                            case .schematic2D:
+                                YogoKeyboardCanvasView(
+                                    mode: draftHasKeys ? .keyPainter : .liveMirror,
+                                    frame: displayFrame,
+                                    showsStatusLine: true,
+                                    statusOverride: draftHasKeys ? nil : "整机实时预览（开启背光通道后可直接涂色）",
+                                    onTapKey: { keyIndex in
+                                        guard draftHasKeys else { return }
+                                        applyTool(toKey: keyIndex)
+                                    },
+                                    onTapPixel: { pixelIndex in
+                                        guard draftHasPixels else { return }
+                                        applyTool(toPixel: pixelIndex)
+                                    }
+                                )
+                            case .realistic:
+                                RealisticKeyboardCanvasView(
+                                    mode: .liveMirror,
+                                    frame: displayFrame,
+                                    showsStatusLine: true,
+                                    statusOverride: "建模实景预览（切回「2D 画板」可逐键精准涂色）",
+                                    onTapDotMatrix: {
+                                        previewMode = .closeUp3D
+                                    }
+                                )
+                            case .closeUp3D:
+                                DotMatrix3DCloseUpView(
+                                    pixels: displayFrame?.pixels,
+                                    height: 196,
+                                    showsHint: true
+                                )
+                            }
                             Spacer(minLength: 0)
                         }
                     }

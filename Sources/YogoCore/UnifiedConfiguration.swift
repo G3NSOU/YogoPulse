@@ -669,6 +669,18 @@ public struct DotMatrixBrightnessShortcutConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum KeyboardVisualStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case realistic
+    case schematic2D
+
+    public var label: String {
+        switch self {
+        case .realistic: "建模实景"
+        case .schematic2D: "2D 示意图"
+        }
+    }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     public var preferredTransport: YogoTransport
     public var disturbancePolicy: LightingDisturbancePolicy
@@ -687,6 +699,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var dotMatrixBrightness: Double
     public var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
     public var hasCompletedOnboarding: Bool
+    public var keyboardVisualStyle: KeyboardVisualStyle
+    public var enable3DDotMatrixCloseUp: Bool
 
     private enum CodingKeys: String, CodingKey {
         case preferredTransport
@@ -706,6 +720,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case dotMatrixBrightness
         case dotMatrixBrightnessShortcut
         case hasCompletedOnboarding
+        case keyboardVisualStyle
+        case enable3DDotMatrixCloseUp
     }
 
     public init(
@@ -725,7 +741,9 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         aiLightingStyle: AILightingStyleConfig = .default,
         dotMatrixBrightness: Double = 1.0,
         dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig = .default,
-        hasCompletedOnboarding: Bool = false
+        hasCompletedOnboarding: Bool = false,
+        keyboardVisualStyle: KeyboardVisualStyle = .realistic,
+        enable3DDotMatrixCloseUp: Bool = true
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -744,6 +762,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.dotMatrixBrightness = DotMatrixBrightness.clamp(dotMatrixBrightness)
         self.dotMatrixBrightnessShortcut = dotMatrixBrightnessShortcut
         self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.keyboardVisualStyle = keyboardVisualStyle
+        self.enable3DDotMatrixCloseUp = enable3DDotMatrixCloseUp
     }
 
     public init(from decoder: Decoder) throws {
@@ -770,6 +790,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
             forKey: .dotMatrixBrightnessShortcut
         ) ?? .default
         self.hasCompletedOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        self.keyboardVisualStyle = try container.decodeIfPresent(KeyboardVisualStyle.self, forKey: .keyboardVisualStyle) ?? .realistic
+        self.enable3DDotMatrixCloseUp = try container.decodeIfPresent(Bool.self, forKey: .enable3DDotMatrixCloseUp) ?? true
     }
 }
 

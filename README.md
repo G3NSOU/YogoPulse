@@ -2,7 +2,7 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、AI Agent 桌面信号灯与灯效工作室。**
 
-![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple)
+![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
@@ -81,7 +81,7 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 
 主窗口采用 `NavigationSplitView` 固定侧边栏布局（最小窗口 `960×640`，最大阅读宽度 `1080pt`，全面适配浅色/深色模式），包含：
 
-1. **概览（Overview）**：基于官方 VIA 物理键位（`ATK Yogo75 PRO.json`）绘制的 1:1 等比交互画布（84 键 + 6×6 点阵 + 旋钮 + 双侧键，纯内存镜像不抢 HID 锁）、通道与固件信息、活跃图层状态与快捷恢复。
+1. **概览（Overview）**：默认采用**三层正交建模实景画布**（CNC 银色外壳层 + 实时 84 键缝 RGB 叠加发光层 + 透明缝隙 PBT 键帽层，配独立旋转旋钮与 2.5D 按压反馈的黑白双侧键），一键支持切回按真机精修的 **2D 示意图**；右上角提供按需加载的 **6×6 长虹玻璃局部 3D 特写**（仅 `8,388` 面 / `261 KB` `.usdz`，基于 SceneKit 按需渲染、静态 `0.8%` CPU、关窗即释放显存）。
 2. **按键与场景（Controls & Scenes）**：直接在物理键盘画布上点选控件配置单击/双击/长按动作、学习触发键、管理前台 App 自动场景切换，以及实时展示输入监控/辅助功能双权限状态条。
 3. **灯效工作室（Lighting Studio）**：84 键 + 6×6 双画布关键帧编辑器、线性插值预览、多作品素材库 CRUD（创建、复制生成新 ID、重命名、删除并安全清理场景悬空引用）、单作品/整库 JSON 导入导出、84 键物理坐标逐行/逐键扫灯校对工具、以及 2.4G 掉帧内联提示。
 4. **AI 与小组件（AI & Widgets）**：Codex / Antigravity 任务列表、Hook 一键启用/停用/安全卸载与完整性校验、6×6 多任务看板与动效配色自定义、旋钮 AI 联动规则（长按确认默认关闭，仅前台已是目标 AI 窗口时生效）、输入法「中/A」角标模式配置。
@@ -304,7 +304,7 @@ Yogo75Driver/
 
 ### 环境要求
 
-- **macOS 14.0+**
+- **macOS 15.0+**
 - **Apple Swift 6.4+**（Xcode / Command Line Tools）
 
 ### 常用命令

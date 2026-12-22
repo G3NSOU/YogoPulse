@@ -80,6 +80,9 @@ public final class AppCoordinator {
     public private(set) var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
     public private(set) var launchAtLogin: Bool
     public private(set) var hasCompletedOnboarding: Bool
+    public private(set) var keyboardVisualStyle: KeyboardVisualStyle
+    public private(set) var enable3DDotMatrixCloseUp: Bool
+    public private(set) var rotaryAngleDegrees: Double = 0
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
     public private(set) var deviceSnapshot: YogoDeviceSnapshot?
@@ -196,6 +199,8 @@ public final class AppCoordinator {
             : 1.0
         self.launchAtLogin = defaultConfig.preferences.launchAtLogin
         self.hasCompletedOnboarding = defaultConfig.preferences.hasCompletedOnboarding
+        self.keyboardVisualStyle = defaultConfig.preferences.keyboardVisualStyle
+        self.enable3DDotMatrixCloseUp = defaultConfig.preferences.enable3DDotMatrixCloseUp
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
         self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
@@ -281,6 +286,8 @@ public final class AppCoordinator {
         lastNonZeroDotMatrixBrightness = dotMatrixBrightness > 0.01 ? dotMatrixBrightness : 1.0
         launchAtLogin = configuration.preferences.launchAtLogin
         hasCompletedOnboarding = configuration.preferences.hasCompletedOnboarding
+        keyboardVisualStyle = configuration.preferences.keyboardVisualStyle
+        enable3DDotMatrixCloseUp = configuration.preferences.enable3DDotMatrixCloseUp
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
         enableAIMonitoring = configuration.preferences.enableAIMonitoring
@@ -1000,6 +1007,20 @@ public final class AppCoordinator {
         configuration.preferences.hasCompletedOnboarding = true
         hasCompletedOnboarding = true
         persistConfiguration(context: "保存首次引导完成状态")
+    }
+
+    public func setKeyboardVisualStyle(_ style: KeyboardVisualStyle) {
+        guard keyboardVisualStyle != style || configuration.preferences.keyboardVisualStyle != style else { return }
+        configuration.preferences.keyboardVisualStyle = style
+        keyboardVisualStyle = style
+        persistConfiguration(context: "保存键盘视图风格")
+    }
+
+    public func setEnable3DDotMatrixCloseUp(_ enabled: Bool) {
+        guard enable3DDotMatrixCloseUp != enabled || configuration.preferences.enable3DDotMatrixCloseUp != enabled else { return }
+        configuration.preferences.enable3DDotMatrixCloseUp = enabled
+        enable3DDotMatrixCloseUp = enabled
+        persistConfiguration(context: "保存 3D 长虹玻璃特写开关")
     }
 
     public func setAllowKnobLongPressConfirmation(_ enabled: Bool) async {
@@ -2189,6 +2210,11 @@ public final class AppCoordinator {
                     self.recognizedGestureCount += 1
                     self.latestRecognizedGestureSummary = "\(AppCoordinator.controlLabel(recognized.control)) · \(recognized.gesture.label)（第 \(self.recognizedGestureCount) 次）"
                     self.recentTriggeredControl = recognized.control
+                    if recognized.control == .rotaryClockwise {
+                        self.rotaryAngleDegrees += 22.5
+                    } else if recognized.control == .rotaryCounterclockwise {
+                        self.rotaryAngleDegrees -= 22.5
+                    }
                     self.triggerHighlightClearTask?.cancel()
                     self.triggerHighlightClearTask = Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .seconds(1.2))

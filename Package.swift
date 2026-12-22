@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Yogo75Driver",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "YogoCore", targets: ["YogoCore"]),
         .library(name: "YogoHID", targets: ["YogoHID"]),

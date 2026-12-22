@@ -386,6 +386,12 @@ import YogoCore
 
     var completedPrefs = AppPreferences()
     completedPrefs.hasCompletedOnboarding = true
+    completedPrefs.keyboardVisualStyle = .schematic2D
+    completedPrefs.enable3DDotMatrixCloseUp = false
     let roundTripped = try decoder.decode(AppPreferences.self, from: encoder.encode(completedPrefs))
     #expect(roundTripped.hasCompletedOnboarding == true)
+    #expect(roundTripped.keyboardVisualStyle == .schematic2D)
+    #expect(roundTripped.enable3DDotMatrixCloseUp == false)
+    #expect(decodedLegacy.keyboardVisualStyle == .realistic)
+    #expect(decodedLegacy.enable3DDotMatrixCloseUp == true)
 }

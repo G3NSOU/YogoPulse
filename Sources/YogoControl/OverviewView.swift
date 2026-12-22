@@ -6,6 +6,7 @@ struct OverviewView: View {
     let coordinator: AppCoordinator
     @State private var draftBrightness: Double = 1.0
     @State private var isDraggingBrightness = false
+    @State private var show3DCloseUpPopover = false
 
     var body: some View {
         ConsolePage {
@@ -15,12 +16,32 @@ struct OverviewView: View {
                 unsupportedDeviceBanner
             }
 
-            YogoKeyboardCanvasView(
-                mode: .liveMirror,
-                frame: coordinator.engineStatus.activeCompositeFrame,
-                highlightedControl: coordinator.recentTriggeredControl,
-                triggers: coordinator.configuration.triggers
-            )
+            if coordinator.keyboardVisualStyle == .realistic {
+                RealisticKeyboardCanvasView(
+                    mode: .liveMirror,
+                    frame: coordinator.engineStatus.activeCompositeFrame,
+                    highlightedControl: coordinator.recentTriggeredControl,
+                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                    triggers: coordinator.configuration.triggers,
+                    onTapDotMatrix: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            coordinator.setEnable3DDotMatrixCloseUp(!coordinator.enable3DDotMatrixCloseUp)
+                        }
+                    }
+                )
+            } else {
+                YogoKeyboardCanvasView(
+                    mode: .liveMirror,
+                    frame: coordinator.engineStatus.activeCompositeFrame,
+                    highlightedControl: coordinator.recentTriggeredControl,
+                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                    triggers: coordinator.configuration.triggers
+                )
+            }
+
+            if coordinator.keyboardVisualStyle == .realistic && coordinator.enable3DDotMatrixCloseUp {
+                dotMatrix3DCloseUpCard
+            }
 
             dotMatrixBrightnessStrip
 
@@ -49,27 +70,105 @@ struct OverviewView: View {
     // MARK: - Top Live Telemetry Strip
 
     private var liveLayerStrip: some View {
-        FlowLayout(spacing: 8, lineSpacing: 6) {
-            StatusChip(
-                text: "点阵：\(layerDisplayName(coordinator.engineStatus.activePixelLayerID))",
-                systemImage: "square.grid.3x3.fill",
-                color: coordinator.engineStatus.activePixelLayerID != nil ? .accentColor : .secondary,
-                filled: coordinator.engineStatus.activePixelLayerID != nil
-            )
+        HStack(alignment: .center, spacing: 10) {
+            FlowLayout(spacing: 8, lineSpacing: 6) {
+                StatusChip(
+                    text: "点阵：\(layerDisplayName(coordinator.engineStatus.activePixelLayerID))",
+                    systemImage: "square.grid.3x3.fill",
+                    color: coordinator.engineStatus.activePixelLayerID != nil ? .accentColor : .secondary,
+                    filled: coordinator.engineStatus.activePixelLayerID != nil
+                )
 
-            StatusChip(
-                text: "背光：\(layerDisplayName(coordinator.engineStatus.activeKeyLayerID))",
-                systemImage: "keyboard.fill",
-                color: coordinator.engineStatus.activeKeyLayerID != nil ? .accentColor : .secondary,
-                filled: coordinator.engineStatus.activeKeyLayerID != nil
-            )
+                StatusChip(
+                    text: "背光：\(layerDisplayName(coordinator.engineStatus.activeKeyLayerID))",
+                    systemImage: "keyboard.fill",
+                    color: coordinator.engineStatus.activeKeyLayerID != nil ? .accentColor : .secondary,
+                    filled: coordinator.engineStatus.activeKeyLayerID != nil
+                )
 
-            StatusChip(
-                text: coordinator.currentAnimationFPSDescription,
-                systemImage: coordinator.selectedTransport == .wired ? "cable.connector" : "antenna.radiowaves.left.and.right",
-                color: (coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly) ? .orange : .secondary,
-                filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
-            )
+                StatusChip(
+                    text: coordinator.currentAnimationFPSDescription,
+                    systemImage: coordinator.selectedTransport == .wired ? "cable.connector" : "antenna.radiowaves.left.and.right",
+                    color: (coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly) ? .orange : .secondary,
+                    filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
+                )
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if coordinator.keyboardVisualStyle == .realistic {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            coordinator.setEnable3DDotMatrixCloseUp(!coordinator.enable3DDotMatrixCloseUp)
+                        }
+                    } label: {
+                        Label("3D 玻璃特写", systemImage: "cube.transparent")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(coordinator.enable3DDotMatrixCloseUp ? .accentColor : .secondary)
+                    .controlSize(.small)
+                    .help("展开或收起右上角 6×6 点阵屏与长虹玻璃局部 3D 特写（仅在展开时加载）")
+                }
+
+                Picker("视图", selection: Binding(
+                    get: { coordinator.keyboardVisualStyle },
+                    set: { coordinator.setKeyboardVisualStyle($0) }
+                )) {
+                    ForEach(KeyboardVisualStyle.allCases, id: \.self) { style in
+                        Text(style.label).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 152)
+            }
+        }
+    }
+
+    private var dotMatrix3DCloseUpCard: some View {
+        SectionCard("6×6 长虹玻璃局部 3D 特写", systemImage: "cube.transparent") {
+            Button("收起特写") {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    coordinator.setEnable3DDotMatrixCloseUp(false)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        } content: {
+            HStack(alignment: .center, spacing: 16) {
+                DotMatrix3DCloseUpView(
+                    pixels: coordinator.engineStatus.activeCompositeFrame?.pixels,
+                    height: 196,
+                    showsHint: true
+                )
+                .frame(maxWidth: 360)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("仅加载右上角点阵与 24 棱长虹玻璃局部模型（约 8.4K 面），关闭窗口或收起时自动释放显存。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Divider().opacity(0.3)
+
+                    InfoRow(
+                        label: "点阵亮度",
+                        value: "\(Int((coordinator.dotMatrixBrightness * 100.0).rounded()))%"
+                    )
+                    InfoRow(
+                        label: "活跃点阵图层",
+                        value: layerDisplayName(coordinator.engineStatus.activePixelLayerID)
+                    )
+                    InfoRow(
+                        label: "折射材质",
+                        value: "24 棱水平长虹磨砂玻璃"
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

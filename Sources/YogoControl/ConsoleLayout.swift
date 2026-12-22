@@ -41,35 +41,16 @@ struct ConsolePage<Content: View>: View {
             .padding(.top, 16)
             .padding(.bottom, 26)
             .frame(maxWidth: .infinity)
-            .background {
-                if #unavailable(macOS 15.0) {
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: ConsoleScrollOffsetPreferenceKey.self,
-                            value: max(0, -proxy.frame(in: .named("ConsolePageScroll")).minY)
-                        )
-                    }
-                }
-            }
         }
-        .coordinateSpace(name: "ConsolePageScroll")
         .scrollIndicators(.automatic)
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            max(0, geo.contentOffset.y + geo.contentInsets.top)
+        } action: { _, newOffset in
+            scrollDepth = newOffset
+        }
 
         if #available(macOS 26.0, *) {
-            baseScroll
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    max(0, geo.contentOffset.y + geo.contentInsets.top)
-                } action: { _, newOffset in
-                    scrollDepth = newOffset
-                }
-        } else if #available(macOS 15.0, *) {
-            baseScroll
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    max(0, geo.contentOffset.y + geo.contentInsets.top)
-                } action: { _, newOffset in
-                    scrollDepth = newOffset
-                }
+            baseScroll.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             baseScroll
         }

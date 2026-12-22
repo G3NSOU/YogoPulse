@@ -436,8 +436,40 @@ struct SettingsAndDiagnosticsView: View {
     // MARK: - 3. General System
 
     private var generalSystemCard: some View {
-        SectionCard("系统与配置文件", systemImage: "gearshape") {
+        SectionCard("系统与视图偏好", systemImage: "gearshape") {
             VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("键盘视图风格")
+                            .font(.callout)
+                        Text("概览与按键页默认采用建模实景三层贴图；灯效工作室始终默认 2D 画板以便涂色。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("键盘视图风格", selection: Binding(
+                        get: { coordinator.keyboardVisualStyle },
+                        set: { coordinator.setKeyboardVisualStyle($0) }
+                    )) {
+                        ForEach(KeyboardVisualStyle.allCases, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 170)
+                }
+
+                Toggle("在概览页显示 6×6 长虹玻璃局部 3D 特写（仅开窗加载，关窗自动释放）", isOn: Binding(
+                    get: { coordinator.enable3DDotMatrixCloseUp },
+                    set: { coordinator.setEnable3DDotMatrixCloseUp($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                Divider().opacity(0.35)
+
                 Toggle("开机自动启动 YogoPulse（SMAppService）", isOn: Binding(
                     get: { coordinator.launchAtLogin },
                     set: { newValue in Task { await coordinator.setLaunchAtLogin(newValue) } }

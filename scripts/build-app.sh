@@ -29,12 +29,16 @@ if [[ -n "$actool_bin" && -d Resources/AppIcon.xcassets ]]; then
     --enable-on-demand-resources NO \
     --development-region en \
     --target-device mac \
-    --minimum-deployment-target 14.0 \
+    --minimum-deployment-target 15.0 \
     --platform macosx \
     --output-partial-info-plist "$partial_plist" >/dev/null
   rm -f "$partial_plist"
 elif [[ -f Resources/AppIcon.icns ]]; then
   install -m 644 Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+fi
+if [[ -d Resources/KeyboardAssets ]]; then
+  rm -rf "$app/Contents/Resources/KeyboardAssets"
+  cp -R Resources/KeyboardAssets "$app/Contents/Resources/KeyboardAssets"
 fi
 plutil -lint "$app/Contents/Info.plist"
 sign_identity="${YOGO_SIGN_IDENTITY:-}"

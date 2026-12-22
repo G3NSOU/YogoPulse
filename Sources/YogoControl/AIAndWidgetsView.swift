@@ -10,6 +10,7 @@ struct AIAndWidgetsView: View {
     @State private var previewState: AITaskState = .working
     @State private var previewFocusIndex = 0
     @State private var showCustomAnimationBindings = false
+    @State private var showAIDashboard3D = false
 
     var body: some View {
         ConsolePage {
@@ -41,8 +42,29 @@ struct AIAndWidgetsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 6) {
-                        DotMatrixPreview(pixels: dashboardPixels, cellSize: 14, spacing: 3.5)
-                        legendRow
+                        if showAIDashboard3D {
+                            DotMatrix3DCloseUpView(
+                                pixels: dashboardPixels,
+                                height: 118,
+                                showsHint: false
+                            )
+                            .frame(width: 118)
+                        } else {
+                            DotMatrixPreview(pixels: dashboardPixels, cellSize: 14, spacing: 3.5)
+                        }
+                        HStack(spacing: 6) {
+                            legendRow
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showAIDashboard3D.toggle()
+                            }
+                        } label: {
+                            Label(showAIDashboard3D ? "切回 2D 点阵" : "3D 玻璃预览", systemImage: showAIDashboard3D ? "square.grid.3x3" : "cube.transparent")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
