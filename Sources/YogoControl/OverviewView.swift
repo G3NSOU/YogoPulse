@@ -6,7 +6,6 @@ struct OverviewView: View {
     let coordinator: AppCoordinator
     @State private var draftBrightness: Double = 1.0
     @State private var isDraggingBrightness = false
-    @State private var show3DCloseUpPopover = false
 
     var body: some View {
         ConsolePage {
@@ -40,7 +39,7 @@ struct OverviewView: View {
             }
 
             if coordinator.keyboardVisualStyle == .realistic && coordinator.enable3DDotMatrixCloseUp {
-                dotMatrix3DCloseUpCard
+                flutedGlassCloseUpCard
             }
 
             dotMatrixBrightnessStrip
@@ -96,40 +95,39 @@ struct OverviewView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 10) {
                 if coordinator.keyboardVisualStyle == .realistic {
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             coordinator.setEnable3DDotMatrixCloseUp(!coordinator.enable3DDotMatrixCloseUp)
                         }
                     } label: {
-                        Label("3D 玻璃特写", systemImage: "cube.transparent")
+                        Label("长虹玻璃特写", systemImage: "rectangle.split.3x1")
                             .font(.caption.weight(.medium))
                     }
                     .buttonStyle(.bordered)
                     .tint(coordinator.enable3DDotMatrixCloseUp ? .accentColor : .secondary)
                     .controlSize(.small)
-                    .help("展开或收起右上角 6×6 点阵屏与长虹玻璃局部 3D 特写（仅在展开时加载）")
+                    .help("展开或收起右上角 6×6 点阵屏正交长虹玻璃折射特写")
                 }
 
-                Picker("视图", selection: Binding(
-                    get: { coordinator.keyboardVisualStyle },
-                    set: { coordinator.setKeyboardVisualStyle($0) }
-                )) {
-                    ForEach(KeyboardVisualStyle.allCases, id: \.self) { style in
-                        Text(style.label).tag(style)
+                Toggle("实景键盘", isOn: Binding(
+                    get: { coordinator.keyboardVisualStyle == .realistic },
+                    set: { enabled in
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                ))
+                .toggleStyle(.switch)
                 .controlSize(.small)
-                .frame(width: 152)
+                .help("全局开关：开启后各页面显示实景键盘与长虹玻璃效果；关闭后所有页面统一显示 2D 示意图")
             }
         }
     }
 
-    private var dotMatrix3DCloseUpCard: some View {
-        SectionCard("6×6 长虹玻璃局部 3D 特写", systemImage: "cube.transparent") {
+    private var flutedGlassCloseUpCard: some View {
+        SectionCard("6×6 长虹玻璃特写", systemImage: "rectangle.split.3x1") {
             Button("收起特写") {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     coordinator.setEnable3DDotMatrixCloseUp(false)
@@ -138,16 +136,15 @@ struct OverviewView: View {
             .buttonStyle(.bordered)
             .controlSize(.mini)
         } content: {
-            HStack(alignment: .center, spacing: 16) {
-                DotMatrix3DCloseUpView(
+            HStack(alignment: .center, spacing: 18) {
+                FlutedGlassDotMatrixView(
                     pixels: coordinator.engineStatus.activeCompositeFrame?.pixels,
-                    height: 196,
-                    showsHint: true
+                    size: 196,
+                    showsHint: false
                 )
-                .frame(maxWidth: 360)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("仅加载右上角点阵与 24 棱长虹玻璃局部模型（约 8.4K 面），关闭窗口或收起时自动释放显存。")
+                    Text("采用固定正交视角，以原生 Metal 物理折射着色器叠加 Cycles 阳极银框与 4 颗黑螺丝，还原 24 棱水平长虹玻璃的折射光晕与深邃暗槽；鼠标悬停可预览棱面流光，收起或关窗自动释放资源。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -163,8 +160,8 @@ struct OverviewView: View {
                         value: layerDisplayName(coordinator.engineStatus.activePixelLayerID)
                     )
                     InfoRow(
-                        label: "折射材质",
-                        value: "24 棱水平长虹磨砂玻璃"
+                        label: "光学折射",
+                        value: "24 棱水平长虹磨砂玻璃（正交）"
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

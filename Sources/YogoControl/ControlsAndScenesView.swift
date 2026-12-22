@@ -63,7 +63,6 @@ struct ControlsAndScenesView: View {
                     highlightedControl: coordinator.recentTriggeredControl,
                     rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
                     triggers: coordinator.configuration.triggers,
-                    maxBoardWidth: 780,
                     onSelectControl: { control in
                         selectedControl = control
                     }
@@ -76,7 +75,6 @@ struct ControlsAndScenesView: View {
                     highlightedControl: coordinator.recentTriggeredControl,
                     rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
                     triggers: coordinator.configuration.triggers,
-                    maxBoardWidth: 780,
                     onSelectControl: { control in
                         selectedControl = control
                     }
@@ -109,57 +107,51 @@ struct ControlsAndScenesView: View {
         }
     }
 
-    // MARK: - Dual Permission & Listener Health Strip
+    // MARK: - Dual Permission & Listener Health Strip (Aligned with OverviewView.liveLayerStrip)
 
     private var permissionsBanner: some View {
         let dualOK = coordinator.isInputMonitoringAuthorized && coordinator.isAccessibilityAuthorized
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                permissionStatusSummary(dualOK: dualOK)
-                Spacer(minLength: 8)
-                permissionTrailingControls(dualOK: dualOK)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                permissionStatusSummary(dualOK: dualOK)
-                permissionTrailingControls(dualOK: dualOK)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .liquidGlassCard(cornerRadius: 12, tint: dualOK ? .green : .orange)
-    }
-
-    @ViewBuilder
-    private func permissionStatusSummary(dualOK: Bool) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: dualOK ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(dualOK ? Color.green : Color.orange)
-
-            if dualOK {
-                Text("输入监控与辅助功能已就绪")
-                    .font(.subheadline.weight(.medium))
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("需要系统权限以启用按键动作与小键盘字符拦截")
-                        .font(.subheadline.weight(.medium))
-                    HStack(spacing: 12) {
-                        Text("输入监控：\(coordinator.isInputMonitoringAuthorized ? "已授权" : "未授权")")
-                            .font(.caption)
-                            .foregroundStyle(coordinator.isInputMonitoringAuthorized ? .green : .orange)
-                        Text("辅助功能：\(coordinator.isAccessibilityAuthorized ? "已授权" : "未授权")")
-                            .font(.caption)
-                            .foregroundStyle(coordinator.isAccessibilityAuthorized ? .green : .orange)
-                    }
+        return HStack(alignment: .center, spacing: 10) {
+            FlowLayout(spacing: 8, lineSpacing: 6) {
+                if dualOK {
+                    StatusChip(
+                        text: "双权限已就绪",
+                        systemImage: "checkmark.shield.fill",
+                        color: .green,
+                        filled: true
+                    )
+                    StatusChip(
+                        text: coordinator.isInputListenerRunning ? "后台监听运行中" : "后台监听已暂停",
+                        systemImage: "waveform.path",
+                        color: coordinator.isInputListenerRunning ? .accentColor : .secondary,
+                        filled: coordinator.isInputListenerRunning
+                    )
+                } else {
+                    StatusChip(
+                        text: "输入监控：\(coordinator.isInputMonitoringAuthorized ? "已授权" : "未授权")",
+                        systemImage: coordinator.isInputMonitoringAuthorized ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
+                        color: coordinator.isInputMonitoringAuthorized ? .green : .orange,
+                        filled: true
+                    )
+                    StatusChip(
+                        text: "辅助功能：\(coordinator.isAccessibilityAuthorized ? "已授权" : "未授权")",
+                        systemImage: coordinator.isAccessibilityAuthorized ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
+                        color: coordinator.isAccessibilityAuthorized ? .green : .orange,
+                        filled: true
+                    )
                 }
             }
+
+            Spacer(minLength: 8)
+
+            permissionTrailingControls(dualOK: dualOK)
         }
     }
 
     @ViewBuilder
     private func permissionTrailingControls(dualOK: Bool) -> some View {
         if dualOK {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Toggle("后台监听", isOn: inputActionsBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -168,7 +160,7 @@ struct ControlsAndScenesView: View {
                     .controlSize(.small)
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if !coordinator.isInputMonitoringAuthorized {
                     Button("授权输入监控") { coordinator.openInputMonitoringSettings() }
                         .buttonStyle(.borderedProminent)

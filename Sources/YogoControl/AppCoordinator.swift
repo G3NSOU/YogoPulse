@@ -1013,14 +1013,14 @@ public final class AppCoordinator {
         guard keyboardVisualStyle != style || configuration.preferences.keyboardVisualStyle != style else { return }
         configuration.preferences.keyboardVisualStyle = style
         keyboardVisualStyle = style
-        persistConfiguration(context: "保存键盘视图风格")
+        persistConfiguration(context: "保存全局实景键盘设置")
     }
 
     public func setEnable3DDotMatrixCloseUp(_ enabled: Bool) {
         guard enable3DDotMatrixCloseUp != enabled || configuration.preferences.enable3DDotMatrixCloseUp != enabled else { return }
         configuration.preferences.enable3DDotMatrixCloseUp = enabled
         enable3DDotMatrixCloseUp = enabled
-        persistConfiguration(context: "保存 3D 长虹玻璃特写开关")
+        persistConfiguration(context: "保存长虹玻璃特写开关")
     }
 
     public func setAllowKnobLongPressConfirmation(_ enabled: Bool) async {

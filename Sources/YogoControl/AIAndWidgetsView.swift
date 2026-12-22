@@ -10,7 +10,7 @@ struct AIAndWidgetsView: View {
     @State private var previewState: AITaskState = .working
     @State private var previewFocusIndex = 0
     @State private var showCustomAnimationBindings = false
-    @State private var showAIDashboard3D = false
+    @State private var showAIDashboardGlass = false
 
     var body: some View {
         ConsolePage {
@@ -42,29 +42,33 @@ struct AIAndWidgetsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 6) {
-                        if showAIDashboard3D {
-                            DotMatrix3DCloseUpView(
+                        if coordinator.keyboardVisualStyle == .realistic && showAIDashboardGlass {
+                            FlutedGlassDotMatrixView(
                                 pixels: dashboardPixels,
-                                height: 118,
+                                size: 118,
                                 showsHint: false
                             )
-                            .frame(width: 118)
                         } else {
                             DotMatrixPreview(pixels: dashboardPixels, cellSize: 14, spacing: 3.5)
                         }
                         HStack(spacing: 6) {
                             legendRow
                         }
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                showAIDashboard3D.toggle()
-                            }
-                        } label: {
-                            Label(showAIDashboard3D ? "切回 2D 点阵" : "3D 玻璃预览", systemImage: showAIDashboard3D ? "square.grid.3x3" : "cube.transparent")
+                        if coordinator.keyboardVisualStyle == .realistic {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showAIDashboardGlass.toggle()
+                                }
+                            } label: {
+                                Label(
+                                    showAIDashboardGlass ? "切回 2D 点阵" : "长虹玻璃预览",
+                                    systemImage: showAIDashboardGlass ? "square.grid.3x3" : "rectangle.split.3x1"
+                                )
                                 .font(.system(size: 10, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

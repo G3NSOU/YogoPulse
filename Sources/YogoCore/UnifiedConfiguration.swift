@@ -675,7 +675,7 @@ public enum KeyboardVisualStyle: String, CaseIterable, Codable, Hashable, Sendab
 
     public var label: String {
         switch self {
-        case .realistic: "建模实景"
+        case .realistic: "实景键盘"
         case .schematic2D: "2D 示意图"
         }
     }

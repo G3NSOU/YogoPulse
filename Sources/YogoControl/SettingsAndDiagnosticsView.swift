@@ -440,33 +440,31 @@ struct SettingsAndDiagnosticsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("键盘视图风格")
+                        Text("全局实景键盘")
                             .font(.callout)
-                        Text("概览与按键页默认采用建模实景三层贴图；灯效工作室始终默认 2D 画板以便涂色。")
+                        Text("开启后各页面默认显示实景键盘与长虹玻璃折射效果；关闭后所有页面统一显示 2D 示意图。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
-                    Picker("键盘视图风格", selection: Binding(
-                        get: { coordinator.keyboardVisualStyle },
-                        set: { coordinator.setKeyboardVisualStyle($0) }
-                    )) {
-                        ForEach(KeyboardVisualStyle.allCases, id: \.self) { style in
-                            Text(style.label).tag(style)
+                    Toggle("实景键盘", isOn: Binding(
+                        get: { coordinator.keyboardVisualStyle == .realistic },
+                        set: { enabled in
+                            coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
                         }
-                    }
-                    .pickerStyle(.segmented)
+                    ))
+                    .toggleStyle(.switch)
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 170)
                 }
 
-                Toggle("在概览页显示 6×6 长虹玻璃局部 3D 特写（仅开窗加载，关窗自动释放）", isOn: Binding(
+                Toggle("在概览页展开 6×6 长虹玻璃特写（仅开启实景键盘时生效，关窗自动释放）", isOn: Binding(
                     get: { coordinator.enable3DDotMatrixCloseUp },
                     set: { coordinator.setEnable3DDotMatrixCloseUp($0) }
                 ))
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .disabled(coordinator.keyboardVisualStyle != .realistic)
 
                 Divider().opacity(0.35)
 

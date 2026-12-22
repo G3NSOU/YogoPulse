@@ -70,22 +70,8 @@ struct LightingStudioView: View {
     // Hardware scanner drawer
     @State private var showScannerDrawer = false
     @State private var scannerKeyIndex = 0
-    @State private var previewMode: StudioBoardPreviewMode = .schematic2D
-
-    private enum StudioBoardPreviewMode: String, CaseIterable, Identifiable {
-        case schematic2D
-        case realistic
-        case closeUp3D
-
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .schematic2D: "2D 画板"
-            case .realistic: "实景预览"
-            case .closeUp3D: "3D 玻璃"
-            }
-        }
-    }
+    @State private var showPixelFlutedGlass = false
+    @State private var previewRealisticWhilePainting = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -129,6 +115,12 @@ struct LightingStudioView: View {
         }
         .onDisappear {
             stopLocalPlayback()
+        }
+        .onChange(of: coordinator.keyboardVisualStyle) { _, style in
+            if style == .schematic2D {
+                showPixelFlutedGlass = false
+                previewRealisticWhilePainting = false
+            }
         }
     }
 
@@ -555,63 +547,105 @@ struct LightingStudioView: View {
 
     private var dualCanvasStage: some View {
         let displayFrame = currentDisplayFrame
+        let isGlobalRealistic = (coordinator.keyboardVisualStyle == .realistic)
+        let showingGlassInPixelCard = isGlobalRealistic && showPixelFlutedGlass
+        let showingRealisticBoard = isGlobalRealistic && (!draftHasKeys || previewRealisticWhilePainting)
 
         return VStack(alignment: .leading, spacing: 12) {
             if draftHasPixels {
                 AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
-                    // Dedicated large 6×6 pixel painter so every LED dot is easy to paint.
-                    SectionCard("6×6 点阵像素画板", systemImage: "square.grid.3x3") {
-                        StatusChip(text: activeTool.label, color: .accentColor, filled: true)
+                    // Dedicated 6×6 pixel painter + in-place orthographic fluted-glass preview toggle.
+                    SectionCard(
+                        showingGlassInPixelCard ? "6×6 长虹玻璃预览" : "6×6 点阵像素画板",
+                        systemImage: showingGlassInPixelCard ? "rectangle.split.3x1" : "square.grid.3x3"
+                    ) {
+                        HStack(spacing: 6) {
+                            if !showingGlassInPixelCard {
+                                StatusChip(text: activeTool.label, color: .accentColor, filled: true)
+                            }
+                            if isGlobalRealistic {
+                                Picker("点阵显示", selection: $showPixelFlutedGlass) {
+                                    Text("画板").tag(false)
+                                    Text("长虹玻璃").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                                .frame(width: 118)
+                            }
+                        }
                     } content: {
                         HStack {
                             Spacer(minLength: 0)
-                            DotMatrix6x6View(
-                                pixels: displayFrame?.pixels,
-                                cellSize: 24,
-                                spacing: 5,
-                                interactive: true,
-                                onTapPixel: { idx in
-                                    applyTool(toPixel: idx)
-                                }
-                            )
-                            .padding(12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(YogoBoardPalette.screenBezel)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-                                    )
-                            )
+                            if showingGlassInPixelCard {
+                                FlutedGlassDotMatrixView(
+                                    pixels: displayFrame?.pixels,
+                                    size: 196,
+                                    showsHint: false
+                                )
+                            } else {
+                                DotMatrix6x6View(
+                                    pixels: displayFrame?.pixels,
+                                    cellSize: 24,
+                                    spacing: 5,
+                                    interactive: true,
+                                    onTapPixel: { idx in
+                                        applyTool(toPixel: idx)
+                                    }
+                                )
+                                .padding(12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(YogoBoardPalette.screenBezel)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                        )
+                                )
+                            }
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 4)
                     }
 
-                    // Full board preview (defaults to refined 2D schematic for key painting; optional realistic / 3D glass preview).
+                    // Full-board preview strictly honoring the global realistic/2D switch.
                     SectionCard(
-                        draftHasKeys && previewMode == .schematic2D ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
-                        systemImage: previewMode == .closeUp3D ? "cube.transparent" : "keyboard"
+                        draftHasKeys && !showingRealisticBoard ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
+                        systemImage: "keyboard"
                     ) {
-                        Picker("预览模式", selection: $previewMode) {
-                            ForEach(StudioBoardPreviewMode.allCases) { m in
-                                Text(m.label).tag(m)
+                        if isGlobalRealistic && draftHasKeys {
+                            Picker("整机预览", selection: $previewRealisticWhilePainting) {
+                                Text("2D 涂色").tag(false)
+                                Text("实景键盘").tag(true)
                             }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                            .frame(width: 132)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.mini)
-                        .frame(width: 178)
                     } content: {
                         VStack {
                             Spacer(minLength: 0)
-                            switch previewMode {
-                            case .schematic2D:
+                            if showingRealisticBoard {
+                                RealisticKeyboardCanvasView(
+                                    mode: .liveMirror,
+                                    frame: displayFrame,
+                                    showsStatusLine: true,
+                                    statusOverride: draftHasKeys
+                                        ? "实景键盘预览（切回「2D 涂色」可逐键精准涂色）"
+                                        : "实景键盘整机预览（开启背光通道后可逐键涂色）",
+                                    onTapDotMatrix: {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            showPixelFlutedGlass.toggle()
+                                        }
+                                    }
+                                )
+                            } else {
                                 YogoKeyboardCanvasView(
                                     mode: draftHasKeys ? .keyPainter : .liveMirror,
                                     frame: displayFrame,
                                     showsStatusLine: true,
-                                    statusOverride: draftHasKeys ? nil : "整机实时预览（开启背光通道后可直接涂色）",
+                                    statusOverride: draftHasKeys ? nil : "2D 整机实时预览（开启背光通道后可直接涂色）",
                                     onTapKey: { keyIndex in
                                         guard draftHasKeys else { return }
                                         applyTool(toKey: keyIndex)
@@ -621,37 +655,46 @@ struct LightingStudioView: View {
                                         applyTool(toPixel: pixelIndex)
                                     }
                                 )
-                            case .realistic:
-                                RealisticKeyboardCanvasView(
-                                    mode: .liveMirror,
-                                    frame: displayFrame,
-                                    showsStatusLine: true,
-                                    statusOverride: "建模实景预览（切回「2D 画板」可逐键精准涂色）",
-                                    onTapDotMatrix: {
-                                        previewMode = .closeUp3D
-                                    }
-                                )
-                            case .closeUp3D:
-                                DotMatrix3DCloseUpView(
-                                    pixels: displayFrame?.pixels,
-                                    height: 196,
-                                    showsHint: true
-                                )
                             }
                             Spacer(minLength: 0)
                         }
                     }
                 }
             } else {
-                // Backlight-only work: give the 84-key board full width.
-                YogoKeyboardCanvasView(
-                    mode: .keyPainter,
-                    frame: displayFrame,
-                    onTapKey: { keyIndex in
-                        guard draftHasKeys else { return }
-                        applyTool(toKey: keyIndex)
+                // Backlight-only work: give the 84-key board full width while honoring global realistic switch.
+                SectionCard(
+                    showingRealisticBoard ? "实景键盘背光预览" : "84 键背光画板（点击或拖动涂色）",
+                    systemImage: "keyboard"
+                ) {
+                    if isGlobalRealistic {
+                        Picker("整机预览", selection: $previewRealisticWhilePainting) {
+                            Text("2D 涂色").tag(false)
+                            Text("实景键盘").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(width: 132)
                     }
-                )
+                } content: {
+                    if showingRealisticBoard {
+                        RealisticKeyboardCanvasView(
+                            mode: .liveMirror,
+                            frame: displayFrame,
+                            showsStatusLine: true,
+                            statusOverride: "实景键盘预览（切回「2D 涂色」可逐键精准涂色）"
+                        )
+                    } else {
+                        YogoKeyboardCanvasView(
+                            mode: .keyPainter,
+                            frame: displayFrame,
+                            onTapKey: { keyIndex in
+                                guard draftHasKeys else { return }
+                                applyTool(toKey: keyIndex)
+                            }
+                        )
+                    }
+                }
             }
         }
     }

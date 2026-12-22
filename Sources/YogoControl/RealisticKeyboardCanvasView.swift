@@ -33,6 +33,8 @@ struct KeyboardLayoutManifest: Codable, Equatable, Sendable {
     let sideUpperOverlay: KeyboardNormalizedRect
     let sideLower: KeyboardNormalizedRect
     let sideLowerOverlay: KeyboardNormalizedRect
+    let closeUpGlassRect: KeyboardNormalizedRect?
+    let closeUpCavityRect: KeyboardNormalizedRect?
 
     var aspectRatio: CGFloat {
         guard imageHeight > 0 else { return CGFloat(2000.0 / 760.0) }
@@ -59,6 +61,8 @@ final class KeyboardAssetStore {
     private var cachedManifest: KeyboardLayoutManifest?
     private var darkTextures: KeyboardTextureSet?
     private var lightTextures: KeyboardTextureSet?
+    private var darkCloseUpBezel: NSImage?
+    private var lightCloseUpBezel: NSImage?
 
     private init() {}
 
@@ -76,12 +80,6 @@ final class KeyboardAssetStore {
         return nil
     }
 
-    static func closeUpUSDZURL() -> URL? {
-        guard let dir = assetsDirectoryURL() else { return nil }
-        let url = dir.appendingPathComponent("dotmatrix-closeup.usdz")
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
-    }
-
     func retain() {
         activeRetainers += 1
     }
@@ -91,7 +89,25 @@ final class KeyboardAssetStore {
         if activeRetainers == 0 {
             darkTextures = nil
             lightTextures = nil
+            darkCloseUpBezel = nil
+            lightCloseUpBezel = nil
         }
+    }
+
+    func closeUpBezel(for colorScheme: ColorScheme) -> NSImage? {
+        if colorScheme == .dark, let darkCloseUpBezel { return darkCloseUpBezel }
+        if colorScheme == .light, let lightCloseUpBezel { return lightCloseUpBezel }
+        guard let dir = Self.assetsDirectoryURL() else { return nil }
+        let suffix = colorScheme == .dark ? "dark" : "light"
+        guard let img = NSImage(contentsOf: dir.appendingPathComponent("closeup-bezel-\(suffix).png")) else {
+            return nil
+        }
+        if colorScheme == .dark {
+            darkCloseUpBezel = img
+        } else {
+            lightCloseUpBezel = img
+        }
+        return img
     }
 
     func manifest() -> KeyboardLayoutManifest? {
@@ -275,7 +291,7 @@ struct RealisticKeyboardCanvasView: View {
                     .interpolation(.high)
                     .frame(width: glassRect.width, height: glassRect.height)
                     .position(x: glassRect.midX, y: glassRect.midY)
-                    .opacity(colorScheme == .dark ? 0.56 : 0.62)
+                    .opacity(colorScheme == .dark ? 0.36 : 0.48)
                     .allowsHitTesting(false)
 
                 // Additive horizontal refraction sheen through the 24 reeds so lit LEDs bloom authentically.
@@ -413,6 +429,14 @@ struct RealisticKeyboardCanvasView: View {
     private func drawDotMatrixUnderGlass(pixels: [YogoCore.RGBColor]?, manifest: KeyboardLayoutManifest, in ctx: inout GraphicsContext, size: CGSize) {
         let glassRect = manifest.dotMatrixGlass.cgRect(in: size)
         ctx.clip(to: Path(roundedRect: glassRect.insetBy(dx: 1, dy: 1), cornerRadius: max(4, glassRect.width * 0.08), style: .continuous))
+
+        // Deep dark recessed cavity backing so the full-board mini dot-matrix matches the close-up fluted glass contrast.
+        let cavityInset = glassRect.width * 0.155
+        let cavityRect = glassRect.insetBy(dx: cavityInset, dy: cavityInset)
+        ctx.fill(
+            Path(roundedRect: cavityRect, cornerRadius: max(2, cavityRect.width * 0.06), style: .continuous),
+            with: .color(Color(white: colorScheme == .dark ? 0.08 : 0.16).opacity(colorScheme == .dark ? 0.72 : 0.56))
+        )
 
         // Horizontal fluted-glass refraction streaks (light stretches horizontally along the 24 reeds).
         var reedGlow = ctx
@@ -589,7 +613,7 @@ struct RealisticKeyboardCanvasView: View {
     private var statusSymbol: String {
         switch hovered {
         case .key: "keyboard"
-        case .pixel: "cube.transparent"
+        case .pixel: "rectangle.split.3x1"
         case .control: "dial.medium"
         case nil: "camera.metering.matrix"
         }
@@ -602,7 +626,7 @@ struct RealisticKeyboardCanvasView: View {
             return "\(pos?.label ?? "?") · LED #\(index) · 矩阵 R\(pos?.row ?? 0) C\(pos?.column ?? 0)"
         case .pixel:
             return onTapDotMatrix != nil
-                ? "6×6 长虹玻璃点阵屏 · 点击打开 3D 折射特写"
+                ? "6×6 长虹玻璃点阵屏 · 点击展开正交折射特写"
                 : "6×6 长虹玻璃点阵屏（实时只读镜像）"
         case .control(let control):
             let hint = triggers.first(where: { $0.control == control })?.trigger.label
@@ -611,7 +635,7 @@ struct RealisticKeyboardCanvasView: View {
             if let statusOverride { return statusOverride }
             return mode == .controlPicker
                 ? "点击旋钮、旋钮上方的 ↺ / ↻ 或黑白双侧键选择要配置的控件"
-                : "建模实景镜像（三层贴图合成 · 点阵屏可点击查看 3D 长虹玻璃特写）"
+                : "实景键盘镜像（三层贴图合成 · 点阵屏可点击展开长虹玻璃特写）"
         }
     }
 }

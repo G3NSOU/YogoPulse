@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Export layered orthographic PNGs, layout-manifest.json, and low-poly 3D
-fluted-glass dot-matrix close-up (.usdz) from YOGO75_Pro_Silver_V3.blend.
+"""Export layered orthographic PNGs, layout-manifest.json, and orthographic
+close-up CNC bezel + 4-bolt overlay PNGs from YOGO75_Pro_Silver_V3.blend.
 
 Read-only with respect to the source .blend file.
 """
@@ -11,7 +11,6 @@ import os
 import re
 import sys
 
-import bmesh
 import bpy
 import mathutils
 
@@ -325,176 +324,123 @@ def collect_manifest_and_groups():
     return manifest, groups, borders
 
 
-def export_closeup_usdz(out_path):
-    """Build an ultra-lightweight (~5k-7k tris) standalone USDZ containing ONLY
-    the top-right 6×6 dot-matrix + 24-reed fluted glass + 4 bolts + corner bezel."""
-    bpy.ops.wm.open_mainfile(filepath=SOURCE_BLEND)
+CLOSEUP_RES = 640
+CLOSEUP_ORTHO_SCALE = 36.2
 
-    glass_src = bpy.data.objects["Fluted glass • 24 horizontal reeds"]
-    glass_bbox = world_bbox(glass_src)
+
+def export_closeup_bezel(out_dir):
+    """Render fixed orthographic top-down close-up PNGs (dark & light) of ONLY
+    the CNC anodized silver surround + 4 matte-black hex socket bolts around the
+    32.4mm fluted glass cutout (punched cleanly via Cycles Holdout shader).
+
+    Returns (closeUpGlassRect, closeUpCavityRect) in normalized top-left coordinates.
+    """
+    bpy.ops.wm.open_mainfile(filepath=SOURCE_BLEND)
+    scene = bpy.context.scene
+    setup_cycles(scene, samples=64)
+    scene.render.resolution_x = CLOSEUP_RES
+    scene.render.resolution_y = CLOSEUP_RES
+    scene.render.use_border = False
+    scene.render.use_crop_to_border = False
+
+    glass_obj = bpy.data.objects["Fluted glass • 24 horizontal reeds"]
+    substrate_obj = bpy.data.objects["Pixel substrate"]
+    glass_bbox = world_bbox(glass_obj)
+    sub_bbox = world_bbox(substrate_obj)
+
     cx = (glass_bbox[0] + glass_bbox[1]) * 0.5
     cy = (glass_bbox[2] + glass_bbox[3]) * 0.5
-    cz = glass_bbox[4]  # bottom of fluted glass (~13.63 mm)
+
+    cam_data = bpy.data.cameras.new("CloseUpOrthoCam")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = CLOSEUP_ORTHO_SCALE
+    cam_data.clip_start = 1.0
+    cam_data.clip_end = 1000.0
+    cam_obj = bpy.data.objects.new("CloseUpOrthoCam", cam_data)
+    cam_obj.location = (cx, cy, 400.0)
+    cam_obj.rotation_euler = (0.0, 0.0, 0.0)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    def closeup_norm_rect(bbox):
+        x0 = (bbox[0] - cx) / CLOSEUP_ORTHO_SCALE + 0.5
+        x1 = (bbox[1] - cx) / CLOSEUP_ORTHO_SCALE + 0.5
+        y0 = 0.5 - (bbox[3] - cy) / CLOSEUP_ORTHO_SCALE
+        y1 = 0.5 - (bbox[2] - cy) / CLOSEUP_ORTHO_SCALE
+        return {
+            "x": round(x0, 6),
+            "y": round(y0, 6),
+            "width": round(x1 - x0, 6),
+            "height": round(y1 - y0, 6),
+        }
+
+    glass_rect = closeup_norm_rect(glass_bbox)
+    cavity_rect = closeup_norm_rect(sub_bbox)
+
+    # Replace fluted glass material with pure Cycles Holdout so the exact
+    # rounded-square glass aperture becomes crisp anti-aliased alpha=0 while
+    # still casting natural contact AO onto the surrounding CNC silver housing.
+    holdout_mat = bpy.data.materials.new("CloseUpGlassHoldout")
+    holdout_mat.use_nodes = True
+    nt = holdout_mat.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    hold_node = nt.nodes.new("ShaderNodeHoldout")
+    nt.links.new(hold_node.outputs["Holdout"], out_node.inputs["Surface"])
+
+    glass_obj.data.materials.clear()
+    glass_obj.data.materials.append(holdout_mat)
+    # Slightly recess the Holdout plate downward (-0.45mm) so all 4 matte-black
+    # hex bolts + inner hex recesses sit completely proud on top of alpha=0.
+    glass_obj.location.z -= 0.45
 
     pixel_col = bpy.data.collections["03   /   Pixel • 6 × 6"]
-    keep_names = set()
-    led_centers = {}
-    for row in range(1, 7):
-        for col in range(1, 7):
-            idx = (row - 1) * 6 + (col - 1)
-            o = bpy.data.objects[f"LED {row}.{col}"]
-            b = world_bbox(o)
-            led_centers[idx] = (
-                (b[0] + b[1]) * 0.5,
-                (b[2] + b[3]) * 0.5,
-                (b[4] + b[5]) * 0.5,
-                b[1] - b[0],
-                b[3] - b[2],
-                max(0.4, b[5] - b[4]),
-            )
+    bolt_names = {
+        o.name
+        for o in pixel_col.objects
+        if o.type == "MESH" and (o.name.startswith("Socket") or o.name.startswith("Bolt"))
+    }
+    visible_set = {"CNC Unibody", glass_obj.name} | bolt_names
+    set_render_visibility(visible_set)
 
-    for o in pixel_col.objects:
-        if o.type == "MESH" and not o.name.startswith("LED "):
-            keep_names.add(o.name)
+    base_energies = {
+        o.name: o.data.energy for o in bpy.data.objects if o.type == "LIGHT"
+    }
 
-    # Delete every unrelated object so the USDZ contains zero off-screen geometry
-    for o in list(bpy.data.objects):
-        if o.name not in keep_names:
-            bpy.data.objects.remove(o, do_unlink=True)
+    for mode in ("dark", "light"):
+        configure_lighting(base_energies, mode)
+        if mode == "dark":
+            rim = bpy.data.objects.get("Rim")
+            if rim and rim.type == "LIGHT":
+                rim.data.energy = base_energies.get("Rim", rim.data.energy) * 0.95
+        render_to(scene, os.path.join(out_dir, f"closeup-bezel-{mode}.png"))
 
-    # Clear parents while keeping world transforms, then center & scale mm -> meters
-    scale = 0.001  # 1 mm -> 0.001 m (~32.4 mm glass -> 3.24 cm in RealityKit)
-    root = bpy.data.objects.new("YogoDotMatrixRoot", None)
-    bpy.context.scene.collection.objects.link(root)
-
-    for o in list(bpy.data.objects):
-        if o == root or o.type != "MESH":
-            continue
-        mw = o.matrix_world.copy()
-        o.parent = None
-        o.matrix_world = mw
-        # Apply transform into mesh vertices centered around (cx, cy, cz) and scaled to meters
-        mesh = o.data.copy()
-        o.data = mesh
-        for v in mesh.vertices:
-            wp = mw @ v.co
-            v.co = mathutils.Vector(((wp.x - cx) * scale, (wp.y - cy) * scale, (wp.z - cz) * scale))
-        o.matrix_world = mathutils.Matrix.Identity(4)
-        mesh.update()
-        o.parent = root
-
-        # Lightly simplify heavy screws/standoffs/fluted glass while keeping reeds crisp
-        if o.name.startswith("Bolt") or o.name.startswith("Standoff") or o.name.startswith("Socket"):
-            if len(mesh.polygons) > 120:
-                mod = o.modifiers.new("DecimateLite", "DECIMATE")
-                mod.ratio = 0.20
-                bpy.context.view_layer.objects.active = o
-                bpy.ops.object.modifier_apply(modifier=mod.name)
-
-    # Rename fluted glass cleanly so Swift code can locate it deterministically
-    glass_obj = bpy.data.objects["Fluted glass • 24 horizontal reeds"]
-    glass_obj.name = "FlutedGlass"
-    if glass_obj.data.materials:
-        glass_obj.data.materials[0].name = "FlutedGlassMat"
-
-    # Build sleek anodized silver corner bezel tile around the dot-matrix recess (~40x40x3.2 mm)
-    bezel_mesh = bpy.data.meshes.new("SilverBezelTile")
-    bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    for v in bm.verts:
-        v.co.x *= 39.2 * scale
-        v.co.y *= 39.2 * scale
-        v.co.z = (v.co.z * 3.0 - 2.95) * scale  # sits right under Pixel substrate (-1.6mm)
-    bmesh.ops.bevel(
-        bm,
-        geom=list(bm.edges),
-        offset=1.4 * scale,
-        segments=3,
-        affect="EDGES",
-        clamp_overlap=True,
-    )
-    bm.to_mesh(bezel_mesh)
-    bm.free()
-    bezel_obj = bpy.data.objects.new("SilverBezel", bezel_mesh)
-    bpy.context.scene.collection.objects.link(bezel_obj)
-    bezel_obj.parent = root
-
-    silver_mat = bpy.data.materials.new("AnodizedSilverMat")
-    silver_mat.use_nodes = True
-    bsdf = silver_mat.node_tree.nodes.get("Principled BSDF")
-    if bsdf:
-        bsdf.inputs["Base Color"].default_value = (0.76, 0.78, 0.81, 1.0)
-        bsdf.inputs["Metallic"].default_value = 0.85
-        bsdf.inputs["Roughness"].default_value = 0.28
-    bezel_obj.data.materials.append(silver_mat)
-
-    # Create 36 ultra-lightweight flat LED boxes (12 tris each = 432 tris total!)
-    for idx in range(36):
-        lx, ly, lz, w, h, d = led_centers[idx]
-        led_mesh = bpy.data.meshes.new(f"LED_{idx:02d}_Mesh")
-        bm = bmesh.new()
-        bmesh.ops.create_cube(bm, size=1.0)
-        for v in bm.verts:
-            v.co.x = (v.co.x * w * 0.94 + (lx - cx)) * scale
-            v.co.y = (v.co.y * h * 0.94 + (ly - cy)) * scale
-            v.co.z = (v.co.z * d + (lz - cz)) * scale
-        bm.to_mesh(led_mesh)
-        bm.free()
-
-        led_obj = bpy.data.objects.new(f"LED_{idx:02d}", led_mesh)
-        bpy.context.scene.collection.objects.link(led_obj)
-        led_obj.parent = root
-
-        mat = bpy.data.materials.new(f"LED_Mat_{idx:02d}")
-        mat.use_nodes = True
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
-        if bsdf:
-            bsdf.inputs["Base Color"].default_value = (0.06, 0.07, 0.09, 1.0)
-            bsdf.inputs["Roughness"].default_value = 0.35
-            if "Emission Color" in bsdf.inputs:
-                bsdf.inputs["Emission Color"].default_value = (0.0, 0.0, 0.0, 1.0)
-            if "Emission Strength" in bsdf.inputs:
-                bsdf.inputs["Emission Strength"].default_value = 0.0
-        led_obj.data.materials.append(mat)
-
-    # Count total triangles
-    total_tris = 0
-    for o in bpy.data.objects:
-        if o.type == "MESH":
-            o.data.calc_loop_triangles()
-            total_tris += len(o.data.loop_triangles)
-    print(f"USDZ_TOTAL_TRIANGLES: {total_tris} across {sum(1 for o in bpy.data.objects if o.type == 'MESH')} meshes")
-
-    # Export USDZ (Z-up -> RealityKit handles USD upAxis automatically)
-    bpy.ops.wm.usd_export(
-        filepath=out_path,
-        selected_objects_only=False,
-        export_animation=False,
-        export_hair=False,
-        export_uvmaps=True,
-        export_normals=True,
-        export_materials=True,
-        generate_preview_surface=True,
-    )
-    print(f"EXPORTED_USDZ: {out_path} ({os.path.getsize(out_path)} bytes)")
+    return glass_rect, cavity_rect
 
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    if "--usdz-only" in sys.argv:
-        export_closeup_usdz(os.path.join(OUT_DIR, "dotmatrix-closeup.usdz"))
-        print("USDZ_ONLY_EXPORTED")
+    manifest_path = os.path.join(OUT_DIR, "layout-manifest.json")
+
+    if "--closeup-only" in sys.argv:
+        glass_rect, cavity_rect = export_closeup_bezel(OUT_DIR)
+        if os.path.exists(manifest_path):
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+            manifest["closeUpGlassRect"] = glass_rect
+            manifest["closeUpCavityRect"] = cavity_rect
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, indent=2)
+            print(f"UPDATED_MANIFEST: {manifest_path}")
+        print("CLOSEUP_ONLY_EXPORTED")
         return
+
     bpy.ops.wm.open_mainfile(filepath=SOURCE_BLEND)
     scene = bpy.context.scene
     setup_cycles(scene, samples=48)
     create_ortho_camera(scene)
 
     manifest, groups, borders = collect_manifest_and_groups()
-    manifest_path = os.path.join(OUT_DIR, "layout-manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-    print(f"WROTE_MANIFEST: {manifest_path}")
 
     base_energies = {
         o.name: o.data.energy for o in bpy.data.objects if o.type == "LIGHT"
@@ -533,8 +479,13 @@ def main():
     set_render_visibility(groups["glass"])
     render_to(scene, os.path.join(OUT_DIR, "glass-overlay.png"))
 
-    # Standalone low-poly 3D close-up USDZ
-    export_closeup_usdz(os.path.join(OUT_DIR, "dotmatrix-closeup.usdz"))
+    # Fixed orthographic close-up CNC bezel + 4 bolts PNGs (dark & light)
+    glass_rect, cavity_rect = export_closeup_bezel(OUT_DIR)
+    manifest["closeUpGlassRect"] = glass_rect
+    manifest["closeUpCavityRect"] = cavity_rect
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    print(f"WROTE_MANIFEST: {manifest_path}")
     print("ALL_ASSETS_EXPORTED")
 
 

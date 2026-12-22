@@ -394,4 +394,6 @@ import YogoCore
     #expect(roundTripped.enable3DDotMatrixCloseUp == false)
     #expect(decodedLegacy.keyboardVisualStyle == .realistic)
     #expect(decodedLegacy.enable3DDotMatrixCloseUp == true)
+    #expect(KeyboardVisualStyle.realistic.label == "实景键盘")
+    #expect(KeyboardVisualStyle.schematic2D.label == "2D 示意图")
 }

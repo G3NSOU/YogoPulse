@@ -208,6 +208,12 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openConsoleWindow(section: coordinator?.selectedSection ?? .overview)
     }
 
+    @objc private func switchSectionFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let section = ConsoleSection(rawValue: raw) else { return }
+        openConsoleWindow(section: section)
+    }
+
     private func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
@@ -250,6 +256,22 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
+
+        // View Menu (Cmd+1..5 section switching)
+        let viewMenuItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "显示")
+        for (idx, section) in ConsoleSection.allCases.enumerated() {
+            let item = NSMenuItem(
+                title: section.title,
+                action: #selector(switchSectionFromMenu(_:)),
+                keyEquivalent: "\(idx + 1)"
+            )
+            item.target = self
+            item.representedObject = section.rawValue
+            viewMenu.addItem(item)
+        }
+        viewMenuItem.submenu = viewMenu
+        mainMenu.addItem(viewMenuItem)
 
         // Window Menu
         let windowMenuItem = NSMenuItem()
