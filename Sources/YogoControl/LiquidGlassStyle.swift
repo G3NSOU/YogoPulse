@@ -169,7 +169,7 @@ extension YogoCore.RGBColor {
 
 // MARK: - Menu Bar 3×3 Template Icon Renderer
 
-enum MenuBarIconState: Equatable, Sendable {
+enum MenuBarIconState: Equatable, Hashable, Sendable {
     case idle
     case active
     case awaitingUser
@@ -177,40 +177,63 @@ enum MenuBarIconState: Equatable, Sendable {
 }
 
 enum MenuBarTemplateIconRenderer {
-    @MainActor
-    static func image(for state: MenuBarIconState, isDarkMode: Bool) -> NSImage {
-        let pixelSize = 36 // 18pt @2x Retina
-        let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size)
-        let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixelSize,
-            pixelsHigh: pixelSize,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )!
-        rep.size = size
+    @MainActor private static var cachedImages: [MenuBarIconState: NSImage] = [:]
 
-        NSGraphicsContext.saveGraphicsState()
-        let nsCtx = NSGraphicsContext(bitmapImageRep: rep)!
-        NSGraphicsContext.current = nsCtx
-        let cg = nsCtx.cgContext
+    @MainActor
+    static func image(for state: MenuBarIconState) -> NSImage {
+        if let cached = cachedImages[state] {
+            return cached
+        }
+
+        let size = NSSize(width: 18, height: 18)
+        let image: NSImage
+        if state == .awaitingUser {
+            // Dynamically resolve light/dark ink per display via NSAppearance.currentDrawing()
+            // without observing NSStatusBarButton.effectiveAppearance (avoids macOS 27.3 KVO loop).
+            image = NSImage(size: size, flipped: false) { _ in
+                guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+                let isDark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let inkColor = isDark
+                    ? CGColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
+                    : CGColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 1.0)
+                drawIcon(into: cg, state: state, inkColor: inkColor)
+                return true
+            }
+            image.isTemplate = false
+        } else {
+            let pixelSize = 36 // 18pt @2x Retina
+            image = NSImage(size: size)
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelSize,
+                pixelsHigh: pixelSize,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )!
+            rep.size = size
+
+            NSGraphicsContext.saveGraphicsState()
+            let nsCtx = NSGraphicsContext(bitmapImageRep: rep)!
+            NSGraphicsContext.current = nsCtx
+            drawIcon(into: nsCtx.cgContext, state: state, inkColor: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))
+            NSGraphicsContext.restoreGraphicsState()
+
+            image.addRepresentation(rep)
+            image.isTemplate = true
+        }
+
+        cachedImages[state] = image
+        return image
+    }
+
+    private static func drawIcon(into cg: CGContext, state: MenuBarIconState, inkColor: CGColor) {
         cg.setAllowsAntialiasing(true)
         cg.setShouldAntialias(true)
-
-        let inkColor: CGColor
-        if state == .awaitingUser {
-            inkColor = isDarkMode
-                ? CGColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
-                : CGColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 1.0)
-        } else {
-            inkColor = CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
-        }
 
         let bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
         let outer = bounds.insetBy(dx: 1.5, dy: 1.5)
@@ -276,10 +299,5 @@ enum MenuBarTemplateIconRenderer {
                 }
             }
         }
-
-        NSGraphicsContext.restoreGraphicsState()
-        image.addRepresentation(rep)
-        image.isTemplate = (state != .awaitingUser)
-        return image
     }
 }

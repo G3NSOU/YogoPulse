@@ -586,10 +586,8 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     private var hostingView: NSHostingView<MenuBarControlCenterView>?
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
-    private var appearanceObservation: NSKeyValueObservation?
     private var iconPollTask: Task<Void, Never>?
     private var lastIconState: MenuBarIconState?
-    private var lastIconDarkMode: Bool?
 
     static let outerCornerRadius: CGFloat = 26
 
@@ -605,8 +603,6 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     func tearDown() {
         iconPollTask?.cancel()
         iconPollTask = nil
-        appearanceObservation?.invalidate()
-        appearanceObservation = nil
         closePanel()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -661,12 +657,6 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
         button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         button.toolTip = "YOGO 75 PRO"
         button.setAccessibilityLabel("YOGO 75 PRO")
-
-        appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.refreshStatusIcon(force: true)
-            }
-        }
         refreshStatusIcon(force: true)
     }
 
@@ -679,7 +669,8 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
                 if let panel = self.panel, panel.isVisible {
                     self.resizePanelHeightIfNeeded(panel)
                 }
-                try? await Task.sleep(for: .milliseconds(300))
+                let intervalMs = (self.panel?.isVisible == true) ? 250 : 500
+                try? await Task.sleep(for: .milliseconds(intervalMs))
             }
         }
     }
@@ -700,11 +691,9 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     private func refreshStatusIcon(force: Bool) {
         guard let button = statusItem.button else { return }
         let state = currentIconState
-        let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        guard force || state != lastIconState || isDark != lastIconDarkMode else { return }
+        guard force || state != lastIconState else { return }
         lastIconState = state
-        lastIconDarkMode = isDark
-        button.image = MenuBarTemplateIconRenderer.image(for: state, isDarkMode: isDark)
+        button.image = MenuBarTemplateIconRenderer.image(for: state)
     }
 
     // MARK: - Native macOS 26 Liquid Glass Panel

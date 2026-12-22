@@ -6,6 +6,7 @@ import Foundation
 public actor AIEventStreamWatcher {
     private struct Cursor {
         var offset: UInt64 = 0
+        var fileNumber: UInt64?
         var partial = Data()
         var discarding = false
     }
@@ -33,29 +34,76 @@ public actor AIEventStreamWatcher {
         }
 
         let fileSize = sizeNumber.uint64Value
-        if cursor.offset > fileSize {
-            cursor = Cursor()
+        let currentFileNumber = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+        var collected: [AIEvent] = []
+
+        if let trackedFileNumber = cursor.fileNumber,
+           let currentFileNumber,
+           trackedFileNumber != currentFileNumber {
+            collected.append(contentsOf: drainRotatedTail(expectedFileNumber: trackedFileNumber, fallbackTimestamp: now))
+            cursor = Cursor(fileNumber: currentFileNumber)
+        } else if cursor.offset > fileSize {
+            cursor = Cursor(fileNumber: currentFileNumber)
+        } else if cursor.fileNumber == nil {
+            cursor.fileNumber = currentFileNumber
         }
-        guard cursor.offset < fileSize else {
+
+        if cursor.offset < fileSize {
+            let remainingBytes = fileSize - cursor.offset
+            let requested = Int(min(UInt64(readBudget), remainingBytes))
+            if requested > 0, let handle = try? FileHandle(forReadingFrom: fileURL) {
+                defer { try? handle.close() }
+                do {
+                    try handle.seek(toOffset: cursor.offset)
+                    let bytes = try handle.read(upToCount: requested) ?? Data()
+                    cursor.offset += UInt64(bytes.count)
+                    collected.append(contentsOf: consume(bytes, fallbackTimestamp: now))
+                } catch {
+                    // Keep cursor unchanged and retry on next poll.
+                }
+            }
+        }
+
+        return collected.sorted { $0.occurredAt < $1.occurredAt }
+    }
+
+    private func drainRotatedTail(expectedFileNumber: UInt64, fallbackTimestamp: Date) -> [AIEvent] {
+        let rotatedURL = HookEventIngestion.rotatedOutputURL(for: fileURL)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: rotatedURL.path),
+              let fileType = attrs[.type] as? FileAttributeType,
+              fileType == .typeRegular,
+              let sizeNumber = attrs[.size] as? NSNumber,
+              let rotatedFileNumber = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
+              rotatedFileNumber == expectedFileNumber else {
             return []
         }
 
-        let remainingBytes = fileSize - cursor.offset
-        let requested = Int(min(UInt64(readBudget), remainingBytes))
-        guard requested > 0, let handle = try? FileHandle(forReadingFrom: fileURL) else {
+        let rotatedSize = sizeNumber.uint64Value
+        guard cursor.offset < rotatedSize,
+              let handle = try? FileHandle(forReadingFrom: rotatedURL) else {
             return []
         }
         defer { try? handle.close() }
 
+        var events: [AIEvent] = []
+        var offset = cursor.offset
+        let maxDrainBytes = UInt64(readBudget * 4)
+        var totalRead: UInt64 = 0
         do {
-            try handle.seek(toOffset: cursor.offset)
-            let bytes = try handle.read(upToCount: requested) ?? Data()
-            cursor.offset += UInt64(bytes.count)
-            let parsed = consume(bytes, fallbackTimestamp: now)
-            return parsed.sorted { $0.occurredAt < $1.occurredAt }
+            try handle.seek(toOffset: offset)
+            while offset < rotatedSize && totalRead < maxDrainBytes {
+                let remaining = min(UInt64(readBudget), rotatedSize - offset)
+                guard let chunk = try handle.read(upToCount: Int(remaining)), !chunk.isEmpty else {
+                    break
+                }
+                offset += UInt64(chunk.count)
+                totalRead += UInt64(chunk.count)
+                events.append(contentsOf: consume(chunk, fallbackTimestamp: fallbackTimestamp))
+            }
         } catch {
-            return []
+            return events
         }
+        return events
     }
 
     private func consume(_ bytes: Data, fallbackTimestamp: Date) -> [AIEvent] {
@@ -145,7 +193,8 @@ public actor AIEventStreamWatcher {
             task: AITaskID(source: decoded.task.source, identifier: identifier),
             state: decoded.state,
             occurredAt: decoded.occurredAt,
-            title: title
+            title: title,
+            awaitingApprovalAfter: decoded.awaitingApprovalAfter
         )
     }
 

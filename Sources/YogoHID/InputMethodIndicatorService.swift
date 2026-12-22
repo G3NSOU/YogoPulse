@@ -43,16 +43,45 @@ public struct InputMethodIndicatorSnapshot: Equatable, Sendable {
 /// `TISCopyCurrentKeyboardInputSource` and `kTISNotifySelectedKeyboardInputSourceChanged`
 /// — zero Input Monitoring, zero Accessibility permission, zero keystroke recording.
 public final class CarbonInputMethodMonitor: InputMethodMonitoring, @unchecked Sendable {
+    private final class ObserverTokenBox: @unchecked Sendable {
+        let token: any NSObjectProtocol
+        init(_ token: any NSObjectProtocol) { self.token = token }
+    }
+
     private struct ObserverState: Sendable {
         var continuations: [UUID: AsyncStream<InputMethodSourceDescriptor>.Continuation] = [:]
         var isStarted = false
+        var distributedObserver: ObserverTokenBox?
+        var workspaceObserver: ObserverTokenBox?
     }
 
     private let stateLock = OSAllocatedUnfairLock(initialState: ObserverState())
-    @MainActor private var distributedObserver: (any NSObjectProtocol)?
-    @MainActor private var workspaceObserver: (any NSObjectProtocol)?
 
     public init() {}
+
+    deinit {
+        let (distributed, workspace) = stateLock.withLock { state -> (ObserverTokenBox?, ObserverTokenBox?) in
+            state.isStarted = false
+            let d = state.distributedObserver
+            let w = state.workspaceObserver
+            state.distributedObserver = nil
+            state.workspaceObserver = nil
+            let continuations = Array(state.continuations.values)
+            state.continuations.removeAll()
+            for continuation in continuations {
+                continuation.finish()
+            }
+            return (d, w)
+        }
+        if let distributed {
+            DistributedNotificationCenter.default().removeObserver(distributed.token)
+        }
+        #if canImport(AppKit)
+        if let workspace {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspace.token)
+        }
+        #endif
+    }
 
     public func currentDescriptor() async -> InputMethodSourceDescriptor? {
         await MainActor.run {
@@ -83,9 +112,10 @@ public final class CarbonInputMethodMonitor: InputMethodMonitoring, @unchecked S
             }
             guard !alreadyStarted else { return }
 
+            var newDistributed: ObserverTokenBox?
             #if canImport(Carbon)
             let notificationName = NSNotification.Name(rawValue: kTISNotifySelectedKeyboardInputSourceChanged as String)
-            self.distributedObserver = DistributedNotificationCenter.default().addObserver(
+            let distToken = DistributedNotificationCenter.default().addObserver(
                 forName: notificationName,
                 object: nil,
                 queue: .main
@@ -94,10 +124,12 @@ public final class CarbonInputMethodMonitor: InputMethodMonitoring, @unchecked S
                     self?.emitCurrentDescriptorOnMain()
                 }
             }
+            newDistributed = ObserverTokenBox(distToken)
             #endif
 
+            var newWorkspace: ObserverTokenBox?
             #if canImport(AppKit)
-            self.workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            let wsToken = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil,
                 queue: .main
@@ -106,27 +138,50 @@ public final class CarbonInputMethodMonitor: InputMethodMonitoring, @unchecked S
                     self?.emitCurrentDescriptorOnMain()
                 }
             }
+            newWorkspace = ObserverTokenBox(wsToken)
             #endif
+
+            let distToStore = newDistributed
+            let wsToStore = newWorkspace
+            let stillStarted = stateLock.withLock { state -> Bool in
+                guard state.isStarted else { return false }
+                state.distributedObserver = distToStore
+                state.workspaceObserver = wsToStore
+                return true
+            }
+            if !stillStarted {
+                if let newDistributed {
+                    DistributedNotificationCenter.default().removeObserver(newDistributed.token)
+                }
+                #if canImport(AppKit)
+                if let newWorkspace {
+                    NSWorkspace.shared.notificationCenter.removeObserver(newWorkspace.token)
+                }
+                #endif
+            }
         }
     }
 
     public func stop() async {
         await MainActor.run {
-            let continuations = stateLock.withLock { state -> [AsyncStream<InputMethodSourceDescriptor>.Continuation] in
+            let (continuations, distributed, workspace) = stateLock.withLock {
+                state -> ([AsyncStream<InputMethodSourceDescriptor>.Continuation], ObserverTokenBox?, ObserverTokenBox?) in
                 state.isStarted = false
                 let values = Array(state.continuations.values)
                 state.continuations.removeAll()
-                return values
+                let d = state.distributedObserver
+                let w = state.workspaceObserver
+                state.distributedObserver = nil
+                state.workspaceObserver = nil
+                return (values, d, w)
             }
 
-            if let distObserver = self.distributedObserver {
-                DistributedNotificationCenter.default().removeObserver(distObserver)
-                self.distributedObserver = nil
+            if let distributed {
+                DistributedNotificationCenter.default().removeObserver(distributed.token)
             }
             #if canImport(AppKit)
-            if let wsObserver = self.workspaceObserver {
-                NSWorkspace.shared.notificationCenter.removeObserver(wsObserver)
-                self.workspaceObserver = nil
+            if let workspace {
+                NSWorkspace.shared.notificationCenter.removeObserver(workspace.token)
             }
             #endif
             for continuation in continuations {

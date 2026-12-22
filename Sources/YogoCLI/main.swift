@@ -91,13 +91,39 @@ private enum HookTargetScope: String {
     }
 }
 
-private func parseHookTargetScope(_ args: ArraySlice<String>) -> HookTargetScope? {
+private struct HookCLIOptions {
+    var scope: HookTargetScope = .all
+    var agyHooksURL: URL?
+    var codexHooksURL: URL?
+    var backupDirectoryURL: URL?
+}
+
+private let hooksUsage = "Usage: yogoctl hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>]"
+
+private func parseHookCLIOptions(_ args: ArraySlice<String>, allowSource: Bool) -> HookCLIOptions? {
+    var options = HookCLIOptions()
     let items = Array(args)
-    if items.isEmpty { return .all }
-    if items.count == 2, items[0] == "--source" {
-        return HookTargetScope(cliValue: items[1])
+    var idx = 0
+    while idx < items.count {
+        let flag = items[idx]
+        guard idx + 1 < items.count else { return nil }
+        let value = items[idx + 1]
+        switch flag {
+        case "--source":
+            guard allowSource, let scope = HookTargetScope(cliValue: value) else { return nil }
+            options.scope = scope
+        case "--agy-hooks":
+            options.agyHooksURL = URL(fileURLWithPath: value)
+        case "--codex-hooks":
+            options.codexHooksURL = URL(fileURLWithPath: value)
+        case "--backup-dir":
+            options.backupDirectoryURL = URL(fileURLWithPath: value, isDirectory: true)
+        default:
+            return nil
+        }
+        idx += 2
     }
-    return nil
+    return options
 }
 
 private func formatAGYState(_ state: HookInstallState) -> String {
@@ -125,35 +151,40 @@ private func printHookStatus(_ status: DualHookStatus, manager: HookConfigManage
 }
 
 private func runHooksCommand(arguments: [String]) throws {
-    let manager = HookConfigManager()
     let sub = arguments.dropFirst()
     guard let action = sub.first else {
-        print("Usage: yogoctl hooks status | enable|disable|uninstall [--source all|antigravity|codex]")
-        return
+        FileHandle.standardError.write(Data("\(hooksUsage)\n".utf8))
+        exit(2)
     }
-    if action == "status", sub.count == 1 {
-        printHookStatus(manager.status(), manager: manager)
-        return
+    guard let options = parseHookCLIOptions(sub.dropFirst(), allowSource: action != "status") else {
+        FileHandle.standardError.write(Data("\(hooksUsage)\n".utf8))
+        exit(2)
     }
-    guard let scope = parseHookTargetScope(sub.dropFirst()) else {
-        print("Usage: yogoctl hooks status | enable|disable|uninstall [--source all|antigravity|codex]")
-        return
-    }
+    let defaultManager = HookConfigManager()
+    let manager = HookConfigManager(
+        agyHooksURL: options.agyHooksURL ?? defaultManager.agyHooksURL,
+        codexHooksURL: options.codexHooksURL ?? defaultManager.codexHooksURL,
+        backupDirectoryURL: options.backupDirectoryURL ?? defaultManager.backupDirectoryURL,
+        yogoctlPath: defaultManager.yogoctlPath
+    )
     switch action {
+    case "status":
+        printHookStatus(manager.status(), manager: manager)
     case "enable":
-        if scope == .all || scope == .antigravity { try manager.enableAGY() }
-        if scope == .all || scope == .codex { try manager.enableCodex() }
+        if options.scope == .all || options.scope == .antigravity { try manager.enableAGY() }
+        if options.scope == .all || options.scope == .codex { try manager.enableCodex() }
         printHookStatus(manager.status(), manager: manager)
     case "disable":
-        if scope == .all || scope == .antigravity { try manager.disableAGY() }
-        if scope == .all || scope == .codex { try manager.disableCodex() }
+        if options.scope == .all || options.scope == .antigravity { try manager.disableAGY() }
+        if options.scope == .all || options.scope == .codex { try manager.disableCodex() }
         printHookStatus(manager.status(), manager: manager)
     case "uninstall":
-        if scope == .all || scope == .antigravity { try manager.uninstallAGY() }
-        if scope == .all || scope == .codex { try manager.uninstallCodex() }
+        if options.scope == .all || options.scope == .antigravity { try manager.uninstallAGY() }
+        if options.scope == .all || options.scope == .codex { try manager.uninstallCodex() }
         printHookStatus(manager.status(), manager: manager)
     default:
-        print("Usage: yogoctl hooks status | enable|disable|uninstall [--source all|antigravity|codex]")
+        FileHandle.standardError.write(Data("\(hooksUsage)\n".utf8))
+        exit(2)
     }
 }
 
@@ -225,7 +256,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogoctl event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] | hook-probe --event <name> [--out <path>] | diagnostics | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogoctl event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))

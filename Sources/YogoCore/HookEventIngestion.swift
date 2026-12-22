@@ -74,7 +74,12 @@ public struct HookEventIngestionResult: Equatable, Sendable {
 /// Codex, and custom AI lifecycle hooks.
 public enum HookEventIngestion {
     public static let maxStdinBytes = 1_048_576
+    public static let defaultMaxNDJSONBytes: UInt64 = 2 * 1024 * 1024
     private static let stateRetentionSeconds: TimeInterval = 24 * 60 * 60
+
+    public static func rotatedOutputURL(for outputURL: URL) -> URL {
+        outputURL.appendingPathExtension("1")
+    }
 
     private static let agyMarkerKeys: Set<String> = [
         "conversationId",
@@ -262,6 +267,7 @@ public enum HookEventIngestion {
     public static func process(
         stdinData: Data,
         options: HookEventCLIOptions = HookEventCLIOptions(),
+        maxNDJSONBytes: UInt64 = HookEventIngestion.defaultMaxNDJSONBytes,
         stdoutWriter: (String) -> Void = { _ in },
         nowProvider: @Sendable () -> Date = { Date() }
     ) -> HookEventIngestionResult {
@@ -313,7 +319,7 @@ public enum HookEventIngestion {
         }
 
         if let emittedEvent {
-            appendNDJSON(event: emittedEvent, to: outputURL)
+            appendNDJSON(event: emittedEvent, to: outputURL, maxBytes: maxNDJSONBytes)
         }
 
         return HookEventIngestionResult(
@@ -628,7 +634,8 @@ public enum HookEventIngestion {
                 task: AITaskID(source: .custom, identifier: canonicalEvent.task.identifier),
                 state: canonicalEvent.state,
                 occurredAt: canonicalEvent.occurredAt,
-                title: normalized(options.title) ?? canonicalEvent.title
+                title: normalized(options.title) ?? canonicalEvent.title,
+                awaitingApprovalAfter: canonicalEvent.awaitingApprovalAfter
             )
         }
 
@@ -696,7 +703,7 @@ public enum HookEventIngestion {
         }
     }
 
-    private static func appendNDJSON(event: AIEvent, to outputURL: URL) {
+    private static func appendNDJSON(event: AIEvent, to outputURL: URL, maxBytes: UInt64) {
         let parentDir = outputURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
@@ -713,6 +720,17 @@ public enum HookEventIngestion {
             if lockFd >= 0 {
                 _ = flock(lockFd, LOCK_UN)
                 close(lockFd)
+            }
+        }
+
+        if maxBytes > 0 {
+            var st = stat()
+            if stat(outputURL.path, &st) == 0, st.st_size > 0 {
+                let currentSize = UInt64(st.st_size)
+                if currentSize + UInt64(line.count) > maxBytes {
+                    let rotatedURL = rotatedOutputURL(for: outputURL)
+                    _ = Darwin.rename(outputURL.path, rotatedURL.path)
+                }
             }
         }
 

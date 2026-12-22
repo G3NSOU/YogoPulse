@@ -101,23 +101,32 @@ public struct AIEvent: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct AIEventDisplayPolicy: Sendable {
+    public static let defaultMaxSeenEntries = 4_096
+    public static let defaultMaxTrackedTasks = 256
+
     public let terminalVisibility: TimeInterval
     /// Retention window for `.failed` alerts (including quota/rate-limit errors) so
     /// unacknowledged red failures stay visible on the keyboard instead of vanishing after 12s.
     public let failedVisibility: TimeInterval
     public let activeTimeout: TimeInterval
     public let historyRetention: TimeInterval
+    public let maxSeenEntries: Int
+    public let maxTrackedTasks: Int
 
     public init(
         terminalVisibility: TimeInterval = 12,
         failedVisibility: TimeInterval = 5 * 60,
         activeTimeout: TimeInterval = 60 * 60,
-        historyRetention: TimeInterval = 24 * 60 * 60
+        historyRetention: TimeInterval = 24 * 60 * 60,
+        maxSeenEntries: Int = AIEventDisplayPolicy.defaultMaxSeenEntries,
+        maxTrackedTasks: Int = AIEventDisplayPolicy.defaultMaxTrackedTasks
     ) {
         self.terminalVisibility = max(0, terminalVisibility)
         self.failedVisibility = max(self.terminalVisibility, failedVisibility)
         self.activeTimeout = max(0, activeTimeout)
         self.historyRetention = max(self.terminalVisibility, self.failedVisibility, self.activeTimeout, historyRetention)
+        self.maxSeenEntries = max(1, maxSeenEntries)
+        self.maxTrackedTasks = max(1, maxTrackedTasks)
     }
 }
 
@@ -135,6 +144,9 @@ public struct AITaskAggregator: Sendable {
 
     public init(policy: AIEventDisplayPolicy = AIEventDisplayPolicy()) { self.policy = policy }
 
+    public var trackedTaskCount: Int { latest.count }
+    public var seenEventCount: Int { seen.count }
+
     @discardableResult
     public mutating func ingest(_ event: AIEvent, now: Date) -> Bool {
         guard !event.id.isEmpty, !event.task.identifier.isEmpty,
@@ -145,6 +157,7 @@ public struct AITaskAggregator: Sendable {
         let key = SeenEvent(source: event.task.source, id: event.id)
         guard seen[key] == nil else { return false }
         seen[key] = event.occurredAt
+        enforceSeenLimit()
         if let previous = latest[event.task] {
             guard event.occurredAt >= previous.occurredAt else { return false }
             // A completed run must not return to working in response to a replay.
@@ -159,12 +172,72 @@ public struct AITaskAggregator: Sendable {
             }
         }
         latest[event.task] = event
+        enforceLatestLimit()
         return true
     }
 
     public mutating func prune(now: Date) {
         seen = seen.filter { now.timeIntervalSince($0.value) <= policy.historyRetention }
         latest = latest.filter { now.timeIntervalSince($0.value.occurredAt) <= policy.historyRetention }
+        enforceSeenLimit()
+        enforceLatestLimit()
+    }
+
+    private mutating func enforceSeenLimit() {
+        let excess = seen.count - policy.maxSeenEntries
+        guard excess > 0 else { return }
+        if excess == 1 {
+            if let victim = seen.min(by: Self.isOlderSeenEntry) {
+                seen.removeValue(forKey: victim.key)
+            }
+            return
+        }
+        let sorted = seen.sorted(by: Self.isOlderSeenEntry)
+        for entry in sorted.prefix(excess) {
+            seen.removeValue(forKey: entry.key)
+        }
+    }
+
+    private mutating func enforceLatestLimit() {
+        let excess = latest.count - policy.maxTrackedTasks
+        guard excess > 0 else { return }
+        if excess == 1 {
+            if let victim = latest.min(by: Self.isLowerRetentionTask) {
+                latest.removeValue(forKey: victim.key)
+            }
+            return
+        }
+        let sorted = latest.sorted(by: Self.isLowerRetentionTask)
+        for entry in sorted.prefix(excess) {
+            latest.removeValue(forKey: entry.key)
+        }
+    }
+
+    private static func isOlderSeenEntry(
+        _ lhs: (key: SeenEvent, value: Date),
+        _ rhs: (key: SeenEvent, value: Date)
+    ) -> Bool {
+        if lhs.value != rhs.value { return lhs.value < rhs.value }
+        if lhs.key.source != rhs.key.source { return lhs.key.source.rawValue < rhs.key.source.rawValue }
+        return lhs.key.id < rhs.key.id
+    }
+
+    private static func isLowerRetentionTask(
+        _ lhs: (key: AITaskID, value: AIEvent),
+        _ rhs: (key: AITaskID, value: AIEvent)
+    ) -> Bool {
+        // Evict terminal entries before active entries, then lower priority, then older timestamps.
+        if lhs.value.state.isTerminal != rhs.value.state.isTerminal {
+            return lhs.value.state.isTerminal && !rhs.value.state.isTerminal
+        }
+        if lhs.value.state.priority != rhs.value.state.priority {
+            return lhs.value.state.priority < rhs.value.state.priority
+        }
+        if lhs.value.occurredAt != rhs.value.occurredAt {
+            return lhs.value.occurredAt < rhs.value.occurredAt
+        }
+        if lhs.key.source != rhs.key.source { return lhs.key.source.rawValue < rhs.key.source.rawValue }
+        return lhs.key.identifier < rhs.key.identifier
     }
 
     public mutating func removeTask(_ task: AITaskID) {
