@@ -5,103 +5,534 @@ import YogoHID
 
 struct AIAndWidgetsView: View {
     let coordinator: AppCoordinator
-    @State private var showSimulationDrawer = false
-    @State private var previewSource: AIEventSource = .antigravity
-    @State private var previewState: AITaskState = .working
-    @State private var previewFocusIndex = 0
-    @State private var showCustomAnimationBindings = false
-    @State private var showAIDashboardGlass = false
 
-    var body: some View {
-        ConsolePage {
-            AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
-                aiEventCenterCard
-                inputMethodWidgetCard
+    private enum PreviewChannel: String, CaseIterable, Identifiable {
+        case live
+        case aiStyle
+        case inputMethod
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .live: "实时"
+            case .aiStyle: "AI 样式"
+            case .inputMethod: "输入法"
             }
-
-            aiLightingCustomizerCard
-            knobAIRoutingCard
-            dualHooksCard
-            offlineDemoDrawer
         }
     }
 
-    // MARK: - Top Left: AI Live Dashboard & Queue
+    @State private var previewChannel: PreviewChannel = .live
+    @State private var showRealisticDotMatrix = false
+    @State private var previewInputMethodState: InputMethodState? = nil
 
-    private var aiEventCenterCard: some View {
-        SectionCard("AI 事件中心", systemImage: "sparkles") {
-            HStack(spacing: 10) {
+    @State private var previewSource: AIEventSource = .antigravity
+    @State private var previewState: AITaskState = .working
+    @State private var previewFocusIndex = 0
+
+    @State private var showCustomAnimationBindings = false
+    @State private var showSimulationDrawer = false
+
+    private static let matrixStageSize: CGFloat = 176
+
+    var body: some View {
+        ConsolePage {
+            unifiedMatrixWorkbenchCard
+            aiColorsAndBindingsCard
+
+            AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
+                knobAIRoutingCard
+                dualHooksCard
+            }
+
+            offlineDemoDrawer
+        }
+        .onChange(of: coordinator.inputMethodSnapshot.state) { _, _ in
+            previewInputMethodState = nil
+        }
+    }
+
+    // MARK: - Section 1: Unified Single Dot-Matrix Preview & Contextual Workbench
+
+    private var unifiedMatrixWorkbenchCard: some View {
+        SectionCard(
+            "点阵屏预览",
+            systemImage: showRealisticDotMatrix ? "rectangle.split.3x1" : "square.grid.3x3"
+        ) {
+            HStack(spacing: 8) {
+                StatusChip(
+                    text: stageStatusChipText,
+                    color: stageStatusChipColor,
+                    filled: true
+                )
+                Picker("点阵显示", selection: Binding<Bool>(
+                    get: { showRealisticDotMatrix },
+                    set: { newValue in
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showRealisticDotMatrix = newValue
+                        }
+                    }
+                )) {
+                    Text("画板").tag(false)
+                    Text("实景").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.mini)
+                .frame(width: 102)
+            }
+        } content: {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) {
+                    unifiedMatrixStageColumn
+                        .frame(width: 212)
+
+                    Divider()
+                        .opacity(0.28)
+
+                    contextualWorkbenchPane
+                        .frame(minWidth: 480, idealWidth: 480, maxWidth: .infinity, alignment: .topLeading)
+                }
+
+                VStack(alignment: .leading, spacing: 16) {
+                    unifiedMatrixStageColumn
+                        .frame(maxWidth: .infinity)
+
+                    Divider()
+                        .opacity(0.28)
+
+                    contextualWorkbenchPane
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+    }
+
+    private var unifiedMatrixStageColumn: some View {
+        VStack(spacing: 10) {
+            Group {
+                if previewChannel == .aiStyle {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                        let phase = timeline.date.timeIntervalSinceReferenceDate
+                        singleDotMatrixView(pixels: samplePreviewPixels(phase: phase, style: coordinator.aiLightingStyle))
+                    }
+                } else if previewChannel == .inputMethod {
+                    singleDotMatrixView(pixels: inputMethodPreviewPixels)
+                } else {
+                    singleDotMatrixView(pixels: livePixels)
+                }
+            }
+            .frame(width: Self.matrixStageSize, height: Self.matrixStageSize)
+
+            Picker("预览来源", selection: Binding<PreviewChannel>(
+                get: { previewChannel },
+                set: { newChannel in
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        previewChannel = newChannel
+                    }
+                }
+            )) {
+                ForEach(PreviewChannel.allCases) { channel in
+                    Text(channel.label).tag(channel)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 208)
+
+            if previewChannel == .inputMethod {
+                StatusChip(text: "纯系统 API · 无需输入监控", color: .secondary)
+            } else {
+                legendRow
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func singleDotMatrixView(pixels: [YogoCore.RGBColor]?) -> some View {
+        if showRealisticDotMatrix {
+            FlutedGlassDotMatrixView(
+                pixels: pixels,
+                size: Self.matrixStageSize,
+                showsHint: false
+            )
+        } else {
+            DotMatrixPreview(
+                pixels: pixels,
+                cellSize: 21.4,
+                spacing: 4.7
+            )
+            .frame(width: Self.matrixStageSize, height: Self.matrixStageSize)
+        }
+    }
+
+    @ViewBuilder
+    private var contextualWorkbenchPane: some View {
+        switch previewChannel {
+        case .live:
+            liveWorkbenchPane
+        case .aiStyle:
+            aiStyleWorkbenchPane
+        case .inputMethod:
+            inputMethodWorkbenchPane
+        }
+    }
+
+    // MARK: Workbench · Live
+
+    private var liveWorkbenchPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
                 Toggle("AI 监控", isOn: aiMonitoringBinding)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                 Toggle("6×6 看板", isOn: multiTaskDashboardBinding)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 6) {
-                        if showAIDashboardGlass {
-                            FlutedGlassDotMatrixView(
-                                pixels: dashboardPixels,
-                                size: 118,
-                                showsHint: false
-                            )
-                        } else {
-                            DotMatrixPreview(pixels: dashboardPixels, cellSize: 14, spacing: 3.5)
-                        }
-                        HStack(spacing: 6) {
-                            legendRow
-                        }
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                showAIDashboardGlass.toggle()
-                            }
-                        } label: {
-                            Label(
-                                showAIDashboardGlass ? "画板" : "实景",
-                                systemImage: showAIDashboardGlass ? "square.grid.3x3" : "rectangle.split.3x1"
-                            )
-                            .font(.system(size: 10, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                Spacer(minLength: 6)
+                if coordinator.aiSnapshot.hasUnacknowledgedAlert {
+                    Button("静默消警") {
+                        Task { await coordinator.silenceCurrentAIAlert() }
                     }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("可见任务（\(coordinator.aiSnapshot.visibleTasks.count)）")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            if coordinator.aiSnapshot.hasUnacknowledgedAlert {
-                                Button("静默消警") {
-                                    Task { await coordinator.silenceCurrentAIAlert() }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                            }
-                        }
-
-                        if coordinator.aiSnapshot.visibleTasks.isEmpty {
-                            Text("当前空闲，点阵与旋钮自动回落场景与原厂规则。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.vertical, 6)
-                        } else {
-                            VStack(spacing: 6) {
-                                ForEach(coordinator.aiSnapshot.visibleTasks, id: \.task) { event in
-                                    aiTaskRow(event)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
             }
+
+            Divider().opacity(0.25)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("可见任务（\(coordinator.aiSnapshot.visibleTasks.count)）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Button("自定义样式") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            previewChannel = .aiStyle
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2.weight(.medium))
+                }
+
+                if coordinator.aiSnapshot.visibleTasks.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("当前空闲，点阵与旋钮自动回落场景与原厂规则。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .liquidGlassTile(isActive: false, cornerRadius: 10)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(coordinator.aiSnapshot.visibleTasks, id: \.task) { event in
+                            aiTaskRow(event)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 10) {
+                Image(systemName: "character.textbox")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("输入法角标")
+                        .font(.caption.weight(.semibold))
+                    Text(coordinator.inputMethodSummaryText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Toggle("", isOn: inputMethodBinding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                Button("中") {
+                    triggerInputMethodPreview(.chinese)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                Button("英") {
+                    triggerInputMethodPreview(.english)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlassTile(isActive: false, cornerRadius: 10)
         }
+        .frame(maxWidth: .infinity, minHeight: 224, alignment: .topLeading)
+    }
+
+    // MARK: Workbench · AI Style Simulator
+
+    private var aiStyleWorkbenchPane: some View {
+        let style = coordinator.aiLightingStyle
+        let previewCount = style.matrixLayout == .cornerBadge ? 5 : 3
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(style.matrixLayout.label)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 3) {
+                    Button {
+                        previewFocusIndex = (previewFocusIndex - 1 + previewCount) % previewCount
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    Text("焦点 \((previewFocusIndex % previewCount) + 1)/\(previewCount)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Button {
+                        previewFocusIndex = (previewFocusIndex + 1) % previewCount
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .help("模拟旋转旋钮切换多任务焦点")
+            }
+
+            Text(style.matrixLayout.summary)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Picker("来源", selection: $previewSource) {
+                    Text("AGY").tag(AIEventSource.antigravity)
+                    Text("Codex").tag(AIEventSource.codex)
+                    Text("自定义").tag(AIEventSource.custom)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.mini)
+                .frame(width: 156)
+
+                Spacer(minLength: 0)
+            }
+
+            FlowLayout(spacing: 5, lineSpacing: 5) {
+                ForEach([AITaskState.working, .awaitingUser, .failed, .completed, .cancelled], id: \.self) { state in
+                    let active = (previewState == state)
+                    Button(AppCoordinator.aiStateLabel(state)) {
+                        previewState = state
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(active ? .semibold : .regular))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                    )
+                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                }
+            }
+
+            Divider().opacity(0.25)
+
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                GridRow {
+                    stylePickerRow(title: "6×6 点阵布局") {
+                        Picker("6×6 点阵布局", selection: styleBinding(\.matrixLayout)) {
+                            ForEach(AIMatrixLayoutStyle.allCases, id: \.self) { layout in
+                                Text(layout.label).tag(layout)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    }
+
+                    stylePickerRow(title: "进行中动效") {
+                        Picker("进行中动效", selection: styleBinding(\.workingAnimation)) {
+                            ForEach(AIWorkingAnimationStyle.allCases, id: \.self) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    }
+                }
+
+                GridRow {
+                    stylePickerRow(title: "等待 / 失败动效") {
+                        Picker("等待 / 失败动效", selection: styleBinding(\.alertAnimation)) {
+                            ForEach(AIAlertAnimationStyle.allCases, id: \.self) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    }
+
+                    stylePickerRow(title: "完成背光特效") {
+                        Picker("完成背光特效", selection: styleBinding(\.completionEffect)) {
+                            ForEach(AICompletionEffectStyle.allCases, id: \.self) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            if style.matrixLayout == .centeredIcon {
+                HStack(spacing: 10) {
+                    Text("波纹配色")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Picker("居中赛博波纹配色", selection: Binding<Bool>(
+                        get: { style.centeredRippleCustomColor != nil },
+                        set: { useCustom in
+                            var updated = coordinator.aiLightingStyle
+                            updated.centeredRippleCustomColor = useCustom
+                                ? (updated.centeredRippleCustomColor ?? YogoCore.RGBColor(red: 0, green: 190, blue: 255))
+                                : nil
+                            Task { await coordinator.setAILightingStyle(updated) }
+                        }
+                    )) {
+                        Text("跟随 Agent").tag(false)
+                        Text("自定义+白").tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .frame(width: 162)
+
+                    if let customRGB = style.centeredRippleCustomColor {
+                        ColorPicker("", selection: Binding<Color>(
+                            get: { customRGB.swiftUIColor },
+                            set: { newColor in
+                                guard let rgb = rgbColor(from: newColor) else { return }
+                                var updated = coordinator.aiLightingStyle
+                                updated.centeredRippleCustomColor = rgb
+                                Task { await coordinator.setAILightingStyle(updated) }
+                            }
+                        ), supportsOpacity: false)
+                        .labelsHidden()
+                        .fixedSize()
+                        Text("自动混合纯白高光")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .liquidGlassTile(isActive: false, cornerRadius: 9)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 224, alignment: .topLeading)
+    }
+
+    // MARK: Workbench · Input Method Indicator
+
+    private var inputMethodWorkbenchPane: some View {
+        let shownState = displayedInputMethodState
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(shownState.label)
+                            .font(.title2.weight(.bold))
+                        if previewInputMethodState != nil {
+                            StatusChip(text: "预览中", color: .accentColor, filled: true)
+                        }
+                    }
+                    Text(coordinator.inputMethodSnapshot.descriptor?.sourceID ?? "Carbon TIS")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Toggle("启用角标", isOn: inputMethodBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            Picker("显示模式", selection: inputMethodModeBinding) {
+                Text("切换时瞬时 1.5s").tag(InputMethodIndicatorMode.transientOnSwitch)
+                Text("空闲时常驻显示").tag(InputMethodIndicatorMode.persistent)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            Text("使用纯 Apple Carbon HIToolbox 实时感知中/英文输入法（零击键监控）。通过 `.widget` 图层渲染，遇 AI 看板、旋钮反馈或紧急提醒时自动让位。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+
+            FlowLayout(spacing: 8, lineSpacing: 6) {
+                previewIMEButton(title: "预览「中」", target: .chinese, active: shownState == .chinese)
+                previewIMEButton(title: "预览「英」", target: .english, active: shownState == .english)
+                Button("刷新状态") {
+                    previewInputMethodState = nil
+                    Task { await coordinator.refreshInputMethodIndicator() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 224, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func previewIMEButton(title: String, target: InputMethodState, active: Bool) -> some View {
+        if active {
+            Button(title) {
+                triggerInputMethodPreview(target)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Button(title) {
+                triggerInputMethodPreview(target)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private func triggerInputMethodPreview(_ state: InputMethodState) {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            previewInputMethodState = state
+            previewChannel = .inputMethod
+        }
+        Task { await coordinator.previewInputMethodIndicator(state) }
     }
 
     private var legendRow: some View {
@@ -169,268 +600,44 @@ struct AIAndWidgetsView: View {
         }
     }
 
-    // MARK: - Top Right: 6×6 Input Method Indicator Widget
+    // MARK: - Section 2: Source Colors & Optional Library Bindings
 
-    private var inputMethodWidgetCard: some View {
-        SectionCard("输入法角标小组件", systemImage: "character.textbox") {
-            Toggle("", isOn: inputMethodBinding)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("显示模式", selection: inputMethodModeBinding) {
-                    Text("切换时瞬时 1.5s").tag(InputMethodIndicatorMode.transientOnSwitch)
-                    Text("空闲时常驻显示").tag(InputMethodIndicatorMode.persistent)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-
-                HStack(alignment: .center, spacing: 14) {
-                    DotMatrixPreview(pixels: inputMethodPixels, cellSize: 14, spacing: 3.5)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(coordinator.inputMethodSnapshot.state?.label ?? "检测中")
-                            .font(.title2.weight(.bold))
-                        Text(coordinator.inputMethodSnapshot.descriptor?.sourceID ?? "Carbon TIS")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                        StatusChip(text: "纯系统 API · 无需输入监控", color: .secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                Spacer(minLength: 0)
-
-                FlowLayout(spacing: 8, lineSpacing: 6) {
-                    Button("预览「中」") { Task { await coordinator.previewInputMethodIndicator(.chinese) } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("预览「英」") { Task { await coordinator.previewInputMethodIndicator(.english) } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("刷新状态") { Task { await coordinator.refreshInputMethodIndicator() } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-            }
-        }
-    }
-
-    // MARK: - AI Event Animation & Style Customizer
-
-    private var aiLightingCustomizerCard: some View {
+    private var aiColorsAndBindingsCard: some View {
         let style = coordinator.aiLightingStyle
-        return SectionCard("AI 动效与样式自定义", systemImage: "paintpalette") {
-            Button("恢复默认") {
-                Task { await coordinator.resetAILightingStyle() }
+        return SectionCard("来源配色与自定义动画", systemImage: "paintpalette") {
+            HStack(spacing: 8) {
+                if previewChannel != .aiStyle {
+                    Button("切到样式预览") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            previewChannel = .aiStyle
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Button("恢复默认") {
+                    Task { await coordinator.resetAILightingStyle() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(style == .default)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(style == .default)
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-                // Live 6×6 style preview + layout & motion controls
-                AdaptiveColumnsLayout(minColumnWidth: 280, maxColumns: 2, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("多任务实时预览")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 6)
-                            let previewCount = style.matrixLayout == .cornerBadge ? 5 : 3
-                            HStack(spacing: 3) {
-                                Button {
-                                    previewFocusIndex = (previewFocusIndex - 1 + previewCount) % previewCount
-                                } label: {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .frame(width: 18, height: 18)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                                Text("焦点 \((previewFocusIndex % previewCount) + 1)/\(previewCount)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                Button {
-                                    previewFocusIndex = (previewFocusIndex + 1) % previewCount
-                                } label: {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .frame(width: 18, height: 18)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                            }
-                            .help("模拟旋转旋钮切换多任务焦点")
-                        }
-
-                        HStack(alignment: .center, spacing: 14) {
-                            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                                let phase = timeline.date.timeIntervalSinceReferenceDate
-                                let pixels = samplePreviewPixels(phase: phase, style: style)
-                                DotMatrixPreview(pixels: pixels, cellSize: 15, spacing: 3.5)
-                            }
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Text(style.matrixLayout.label)
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Picker("来源", selection: $previewSource) {
-                                        Text("AGY").tag(AIEventSource.antigravity)
-                                        Text("Codex").tag(AIEventSource.codex)
-                                        Text("自定义").tag(AIEventSource.custom)
-                                    }
-                                    .labelsHidden()
-                                    .pickerStyle(.segmented)
-                                    .controlSize(.mini)
-                                    .frame(width: 144)
-                                }
-                                Text(style.matrixLayout.summary)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                FlowLayout(spacing: 5, lineSpacing: 5) {
-                                    ForEach([AITaskState.working, .awaitingUser, .failed, .completed, .cancelled], id: \.self) { state in
-                                        let active = (previewState == state)
-                                        Button(AppCoordinator.aiStateLabel(state)) {
-                                            previewState = state
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.caption2.weight(active ? .semibold : .regular))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(
-                                            Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
-                                        )
-                                        .foregroundStyle(active ? Color.accentColor : .secondary)
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .liquidGlassTile(isActive: false, cornerRadius: 11)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        stylePickerRow(title: "6×6 点阵布局") {
-                            Picker("6×6 点阵布局", selection: styleBinding(\.matrixLayout)) {
-                                ForEach(AIMatrixLayoutStyle.allCases, id: \.self) { layout in
-                                    Text(layout.label).tag(layout)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                        }
-
-                        stylePickerRow(title: "进行中动效") {
-                            Picker("进行中动效", selection: styleBinding(\.workingAnimation)) {
-                                ForEach(AIWorkingAnimationStyle.allCases, id: \.self) { mode in
-                                    Text(mode.label).tag(mode)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                        }
-
-                        if style.matrixLayout == .centeredIcon {
-                            VStack(alignment: .leading, spacing: 6) {
-                                stylePickerRow(title: "波纹配色") {
-                                    Picker("居中赛博波纹配色", selection: Binding<Bool>(
-                                        get: { style.centeredRippleCustomColor != nil },
-                                        set: { useCustom in
-                                            var updated = coordinator.aiLightingStyle
-                                            updated.centeredRippleCustomColor = useCustom
-                                                ? (updated.centeredRippleCustomColor ?? YogoCore.RGBColor(red: 0, green: 190, blue: 255))
-                                                : nil
-                                            Task { await coordinator.setAILightingStyle(updated) }
-                                        }
-                                    )) {
-                                        Text("跟随 Agent").tag(false)
-                                        Text("自定义+白").tag(true)
-                                    }
-                                    .labelsHidden()
-                                    .pickerStyle(.segmented)
-                                    .controlSize(.mini)
-                                }
-
-                                if let customRGB = style.centeredRippleCustomColor {
-                                    HStack(spacing: 8) {
-                                        Text("波纹主色（自动混合纯白高光）")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                        Spacer(minLength: 4)
-                                        ColorPicker("", selection: Binding<Color>(
-                                            get: { customRGB.swiftUIColor },
-                                            set: { newColor in
-                                                guard let rgb = rgbColor(from: newColor) else { return }
-                                                var updated = coordinator.aiLightingStyle
-                                                updated.centeredRippleCustomColor = rgb
-                                                Task { await coordinator.setAILightingStyle(updated) }
-                                            }
-                                        ), supportsOpacity: false)
-                                        .labelsHidden()
-                                        .fixedSize()
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .liquidGlassTile(isActive: false, cornerRadius: 8)
-                                }
-                            }
-                        }
-
-                        stylePickerRow(title: "等待 / 失败动效") {
-                            Picker("等待 / 失败动效", selection: styleBinding(\.alertAnimation)) {
-                                ForEach(AIAlertAnimationStyle.allCases, id: \.self) { mode in
-                                    Text(mode.label).tag(mode)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                        }
-
-                        stylePickerRow(title: "完成背光特效") {
-                            Picker("完成背光特效", selection: styleBinding(\.completionEffect)) {
-                                ForEach(AICompletionEffectStyle.allCases, id: \.self) { mode in
-                                    Text(mode.label).tag(mode)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .liquidGlassTile(isActive: false, cornerRadius: 11)
+                AdaptiveColumnsLayout(minColumnWidth: 160, maxColumns: 3, spacing: 8) {
+                    colorSwatchChip("Codex 来源", keyPath: \.codexColor)
+                    colorSwatchChip("Antigravity 来源", keyPath: \.antigravityColor)
+                    colorSwatchChip("自定义来源", keyPath: \.customColor)
+                    colorSwatchChip("等待·点阵", keyPath: \.awaitingMatrixColor)
+                    colorSwatchChip("等待·背光", keyPath: \.awaitingBacklightColor)
+                    colorSwatchChip("失败 / 异常", keyPath: \.failedColor)
+                    colorSwatchChip("完成·点阵", keyPath: \.completedMatrixColor)
+                    colorSwatchChip("完成·背光", keyPath: \.completedBacklightColor)
+                    colorSwatchChip("已取消", keyPath: \.cancelledColor)
                 }
 
-                // Source & State Color Swatches
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("来源与状态配色")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                Divider().opacity(0.25)
 
-                    AdaptiveColumnsLayout(minColumnWidth: 132, maxColumns: 5, spacing: 8) {
-                        colorSwatchChip("Codex 来源", keyPath: \.codexColor)
-                        colorSwatchChip("Antigravity 来源", keyPath: \.antigravityColor)
-                        colorSwatchChip("自定义来源", keyPath: \.customColor)
-                        colorSwatchChip("等待·点阵", keyPath: \.awaitingMatrixColor)
-                        colorSwatchChip("等待·背光", keyPath: \.awaitingBacklightColor)
-                        colorSwatchChip("失败 / 异常", keyPath: \.failedColor)
-                        colorSwatchChip("完成·点阵", keyPath: \.completedMatrixColor)
-                        colorSwatchChip("完成·背光", keyPath: \.completedBacklightColor)
-                        colorSwatchChip("已取消", keyPath: \.cancelledColor)
-                    }
-                }
-
-                // Optional custom LightingLibrary bindings
                 DisclosureGroup(isExpanded: $showCustomAnimationBindings) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
@@ -481,14 +688,14 @@ struct AIAndWidgetsView: View {
         title: String,
         @ViewBuilder control: () -> Control
     ) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(title)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
             control()
-                .frame(width: 146)
+                .frame(minWidth: 112, maxWidth: 136)
         }
     }
 
@@ -502,6 +709,11 @@ struct AIAndWidgetsView: View {
                 guard let rgb = rgbColor(from: newColor) else { return }
                 var updated = coordinator.aiLightingStyle
                 updated[keyPath: keyPath] = rgb
+                if previewChannel == .inputMethod || (previewChannel == .live && coordinator.aiSnapshot.visibleTasks.isEmpty) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        previewChannel = .aiStyle
+                    }
+                }
                 Task { await coordinator.setAILightingStyle(updated) }
             }
         )
@@ -552,18 +764,233 @@ struct AIAndWidgetsView: View {
         .liquidGlassTile(isActive: coordinator.aiLightingStyle[keyPath: keyPath] != nil, cornerRadius: 9)
     }
 
-    private func styleBinding<T: Equatable>(
-        _ keyPath: WritableKeyPath<AILightingStyleConfig, T>
-    ) -> Binding<T> {
-        Binding(
-            get: { coordinator.aiLightingStyle[keyPath: keyPath] },
-            set: { newValue in
-                guard coordinator.aiLightingStyle[keyPath: keyPath] != newValue else { return }
-                var updated = coordinator.aiLightingStyle
-                updated[keyPath: keyPath] = newValue
-                Task { await coordinator.setAILightingStyle(updated) }
+    // MARK: - Section 3: Knob AI Routing & Dual-Source Hook Management
+
+    private var knobAIRoutingCard: some View {
+        SectionCard("旋钮 AI 联动规则", systemImage: "dial.low") {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 8) {
+                    knobRulePill(symbol: "arrow.left.and.right", title: "旋转", detail: "在多个可见 AI 任务行间切换焦点")
+                    knobRulePill(symbol: "hand.tap", title: "单击", detail: "消警并跳转至焦点任务所在 AI 窗口")
+                    knobRulePill(symbol: "hand.tap.fill", title: "双击", detail: "静默消警，不切换当前前台窗口")
+                }
+
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "bell.badge")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text("Antigravity 触发沙箱外命令审批超过 1.5s 自动升级为「等待确认」提醒，可旋钮单击跳窗确认。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                Divider().opacity(0.35)
+
+                Toggle("允许旋钮长按确认（默认关闭；仅前台已是目标 AI 窗口时生效）", isOn: knobLongPressBinding)
+                    .controlSize(.small)
             }
-        )
+        }
+    }
+
+    private func knobRulePill(symbol: String, title: String, detail: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.accentColor.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassTile(isActive: false, cornerRadius: 10)
+    }
+
+    private var dualHooksCard: some View {
+        SectionCard("双源 Hook 安全管理", systemImage: "checkmark.shield") {
+            Button("刷新状态") { coordinator.refreshHookStatus() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        } content: {
+            VStack(spacing: 10) {
+                hookTile(
+                    title: "Antigravity",
+                    path: "~/.gemini/config/hooks.json",
+                    status: AppCoordinator.agyHookStateLabel(coordinator.hookStatus.agy.state),
+                    healthy: coordinator.hookStatus.agy.orcaUntouched,
+                    shieldText: coordinator.hookStatus.agy.orcaUntouched ? "orca-status 原样保留" : "orca-status 异常",
+                    primaryActionTitle: "启用 / 升级",
+                    primaryAction: { Task { await coordinator.enableAGYHook() } },
+                    disableAction: { Task { await coordinator.disableAGYHook() } },
+                    uninstallAction: { Task { await coordinator.uninstallAGYHook() } }
+                )
+
+                hookTile(
+                    title: "Codex",
+                    path: "~/.codex/hooks.json",
+                    status: AppCoordinator.codexHookStateLabel(coordinator.hookStatus.codex.state),
+                    healthy: true,
+                    shieldText: "已保护 \(coordinator.hookStatus.codex.existingEntryCount) 个非 Yogo 条目",
+                    primaryActionTitle: "启用",
+                    primaryAction: { Task { await coordinator.enableCodexHook() } },
+                    disableAction: nil,
+                    uninstallAction: { Task { await coordinator.uninstallCodexHook() } }
+                )
+            }
+        }
+    }
+
+    private func hookTile(
+        title: String,
+        path: String,
+        status: String,
+        healthy: Bool,
+        shieldText: String,
+        primaryActionTitle: String,
+        primaryAction: @escaping () -> Void,
+        disableAction: (() -> Void)?,
+        uninstallAction: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 6)
+                StatusChip(
+                    text: status,
+                    color: status.contains("已启用") ? .green : .secondary,
+                    filled: status.contains("已启用")
+                )
+            }
+
+            Text(path)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Label(shieldText, systemImage: healthy ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(healthy ? Color.green : Color.red)
+
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                Button(primaryActionTitle, action: primaryAction)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                if let disableAction {
+                    Button("停用", action: disableAction)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                Button("卸载", role: .destructive, action: uninstallAction)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .liquidGlassTile(isActive: false, cornerRadius: 11)
+    }
+
+    // MARK: - Section 4: Collapsible Offline Simulation Drawer
+
+    private var offlineDemoDrawer: some View {
+        DisclosureGroup(isExpanded: $showSimulationDrawer) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("仅写入内存状态聚合器测试点阵与背光联动，不会改动任何 Hook 配置或 config.json。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                FlowLayout(spacing: 8, lineSpacing: 6) {
+                    Button("双源联测") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            previewChannel = .live
+                        }
+                        Task { await coordinator.injectDualSourceLinkageDemo() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("预览完成波纹") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            previewChannel = .live
+                        }
+                        Task { await coordinator.previewCompletionBacklight(style: .rightToLeftRipple) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("清除模拟任务", role: .destructive) {
+                        Task { await coordinator.clearSimulatedAITasks() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            Label("离线状态联测抽屉", systemImage: "flask")
+                .font(.subheadline.weight(.medium))
+        }
+        .padding(14)
+        .liquidGlassCard(cornerRadius: 12)
+    }
+
+    // MARK: - Helpers
+
+    private var stageStatusChipText: String {
+        switch previewChannel {
+        case .live:
+            coordinator.aiSnapshot.visibleTasks.isEmpty ? "实时镜像" : "实时 · \(coordinator.aiSnapshot.visibleTasks.count) 任务"
+        case .aiStyle:
+            "AI 样式 · 30 FPS"
+        case .inputMethod:
+            "输入法「\(displayedInputMethodState.label)」"
+        }
+    }
+
+    private var stageStatusChipColor: Color {
+        switch previewChannel {
+        case .live:
+            coordinator.aiSnapshot.hasUnacknowledgedAlert ? .orange : (coordinator.aiSnapshot.visibleTasks.isEmpty ? .secondary : .accentColor)
+        case .aiStyle:
+            .accentColor
+        case .inputMethod:
+            .accentColor
+        }
+    }
+
+    private var displayedInputMethodState: InputMethodState {
+        previewInputMethodState ?? coordinator.inputMethodSnapshot.state ?? .english
+    }
+
+    private var livePixels: [YogoCore.RGBColor]? {
+        coordinator.engineStatus.activeCompositeFrame?.pixels
+            ?? coordinator.aiSnapshot.matrixPreviewFrame?.pixels
+            ?? AIMultiTaskMatrixRenderer.frame(
+                tasks: coordinator.aiSnapshot.visibleTasks,
+                focusedTaskID: coordinator.aiSnapshot.focusedTaskID,
+                acknowledgedEventIDs: coordinator.aiSnapshot.acknowledgedEventIDs,
+                phase: 0,
+                style: coordinator.aiLightingStyle
+            )?.pixels
+    }
+
+    private var inputMethodPreviewPixels: [YogoCore.RGBColor]? {
+        if let previewInputMethodState {
+            return (try? InputMethodIndicatorRenderer.frame(for: previewInputMethodState))?.pixels
+        }
+        return coordinator.inputMethodSnapshot.previewFrame?.pixels
+            ?? (try? InputMethodIndicatorRenderer.frame(for: coordinator.inputMethodSnapshot.state ?? .english))?.pixels
     }
 
     private func samplePreviewPixels(phase: TimeInterval, style: AILightingStyleConfig) -> [YogoCore.RGBColor]? {
@@ -615,200 +1042,26 @@ struct AIAndWidgetsView: View {
         )?.pixels
     }
 
+    private func styleBinding<T: Equatable>(
+        _ keyPath: WritableKeyPath<AILightingStyleConfig, T>
+    ) -> Binding<T> {
+        Binding(
+            get: { coordinator.aiLightingStyle[keyPath: keyPath] },
+            set: { newValue in
+                guard coordinator.aiLightingStyle[keyPath: keyPath] != newValue else { return }
+                var updated = coordinator.aiLightingStyle
+                updated[keyPath: keyPath] = newValue
+                Task { await coordinator.setAILightingStyle(updated) }
+            }
+        )
+    }
+
     private func rgbColor(from color: Color) -> YogoCore.RGBColor? {
         guard let cg = NSColor(color).usingColorSpace(.sRGB) else { return nil }
         let r = UInt8(min(255, max(0, Int((cg.redComponent * 255).rounded()))))
         let g = UInt8(min(255, max(0, Int((cg.greenComponent * 255).rounded()))))
         let b = UInt8(min(255, max(0, Int((cg.blueComponent * 255).rounded()))))
         return YogoCore.RGBColor(red: r, green: g, blue: b)
-    }
-
-    // MARK: - Middle: Knob AI Linkage
-
-    private var knobAIRoutingCard: some View {
-        SectionCard("旋钮 AI 联动规则", systemImage: "dial.low") {
-            VStack(alignment: .leading, spacing: 10) {
-                AdaptiveColumnsLayout(minColumnWidth: 180, maxColumns: 3, spacing: 10) {
-                    knobRulePill(symbol: "arrow.left.and.right", title: "旋转", detail: "在多个可见 AI 任务行间切换焦点")
-                    knobRulePill(symbol: "hand.tap", title: "单击", detail: "消警并跳转至焦点任务所在 AI 窗口")
-                    knobRulePill(symbol: "hand.tap.fill", title: "双击", detail: "静默消警，不切换当前前台窗口")
-                }
-
-                HStack(spacing: 6) {
-                    Image(systemName: "bell.badge")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text("Antigravity 触发沙箱外命令审批超过 1.5s 自动升级为「等待确认」提醒，可旋钮单击跳窗确认。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Divider().opacity(0.35)
-
-                Toggle("允许旋钮长按确认（默认关闭；仅前台已是目标 AI 窗口时生效）", isOn: knobLongPressBinding)
-                    .controlSize(.small)
-            }
-        }
-    }
-
-    private func knobRulePill(symbol: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.accentColor.opacity(0.14)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .liquidGlassTile(isActive: false, cornerRadius: 10)
-    }
-
-    // MARK: - Dual-Source Hook Management
-
-    private var dualHooksCard: some View {
-        SectionCard("双源 Hook 安全管理", systemImage: "checkmark.shield") {
-            Button("刷新状态") { coordinator.refreshHookStatus() }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-        } content: {
-            AdaptiveColumnsLayout(minColumnWidth: 320, maxColumns: 2, spacing: 12) {
-                hookTile(
-                    title: "Antigravity",
-                    path: "~/.gemini/config/hooks.json",
-                    status: AppCoordinator.agyHookStateLabel(coordinator.hookStatus.agy.state),
-                    healthy: coordinator.hookStatus.agy.orcaUntouched,
-                    shieldText: coordinator.hookStatus.agy.orcaUntouched ? "orca-status 原样保留" : "orca-status 异常",
-                    primaryActionTitle: "启用 / 升级",
-                    primaryAction: { Task { await coordinator.enableAGYHook() } },
-                    disableAction: { Task { await coordinator.disableAGYHook() } },
-                    uninstallAction: { Task { await coordinator.uninstallAGYHook() } }
-                )
-
-                hookTile(
-                    title: "Codex",
-                    path: "~/.codex/hooks.json",
-                    status: AppCoordinator.codexHookStateLabel(coordinator.hookStatus.codex.state),
-                    healthy: true,
-                    shieldText: "已保护 \(coordinator.hookStatus.codex.existingEntryCount) 个非 Yogo 条目",
-                    primaryActionTitle: "启用",
-                    primaryAction: { Task { await coordinator.enableCodexHook() } },
-                    disableAction: nil,
-                    uninstallAction: { Task { await coordinator.uninstallCodexHook() } }
-                )
-            }
-        }
-    }
-
-    private func hookTile(
-        title: String,
-        path: String,
-        status: String,
-        healthy: Bool,
-        shieldText: String,
-        primaryActionTitle: String,
-        primaryAction: @escaping () -> Void,
-        disableAction: (() -> Void)?,
-        uninstallAction: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 6)
-                StatusChip(
-                    text: status,
-                    color: status.contains("已启用") ? .green : .secondary,
-                    filled: status.contains("已启用")
-                )
-            }
-
-            Text(path)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Label(shieldText, systemImage: healthy ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
-                .font(.caption2)
-                .foregroundStyle(healthy ? Color.green : Color.red)
-
-            Spacer(minLength: 4)
-
-            FlowLayout(spacing: 6, lineSpacing: 6) {
-                Button(primaryActionTitle, action: primaryAction)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                if let disableAction {
-                    Button("停用", action: disableAction)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                Button("卸载", role: .destructive, action: uninstallAction)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .liquidGlassTile(isActive: false, cornerRadius: 11)
-    }
-
-    // MARK: - Collapsible Offline Simulation Drawer
-
-    private var offlineDemoDrawer: some View {
-        DisclosureGroup(isExpanded: $showSimulationDrawer) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("仅写入内存状态聚合器测试点阵与背光联动，不会改动任何 Hook 配置或 config.json。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                FlowLayout(spacing: 8, lineSpacing: 6) {
-                    Button("双源联测") { Task { await coordinator.injectDualSourceLinkageDemo() } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("预览完成波纹") { Task { await coordinator.previewCompletionBacklight(style: .rightToLeftRipple) } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("清除模拟任务", role: .destructive) { Task { await coordinator.clearSimulatedAITasks() } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-            }
-            .padding(.top, 8)
-        } label: {
-            Label("离线状态联测抽屉", systemImage: "flask")
-                .font(.subheadline.weight(.medium))
-        }
-        .padding(14)
-        .liquidGlassCard(cornerRadius: 12)
-    }
-
-    // MARK: - Helpers
-
-    private var dashboardPixels: [YogoCore.RGBColor]? {
-        coordinator.aiSnapshot.matrixPreviewFrame?.pixels
-            ?? AIMultiTaskMatrixRenderer.frame(
-                tasks: coordinator.aiSnapshot.visibleTasks,
-                focusedTaskID: coordinator.aiSnapshot.focusedTaskID,
-                acknowledgedEventIDs: coordinator.aiSnapshot.acknowledgedEventIDs,
-                phase: 0,
-                style: coordinator.aiLightingStyle
-            )?.pixels
-    }
-
-    private var inputMethodPixels: [YogoCore.RGBColor]? {
-        coordinator.inputMethodSnapshot.previewFrame?.pixels
-            ?? (try? InputMethodIndicatorRenderer.frame(for: coordinator.inputMethodSnapshot.state ?? .english))?.pixels
     }
 
     private func stateColor(_ state: AITaskState) -> Color {
