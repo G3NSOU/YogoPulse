@@ -71,7 +71,7 @@ struct LightingStudioView: View {
     @State private var showScannerDrawer = false
     @State private var scannerKeyIndex = 0
     @State private var showPixelRealistic = false
-    @State private var boardViewPreference: Bool? = nil // nil = auto (realistic for dot-only, 2D for key-painting)
+    @State private var showBoardRealistic = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -115,15 +115,6 @@ struct LightingStudioView: View {
         }
         .onDisappear {
             stopLocalPlayback()
-        }
-        .onChange(of: coordinator.keyboardVisualStyle) { _, style in
-            if style == .schematic2D {
-                showPixelRealistic = false
-                boardViewPreference = nil
-            }
-        }
-        .onChange(of: draftHasKeys) { _, _ in
-            boardViewPreference = nil
         }
     }
 
@@ -424,33 +415,26 @@ struct LightingStudioView: View {
         }
     }
 
-    // MARK: - Top Row: Frameless Full-Width Hero Keyboard (Overview-Style + Bottom-Right 2D/实景 Switch)
+    // MARK: - Top Row: Frameless Full-Width Hero Keyboard (Overview-Style + Bottom-Right 画板/实景 Switch)
 
-    private var isShowingRealisticBoard: Bool {
-        guard coordinator.keyboardVisualStyle == .realistic else { return false }
-        if let boardViewPreference { return boardViewPreference }
-        return !draftHasKeys
-    }
-
-    private var boardStyleTrailingControl: AnyView? {
-        guard coordinator.keyboardVisualStyle == .realistic else { return nil }
+    private var boardStyleTrailingControl: AnyView {
         let binding = Binding<Bool>(
-            get: { isShowingRealisticBoard },
+            get: { showBoardRealistic },
             set: { newValue in
                 withAnimation(.easeInOut(duration: 0.16)) {
-                    boardViewPreference = newValue
+                    showBoardRealistic = newValue
                 }
             }
         )
         return AnyView(
             Picker("键盘显示", selection: binding) {
-                Text("2D").tag(false)
+                Text("画板").tag(false)
                 Text("实景").tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.mini)
-            .frame(width: 96)
+            .frame(width: 102)
         )
     }
 
@@ -459,25 +443,25 @@ struct LightingStudioView: View {
         let liveSynced = isKeyboardPreviewActive
         let statusHint: String? = {
             if liveSynced {
-                return isShowingRealisticBoard
+                return showBoardRealistic
                     ? "键盘实时同步预览中（与实体键盘及下方点阵屏同步）"
                     : "键盘实时同步预览中（点击按键可退出预览并涂色）"
             }
             if isLocalPlaying {
                 return "离线播放预览中（仅本地界面演示，不发送至键盘）"
             }
-            if isShowingRealisticBoard {
+            if showBoardRealistic {
                 return draftHasKeys
-                    ? "实景整机预览 · 右下角切「2D」可逐键精准涂色"
-                    : "实景整机预览 · 开启背光通道后可在 2D 模式下逐键涂色"
+                    ? "实景整机预览 · 右下角切「画板」可逐键精准涂色"
+                    : "实景整机预览 · 开启背光通道后可在画板模式下逐键涂色"
             }
             return draftHasKeys
                 ? "点击或拖动按键即可涂色（悬浮查看按键灯位编号）"
-                : "2D 整机预览 · 开启背光通道后可直接点击或拖动按键涂色"
+                : "画板整机预览 · 开启背光通道后可直接点击或拖动按键涂色"
         }()
 
         return Group {
-            if isShowingRealisticBoard {
+            if showBoardRealistic {
                 RealisticKeyboardCanvasView(
                     mode: .liveMirror,
                     frame: displayFrame,
@@ -518,16 +502,13 @@ struct LightingStudioView: View {
 
     private var pixelAndToolRow: some View {
         let displayFrame = currentDisplayFrame
-        let isGlobalRealistic = (coordinator.keyboardVisualStyle == .realistic)
-        let showingRealisticDot = isGlobalRealistic && showPixelRealistic
 
         return Group {
             if draftHasPixels {
                 AdaptiveColumnsLayout(minColumnWidth: 280, maxColumns: 2, spacing: 14) {
                     dotMatrixCard(
                         displayFrame: displayFrame,
-                        isGlobalRealistic: isGlobalRealistic,
-                        showingRealisticDot: showingRealisticDot
+                        showingRealisticDot: showPixelRealistic
                     )
                     brushAndChannelsCard
                 }
@@ -539,7 +520,6 @@ struct LightingStudioView: View {
 
     private func dotMatrixCard(
         displayFrame: LightingFrame?,
-        isGlobalRealistic: Bool,
         showingRealisticDot: Bool
     ) -> some View {
         SectionCard(
@@ -550,16 +530,14 @@ struct LightingStudioView: View {
                 if !showingRealisticDot {
                     StatusChip(text: activeTool.label, color: .accentColor, filled: true)
                 }
-                if isGlobalRealistic {
-                    Picker("点阵显示", selection: $showPixelRealistic) {
-                        Text("画板").tag(false)
-                        Text("实景").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    .frame(width: 102)
+                Picker("点阵显示", selection: $showPixelRealistic) {
+                    Text("画板").tag(false)
+                    Text("实景").tag(true)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.mini)
+                .frame(width: 102)
             }
         } content: {
             VStack {

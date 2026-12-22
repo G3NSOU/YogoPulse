@@ -55,31 +55,17 @@ struct ControlsAndScenesView: View {
         ConsolePage {
             permissionsBanner
 
-            if coordinator.keyboardVisualStyle == .realistic {
-                RealisticKeyboardCanvasView(
-                    mode: .controlPicker,
-                    frame: nil,
-                    selectedControl: selectedControl,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers,
-                    onSelectControl: { control in
-                        selectedControl = control
-                    }
-                )
-            } else {
-                YogoKeyboardCanvasView(
-                    mode: .controlPicker,
-                    frame: nil,
-                    selectedControl: selectedControl,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers,
-                    onSelectControl: { control in
-                        selectedControl = control
-                    }
-                )
-            }
+            RealisticKeyboardCanvasView(
+                mode: .controlPicker,
+                frame: nil,
+                selectedControl: selectedControl,
+                highlightedControl: coordinator.recentTriggeredControl,
+                rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                triggers: coordinator.configuration.triggers,
+                onSelectControl: { control in
+                    selectedControl = control
+                }
+            )
 
             AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
                 controlEditorCard

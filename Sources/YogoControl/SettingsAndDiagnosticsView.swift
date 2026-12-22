@@ -438,28 +438,6 @@ struct SettingsAndDiagnosticsView: View {
     private var generalSystemCard: some View {
         SectionCard("系统与视图偏好", systemImage: "gearshape") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("全局实景键盘")
-                            .font(.callout)
-                        Text("开启后各页面默认显示实景键盘与点阵屏实景折射效果；关闭后所有页面统一显示 2D 示意图。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle("实景键盘", isOn: Binding(
-                        get: { coordinator.keyboardVisualStyle == .realistic },
-                        set: { enabled in
-                            coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                Divider().opacity(0.35)
-
                 Toggle("开机自动启动 YogoPulse（SMAppService）", isOn: Binding(
                     get: { coordinator.launchAtLogin },
                     set: { newValue in Task { await coordinator.setLaunchAtLogin(newValue) } }

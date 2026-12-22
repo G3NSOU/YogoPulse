@@ -103,8 +103,10 @@ final class KeyboardAssetStore {
         }
         if colorScheme == .dark {
             darkCloseUpBezel = img
+            lightCloseUpBezel = nil
         } else {
             lightCloseUpBezel = img
+            darkCloseUpBezel = nil
         }
         return img
     }
@@ -144,8 +146,10 @@ final class KeyboardAssetStore {
         )
         if colorScheme == .dark {
             darkTextures = set
+            lightTextures = nil
         } else {
             lightTextures = set
+            darkTextures = nil
         }
         return set
     }

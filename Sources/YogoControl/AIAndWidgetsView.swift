@@ -42,7 +42,7 @@ struct AIAndWidgetsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 6) {
-                        if coordinator.keyboardVisualStyle == .realistic && showAIDashboardGlass {
+                        if showAIDashboardGlass {
                             FlutedGlassDotMatrixView(
                                 pixels: dashboardPixels,
                                 size: 118,
@@ -54,21 +54,19 @@ struct AIAndWidgetsView: View {
                         HStack(spacing: 6) {
                             legendRow
                         }
-                        if coordinator.keyboardVisualStyle == .realistic {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    showAIDashboardGlass.toggle()
-                                }
-                            } label: {
-                                Label(
-                                    showAIDashboardGlass ? "2D 点阵" : "实景预览",
-                                    systemImage: showAIDashboardGlass ? "square.grid.3x3" : "rectangle.split.3x1"
-                                )
-                                .font(.system(size: 10, weight: .medium))
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showAIDashboardGlass.toggle()
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                        } label: {
+                            Label(
+                                showAIDashboardGlass ? "画板" : "实景",
+                                systemImage: showAIDashboardGlass ? "square.grid.3x3" : "rectangle.split.3x1"
+                            )
+                            .font(.system(size: 10, weight: .medium))
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

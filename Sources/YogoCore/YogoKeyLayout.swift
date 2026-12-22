@@ -158,17 +158,15 @@ public enum YogoKeyLayout {
         return frames.map { $0! }
     }()
 
-    /// Right-hand control column (outside the 16u key block). VIA places the encoder `5,6`
-    /// at `x 16.52, y 2.3` and the two side keys `2,14` / `2,15` as 1.2u squares at
-    /// `x 16.5, y 3.4 / 4.7`; the 6×6 dot-matrix window sits above the encoder at the top-right.
-    /// The encoder is centred on the side-key column (`midX 17.1`) for a straight vertical axis.
-    public static let dotMatrixFrame = PhysicalFrame(x: 16.4, y: 0.0, width: 1.4, height: 1.4)
-    public static let rotaryEncoderFrame = PhysicalFrame(x: 16.6, y: 2.3, width: 1.0, height: 1.0)
-    public static let sideUpperKeyFrame = PhysicalFrame(x: 16.5, y: 3.4, width: 1.2, height: 1.2)
-    public static let sideLowerKeyFrame = PhysicalFrame(x: 16.5, y: 4.7, width: 1.2, height: 1.2)
+    /// Right-hand control column (outside the 16u key block), aligned to the V3 CNC physical
+    /// model proportions (`midX = 17.05` across all 4 controls for a straight vertical axis).
+    public static let dotMatrixFrame = PhysicalFrame(x: 16.20, y: 0.00, width: 1.70, height: 1.70)
+    public static let rotaryEncoderFrame = PhysicalFrame(x: 16.33, y: 1.82, width: 1.44, height: 1.44)
+    public static let sideUpperKeyFrame = PhysicalFrame(x: 16.64, y: 3.44, width: 0.82, height: 0.82)
+    public static let sideLowerKeyFrame = PhysicalFrame(x: 16.64, y: 4.40, width: 0.82, height: 0.82)
 
     /// Full board footprint (key block + control column) in key units.
-    public static let boardWidthUnits = 17.8
+    public static let boardWidthUnits = 17.90
     public static let boardHeightUnits = 6.0
 
     public static func physicalFrame(for index: Int) -> PhysicalFrame? {

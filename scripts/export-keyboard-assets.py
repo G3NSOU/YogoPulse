@@ -473,12 +473,6 @@ def main():
         set_render_visibility(groups["m2"])
         render_to(scene, os.path.join(OUT_DIR, f"side-m2-{mode}.png"))
 
-    # Fluted glass + 4 hex bolts overlay (crisp specular highlights)
-    configure_lighting(base_energies, "light")
-    set_border(scene, borders["glass"])
-    set_render_visibility(groups["glass"])
-    render_to(scene, os.path.join(OUT_DIR, "glass-overlay.png"))
-
     # Fixed orthographic close-up CNC bezel + 4 bolts PNGs (dark & light)
     glass_rect, cavity_rect = export_closeup_bezel(OUT_DIR)
     manifest["closeUpGlassRect"] = glass_rect

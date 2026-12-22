@@ -103,8 +103,8 @@ struct YogoKeyboardCanvasView: View {
     @State private var hovered: YogoBoardElement?
     @State private var lastPainted: YogoBoardElement?
 
-    /// Case margin around the key block, in key units.
-    nonisolated private static let margin = 0.42
+    /// Case margin around the key block, in key units (total 18.70 × 6.80, aspect 2.75 vs V3 2.734).
+    nonisolated private static let margin = 0.40
     nonisolated private static var totalWidthUnits: Double { YogoKeyLayout.boardWidthUnits + margin * 2 }
     nonisolated private static var totalHeightUnits: Double { YogoKeyLayout.boardHeightUnits + margin * 2 }
     nonisolated static var aspectRatio: CGFloat { CGFloat(totalWidthUnits / totalHeightUnits) }
@@ -229,7 +229,7 @@ struct YogoKeyboardCanvasView: View {
         }
     }
 
-    private static let screenInset = 0.16
+    private static let screenInset = 0.25
 
     private func pixelRect(_ index: Int, metrics m: Metrics) -> CGRect {
         let screen = m.rect(YogoKeyLayout.dotMatrixFrame).insetBy(dx: CGFloat(Self.screenInset) * m.unit, dy: CGFloat(Self.screenInset) * m.unit)
@@ -240,11 +240,12 @@ struct YogoKeyboardCanvasView: View {
         return CGRect(x: screen.minX + CGFloat(col) * (cell + gap), y: screen.minY + CGFloat(row) * (cell + gap), width: cell, height: cell)
     }
 
-    /// Fixed-size comfortable left/right rotation targets flanking the encoder (picker mode only).
+    /// Fixed-size comfortable left/right rotation targets flanking the compact V3 inner dial barrel (picker mode only).
     private func rotateTargetRect(clockwise: Bool, metrics m: Metrics) -> CGRect {
         let knob = m.rect(YogoKeyLayout.rotaryEncoderFrame)
+        let capDiameter = knob.width * 0.42
         let d: CGFloat = 22
-        let offsetX = knob.width * 0.5 + d * 0.5 + 3
+        let offsetX = capDiameter * 0.5 + d * 0.5 + 4
         let cx = knob.midX + (clockwise ? offsetX : -offsetX)
         return CGRect(x: cx - d / 2, y: knob.midY - d / 2, width: d, height: d)
     }
@@ -367,6 +368,7 @@ struct YogoKeyboardCanvasView: View {
         drawKnob(in: &ctx, metrics: m)
         drawSideKey(.sideUpper, frame: YogoKeyLayout.sideUpperKeyFrame, in: &ctx, metrics: m)
         drawSideKey(.sideLower, frame: YogoKeyLayout.sideLowerKeyFrame, in: &ctx, metrics: m)
+        drawBranding(in: &ctx, metrics: m)
     }
 
     private func drawScreen(in ctx: inout GraphicsContext, metrics m: Metrics) {
@@ -401,8 +403,8 @@ struct YogoKeyboardCanvasView: View {
             line.addLine(to: CGPoint(x: bezel.maxX - u * 0.08, y: y))
             ctx.stroke(line, with: .color(Color.white.opacity(0.055)), lineWidth: 0.5)
         }
-        let boltInset = u * 0.11
-        let boltSize = max(2.2, u * 0.085)
+        let boltInset = u * 0.14
+        let boltSize = max(2.6, u * 0.11)
         for (bx, by) in [
             (bezel.minX + boltInset, bezel.minY + boltInset),
             (bezel.maxX - boltInset, bezel.minY + boltInset),
@@ -421,18 +423,24 @@ struct YogoKeyboardCanvasView: View {
         let anyActive = isActive(.rotaryPress) || isActive(.rotaryClockwise) || isActive(.rotaryCounterclockwise)
         let hoveredKnob = hovered == .control(.rotaryPress)
 
-        // Concentric recessed machined seat ring (matching V3 hardware).
-        let seatRect = rect.insetBy(dx: -u * 0.12, dy: -u * 0.12)
-        let seatPath = Path(ellipseIn: seatRect)
-        ctx.fill(seatPath, with: .color(Color.white.opacity(0.05)))
-        ctx.stroke(seatPath, with: .color(Color.white.opacity(0.14)), lineWidth: 0.75)
+        // Outer concentric machined turned-seat recess ring filling the full 1.44u frame (matching V3 hardware).
+        let seatPath = Path(ellipseIn: rect)
+        ctx.fill(seatPath, with: .color(Color.white.opacity(0.04)))
+        ctx.stroke(seatPath, with: .color(Color.white.opacity(anyActive ? 0.34 : 0.18)), lineWidth: max(0.75, u * 0.02))
 
-        let barrelRect = rect.insetBy(dx: u * 0.06, dy: u * 0.06)
+        // Compact V3 metallic barrel centered inside the concentric turned seat.
+        let barrelSize = rect.width * 0.42
+        let barrelRect = CGRect(
+            x: rect.midX - barrelSize / 2,
+            y: rect.midY - barrelSize / 2,
+            width: barrelSize,
+            height: barrelSize
+        )
         let barrel = Path(ellipseIn: barrelRect)
         var shadowed = ctx
         shadowed.addFilter(.shadow(color: anyActive ? Color.accentColor.opacity(0.65) : Color.black.opacity(0.55), radius: u * (anyActive ? 0.22 : 0.12), y: anyActive ? 0 : u * 0.04))
         shadowed.fill(barrel, with: .radialGradient(
-            Gradient(colors: [Color(red: 0.76, green: 0.78, blue: 0.82), Color(red: 0.42, green: 0.45, blue: 0.50)]),
+            Gradient(colors: [Color(red: 0.78, green: 0.80, blue: 0.84), Color(red: 0.42, green: 0.45, blue: 0.50)]),
             center: CGPoint(x: barrelRect.minX + barrelRect.width * 0.32, y: barrelRect.minY + barrelRect.height * 0.28),
             startRadius: 0,
             endRadius: barrelRect.width * 0.85
@@ -442,27 +450,33 @@ struct YogoKeyboardCanvasView: View {
         let baseAngle = rotaryAngleDegrees * .pi / 180.0
         for t in 0..<ticks {
             let a = baseAngle + Double(t) / Double(ticks) * .pi * 2
-            let r0 = barrelRect.width / 2 * 0.80
+            let r0 = barrelRect.width / 2 * 0.78
             let r1 = barrelRect.width / 2 * 0.98
             var tick = Path()
             tick.move(to: CGPoint(x: barrelRect.midX + CGFloat(cos(a)) * r0, y: barrelRect.midY + CGFloat(sin(a)) * r0))
             tick.addLine(to: CGPoint(x: barrelRect.midX + CGFloat(cos(a)) * r1, y: barrelRect.midY + CGFloat(sin(a)) * r1))
-            ctx.stroke(tick, with: .color(Color.black.opacity(0.35)), lineWidth: max(0.6, u * 0.022))
+            ctx.stroke(tick, with: .color(Color.black.opacity(0.35)), lineWidth: max(0.5, u * 0.016))
         }
 
-        // Matte black flat dial top face + white orientation dot.
-        let faceRect = barrelRect.insetBy(dx: barrelRect.width * 0.14, dy: barrelRect.height * 0.14)
+        // Matte black flat dial top face (80% of barrel diameter) + rotating white orientation dot.
+        let faceSize = barrelRect.width * 0.80
+        let faceRect = CGRect(
+            x: barrelRect.midX - faceSize / 2,
+            y: barrelRect.midY - faceSize / 2,
+            width: faceSize,
+            height: faceSize
+        )
         let facePath = Path(ellipseIn: faceRect)
         ctx.fill(facePath, with: .linearGradient(
-            Gradient(colors: [Color(red: 0.15, green: 0.16, blue: 0.19), Color(red: 0.07, green: 0.08, blue: 0.10)]),
+            Gradient(colors: [Color(red: 0.16, green: 0.17, blue: 0.20), Color(red: 0.07, green: 0.08, blue: 0.10)]),
             startPoint: CGPoint(x: faceRect.midX, y: faceRect.minY),
             endPoint: CGPoint(x: faceRect.midX, y: faceRect.maxY)
         ))
-        ctx.stroke(barrel, with: .color(anyActive ? Color.accentColor : (hoveredKnob ? Color.white.opacity(0.85) : Color.white.opacity(0.24))), lineWidth: anyActive ? max(1.5, u * 0.05) : 0.9)
+        ctx.stroke(barrel, with: .color(anyActive ? Color.accentColor : (hoveredKnob ? Color.white.opacity(0.85) : Color.white.opacity(0.24))), lineWidth: anyActive ? max(1.4, u * 0.045) : 0.85)
 
         let dotAngle = baseAngle - .pi / 2
         let dotDist = faceRect.width * 0.30
-        let dotSize = max(2.2, u * 0.085)
+        let dotSize = max(1.9, u * 0.062)
         let dotCenter = CGPoint(
             x: faceRect.midX + CGFloat(cos(dotAngle)) * dotDist,
             y: faceRect.midY + CGFloat(sin(dotAngle)) * dotDist
@@ -489,8 +503,8 @@ struct YogoKeyboardCanvasView: View {
 
     private func drawSideKey(_ control: KeyboardControl, frame f: YogoKeyLayout.PhysicalFrame, in ctx: inout GraphicsContext, metrics m: Metrics) {
         let u = m.unit
-        let rect = m.rect(f, inset: u * 0.08)
-        let path = Path(roundedRect: rect, cornerRadius: u * 0.2, style: .continuous)
+        let rect = m.rect(f, inset: u * 0.03)
+        let path = Path(roundedRect: rect, cornerRadius: u * 0.14, style: .continuous)
         let active = isActive(control)
         let isHovered = hovered == .control(control)
         // V3 physical hardware: M1 (upper) is pearl white with black center dot; M2 (lower) is matte black with white center dot.
@@ -502,17 +516,202 @@ struct YogoKeyboardCanvasView: View {
         ctx.stroke(path, with: .color(active ? Color.accentColor : (isHovered ? Color.white.opacity(0.85) : Color.white.opacity(0.18))), lineWidth: active ? max(1.5, u * 0.05) : 0.8)
 
         let ink: Color = isUpper ? Color.black.opacity(0.76) : Color.white.opacity(0.86)
-        let dotSize = max(2.4, u * 0.10)
+        let dotSize = max(2.2, u * 0.085)
         let hint = triggerLabel(for: control)
-        if let hint, u >= 26 {
-            let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - u * 0.14 - dotSize / 2, width: dotSize, height: dotSize)
+        if let hint, u >= 28 {
+            let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - u * 0.12 - dotSize / 2, width: dotSize, height: dotSize)
             ctx.fill(Path(ellipseIn: dotRect), with: .color(ink))
-            let sub = Text(hint).font(.system(size: max(6, u * 0.165), weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.72))
-            ctx.draw(sub, at: CGPoint(x: rect.midX, y: rect.midY + u * 0.17), anchor: .center)
+            let sub = Text(hint).font(.system(size: max(5.5, u * 0.14), weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.72))
+            ctx.draw(sub, at: CGPoint(x: rect.midX, y: rect.midY + u * 0.14), anchor: .center)
         } else {
             let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - dotSize / 2, width: dotSize, height: dotSize)
             ctx.fill(Path(ellipseIn: dotRect), with: .color(ink))
         }
+    }
+
+    // MARK: - V3 Right-Column Engraving & Bottom-Right YOGO 75 Vector Stencil Logo
+
+    private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics) {
+        let u = m.unit
+        guard u >= 12 else { return }
+
+        // 1) Vertical credit running strictly alongside the left edge of M1/M2 (x = 16.46, y = 3.46...5.18).
+        let creditX = m.origin.x + 16.46 * u
+        let creditMidY = m.origin.y + (3.46 + 5.18) * 0.5 * u
+        let creditSize = max(3.6, u * 0.082)
+        let creditText = ctx.resolve(
+            Text("YOGO  |  DESIGNED BY ATK GEAR")
+                .font(.system(size: creditSize, weight: .regular, design: .default))
+                .tracking(max(0.12, u * 0.008))
+                .foregroundStyle(Color.white.opacity(0.32))
+        )
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: creditX, y: creditMidY)
+            layerCtx.rotate(by: .degrees(90))
+            layerCtx.draw(creditText, at: .zero, anchor: .center)
+        }
+
+        // 2) Bottom-right YOGO 75 vector stencil logo + "75% MECHANICAL / SWITCH KEYBOARD".
+        let centerX = m.origin.x + 17.05 * u
+        let logoTop = m.origin.y + 5.47 * u
+        let totalW = 1.50 * u
+        let logoLeft = centerX - totalW / 2
+        let row1H = 0.240 * u
+        let strokeW = max(0.80, u * 0.036)
+        let wordmarkInk = Color.white.opacity(0.56)
+
+        drawYogo75StencilWordmark(
+            in: &ctx,
+            origin: CGPoint(x: logoLeft, y: logoTop),
+            width: totalW,
+            height: row1H,
+            lineWidth: strokeW,
+            color: wordmarkInk
+        )
+
+        // Sub-caption row ("75%" + stacked "MECHANICAL / SWITCH KEYBOARD") spanning the same width.
+        let subTop = m.origin.y + 5.79 * u
+        let subH = 0.240 * u
+        let subMidY = subTop + subH * 0.5
+        let subInk = Color.white.opacity(0.42)
+
+        let pctText = ctx.resolve(
+            Text("75%")
+                .font(.system(size: max(5.8, u * 0.245), weight: .light, design: .rounded))
+                .foregroundStyle(subInk)
+        )
+        ctx.draw(pctText, at: CGPoint(x: logoLeft, y: subMidY), anchor: .leading)
+
+        let specSize = max(3.4, u * 0.088)
+        let lineOffset = specSize * 0.62
+        let mechLine = ctx.resolve(
+            Text("MECHANICAL")
+                .font(.system(size: specSize, weight: .regular, design: .default))
+                .tracking(max(0.12, u * 0.008))
+                .foregroundStyle(subInk)
+        )
+        let switchLine = ctx.resolve(
+            Text("SWITCH KEYBOARD")
+                .font(.system(size: specSize, weight: .regular, design: .default))
+                .tracking(max(0.08, u * 0.005))
+                .foregroundStyle(subInk)
+        )
+        let specX = logoLeft + totalW * 0.365
+        ctx.draw(mechLine, at: CGPoint(x: specX, y: subMidY - lineOffset), anchor: .leading)
+        ctx.draw(switchLine, at: CGPoint(x: specX, y: subMidY + lineOffset), anchor: .leading)
+    }
+
+    private func drawYogo75StencilWordmark(
+        in ctx: inout GraphicsContext,
+        origin: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        lineWidth: CGFloat,
+        color: Color
+    ) {
+        // Horizontal layout units summing to 6.70 total normalized units across `width`.
+        // Y(0.95) + gap(0.20) + O(0.95) + gap(0.20) + G(0.95) + gap(0.20) + O(0.95) + sp(0.58) + 7(0.76) + gap(0.16) + 5(0.80) = 6.70
+        let unitW = width / 6.70
+        let h = height
+        let ox = origin.x
+        let oy = origin.y
+
+        func pt(_ gx: CGFloat, _ gy: CGFloat, xOffset: CGFloat) -> CGPoint {
+            CGPoint(x: ox + xOffset + gx * unitW, y: oy + gy * h)
+        }
+
+        var path = Path()
+
+        // --- Y (rounded geometric split-stencil lowercase 'y') ---
+        do {
+            let x = 0.0 * unitW
+            let r = 0.24
+            // Left hook: (0, 0) -> down -> rounded corner -> across mid-line y=0.52 stopping at gap x=0.76
+            path.move(to: pt(0.03, 0.02, xOffset: x))
+            path.addLine(to: pt(0.03, 0.52 - r, xOffset: x))
+            path.addQuadCurve(to: pt(0.03 + r, 0.52, xOffset: x), control: pt(0.03, 0.52, xOffset: x))
+            path.addLine(to: pt(0.72, 0.52, xOffset: x))
+
+            // Right stem + bottom tail: (0.94, 0.02) -> down -> rounded bottom-right -> left to (0.04, 0.98)
+            path.move(to: pt(0.94, 0.02, xOffset: x))
+            path.addLine(to: pt(0.94, 0.98 - r * 1.1, xOffset: x))
+            path.addQuadCurve(to: pt(0.94 - r * 1.1, 0.98, xOffset: x), control: pt(0.94, 0.98, xOffset: x))
+            path.addLine(to: pt(0.08, 0.98, xOffset: x))
+        }
+
+        // --- O (split vertically into left '(' and right ')' halves at x=0.475) ---
+        func appendSplitO(at xUnits: CGFloat) {
+            let x = xUnits * unitW
+            let r = 0.28
+            // Left half
+            path.move(to: pt(0.38, 0.02, xOffset: x))
+            path.addLine(to: pt(0.02 + r, 0.02, xOffset: x))
+            path.addQuadCurve(to: pt(0.02, 0.02 + r, xOffset: x), control: pt(0.02, 0.02, xOffset: x))
+            path.addLine(to: pt(0.02, 0.98 - r, xOffset: x))
+            path.addQuadCurve(to: pt(0.02 + r, 0.98, xOffset: x), control: pt(0.02, 0.98, xOffset: x))
+            path.addLine(to: pt(0.38, 0.98, xOffset: x))
+
+            // Right half
+            path.move(to: pt(0.57, 0.02, xOffset: x))
+            path.addLine(to: pt(0.93 - r, 0.02, xOffset: x))
+            path.addQuadCurve(to: pt(0.93, 0.02 + r, xOffset: x), control: pt(0.93, 0.02, xOffset: x))
+            path.addLine(to: pt(0.93, 0.98 - r, xOffset: x))
+            path.addQuadCurve(to: pt(0.93 - r, 0.98, xOffset: x), control: pt(0.93, 0.98, xOffset: x))
+            path.addLine(to: pt(0.57, 0.98, xOffset: x))
+        }
+        appendSplitO(at: 1.15)
+
+        // --- G (split top cap + lower-right inward crossbar) ---
+        do {
+            let x = 2.30 * unitW
+            let r = 0.28
+            // Left/bottom/inner-bar body
+            path.move(to: pt(0.38, 0.02, xOffset: x))
+            path.addLine(to: pt(0.02 + r, 0.02, xOffset: x))
+            path.addQuadCurve(to: pt(0.02, 0.02 + r, xOffset: x), control: pt(0.02, 0.02, xOffset: x))
+            path.addLine(to: pt(0.02, 0.98 - r, xOffset: x))
+            path.addQuadCurve(to: pt(0.02 + r, 0.98, xOffset: x), control: pt(0.02, 0.98, xOffset: x))
+            path.addLine(to: pt(0.93 - r, 0.98, xOffset: x))
+            path.addQuadCurve(to: pt(0.93, 0.98 - r, xOffset: x), control: pt(0.93, 0.98, xOffset: x))
+            path.addLine(to: pt(0.93, 0.50, xOffset: x))
+            path.addLine(to: pt(0.49, 0.50, xOffset: x))
+
+            // Separate upper-right cap segment
+            path.move(to: pt(0.57, 0.02, xOffset: x))
+            path.addLine(to: pt(0.93 - r, 0.02, xOffset: x))
+            path.addQuadCurve(to: pt(0.93, 0.02 + r, xOffset: x), control: pt(0.93, 0.02, xOffset: x))
+            path.addLine(to: pt(0.93, 0.30, xOffset: x))
+        }
+
+        appendSplitO(at: 3.45)
+
+        // --- 7 (clean geometric angled numeral) ---
+        do {
+            let x = 4.98 * unitW
+            path.move(to: pt(0.02, 0.02, xOffset: x))
+            path.addLine(to: pt(0.74, 0.02, xOffset: x))
+            path.addLine(to: pt(0.24, 0.98, xOffset: x))
+        }
+
+        // --- 5 (clean geometric rounded numeral) ---
+        do {
+            let x = 5.90 * unitW
+            let r = 0.25
+            path.move(to: pt(0.76, 0.02, xOffset: x))
+            path.addLine(to: pt(0.06, 0.02, xOffset: x))
+            path.addLine(to: pt(0.06, 0.44, xOffset: x))
+            path.addLine(to: pt(0.53, 0.44, xOffset: x))
+            path.addQuadCurve(to: pt(0.78, 0.44 + r, xOffset: x), control: pt(0.78, 0.44, xOffset: x))
+            path.addLine(to: pt(0.78, 0.98 - r, xOffset: x))
+            path.addQuadCurve(to: pt(0.53, 0.98, xOffset: x), control: pt(0.78, 0.98, xOffset: x))
+            path.addLine(to: pt(0.04, 0.98, xOffset: x))
+        }
+
+        ctx.stroke(
+            path,
+            with: .color(color),
+            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+        )
     }
 
     private static func v3Legend(for label: String) -> String {

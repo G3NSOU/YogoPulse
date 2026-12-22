@@ -15,23 +15,13 @@ struct OverviewView: View {
                 unsupportedDeviceBanner
             }
 
-            if coordinator.keyboardVisualStyle == .realistic {
-                RealisticKeyboardCanvasView(
-                    mode: .liveMirror,
-                    frame: coordinator.engineStatus.activeCompositeFrame,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers
-                )
-            } else {
-                YogoKeyboardCanvasView(
-                    mode: .liveMirror,
-                    frame: coordinator.engineStatus.activeCompositeFrame,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers
-                )
-            }
+            RealisticKeyboardCanvasView(
+                mode: .liveMirror,
+                frame: coordinator.engineStatus.activeCompositeFrame,
+                highlightedControl: coordinator.recentTriggeredControl,
+                rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                triggers: coordinator.configuration.triggers
+            )
 
             dotMatrixBrightnessStrip
 
@@ -83,20 +73,6 @@ struct OverviewView: View {
                     filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
                 )
             }
-
-            Spacer(minLength: 8)
-
-            Toggle("实景键盘", isOn: Binding(
-                get: { coordinator.keyboardVisualStyle == .realistic },
-                set: { enabled in
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
-                    }
-                }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .help("全局开关：开启后各页面显示实景键盘与点阵屏实景折射效果；关闭后所有页面统一显示 2D 示意图")
         }
     }
 
