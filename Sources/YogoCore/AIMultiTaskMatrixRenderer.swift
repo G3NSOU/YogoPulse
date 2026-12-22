@@ -10,6 +10,15 @@ public enum AIMultiTaskMatrixRenderer {
     public static let animationDuration: TimeInterval = 1.6
     public static let defaultAnimationFPS: Double = 5.0
 
+    public static func recommendedAnimationFPS(for style: AILightingStyleConfig) -> Double {
+        switch style.matrixLayout {
+        case .centeredIcon:
+            return 30.0
+        case .multiTaskRows, .cornerBadge:
+            return (style.workingAnimation == .breathe || style.alertAnimation == .breathe) ? 16.0 : 12.0
+        }
+    }
+
     private static let black = RGBColor(red: 0, green: 0, blue: 0)
     private static let white = RGBColor(red: 255, green: 255, blue: 255)
     private static let amber = RGBColor(red: 255, green: 168, blue: 0)
@@ -555,7 +564,7 @@ public enum AIMultiTaskMatrixRenderer {
         let stepCount: Int
         switch style.matrixLayout {
         case .centeredIcon:
-            stepCount = 16
+            stepCount = 32
         case .multiTaskRows:
             stepCount = (style.workingAnimation == .breathe) ? 12 : 10
         case .cornerBadge:

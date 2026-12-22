@@ -801,7 +801,10 @@ public actor AIMonitorService {
                         style: style
                     ) {
                         dashboardStartedAt = dashboardStartedAt ?? now
-                        dashboardContent = .animation(anim, framesPerSecond: AIMultiTaskMatrixRenderer.defaultAnimationFPS)
+                        dashboardContent = .animation(
+                            anim,
+                            framesPerSecond: AIMultiTaskMatrixRenderer.recommendedAnimationFPS(for: style)
+                        )
                     } else {
                         dashboardContent = nil
                     }

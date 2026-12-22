@@ -244,7 +244,7 @@ struct AIAndWidgetsView: View {
                         }
 
                         HStack(alignment: .center, spacing: 14) {
-                            TimelineView(.animation(minimumInterval: 0.14)) { timeline in
+                            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                                 let phase = timeline.date.timeIntervalSinceReferenceDate
                                 let pixels = samplePreviewPixels(phase: phase, style: style)
                                 DotMatrixPreview(pixels: pixels, cellSize: 15, spacing: 3.5)

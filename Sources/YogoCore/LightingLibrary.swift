@@ -735,7 +735,7 @@ public enum LightingBuiltInPresets {
 
     private static func cyberPulsePixels() throws -> BuiltInPreset {
         let duration: TimeInterval = 2.0
-        let stepCount = 16
+        let stepCount = 32
         let cyan = RGBColor(red: 0, green: 225, blue: 255)
         let violet = RGBColor(red: 155, green: 40, blue: 255)
         let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
@@ -767,9 +767,9 @@ public enum LightingBuiltInPresets {
         return BuiltInPreset(
             id: "builtin.cyberPulsePixels",
             title: animation.name,
-            summary: "6×6 环形渐进青紫波纹，2.0s 闭合循环，2.4G 下默认 6 FPS 流畅运行",
+            summary: "6×6 环形渐进青紫波纹，2.0s 闭合循环（有线 24 FPS / 2.4G 自动限幅 6 FPS）",
             includesBacklight: false,
-            recommendedFPS: 6.0,
+            recommendedFPS: 24.0,
             animation: animation
         )
     }

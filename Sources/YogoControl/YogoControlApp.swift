@@ -15,8 +15,10 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
+        NSWindow.allowsAutomaticWindowTabbing = false
         // Launch as a menu-bar-only accessory (like Berth); only show in Dock while the console window is open.
         NSApp.setActivationPolicy(.accessory)
+        NSApp.mainMenu = makeMainMenu()
         applyBundledAppIcon()
 
         guard let coordinator else { return }
@@ -84,6 +86,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setContentSize(NSSize(width: 1120, height: 740))
         window.contentMinSize = NSSize(width: 960, height: 640)
         window.isReleasedWhenClosed = false
+        window.isRestorable = false
         window.center()
         window.delegate = self
 
@@ -122,6 +125,57 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func openConsoleFromMenu(_ sender: Any?) {
+        openConsoleWindow(section: coordinator?.selectedSection ?? .overview)
+    }
+
+    private func makeMainMenu() -> NSMenu {
+        let mainMenu = NSMenu()
+
+        // App Menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "YogoControl")
+        let openItem = NSMenuItem(title: "打开控制台…", action: #selector(openConsoleFromMenu(_:)), keyEquivalent: ",")
+        openItem.target = self
+        appMenu.addItem(openItem)
+        appMenu.addItem(.separator())
+        let hideItem = NSMenuItem(title: "隐藏 YogoControl", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(hideItem)
+        let hideOthersItem = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(NSMenuItem(title: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "退出 YogoControl", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit Menu (enables standard copy/paste/undo inside console TextFields)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // Window Menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windowMenu.addItem(NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        return mainMenu
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -149,19 +203,18 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 @main
-struct YogoControlApp: App {
-    @NSApplicationDelegateAdaptor(YogoAppDelegate.self) private var appDelegate
-    private let coordinator: AppCoordinator
+@MainActor
+enum YogoControlMain {
+    private static var retainedDelegate: YogoAppDelegate?
 
-    init() {
+    static func main() {
+        let app = NSApplication.shared
         let coordinator = AppCoordinator()
-        self.coordinator = coordinator
-        appDelegate.coordinator = coordinator
-    }
-
-    var body: some Scene {
-        Settings {
-            EmptyView()
-        }
+        let delegate = YogoAppDelegate()
+        delegate.coordinator = coordinator
+        retainedDelegate = delegate
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }

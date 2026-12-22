@@ -477,13 +477,16 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(Array(customAgy[0..<30]) == Array(customCodex[0..<30]))
         #expect(Array(customAgy[0..<30]).allSatisfy { $0.green >= $0.red })
 
-        // Animation builder produces a closed-loop 6×5 ripple across all 4 working motion styles.
+        // Animation builder produces a closed-loop 6×5 ripple across all 4 working motion styles,
+        // with 33 keyframes (32 steps) and 30 FPS recommendation for smooth wired playback.
+        #expect(AIMultiTaskMatrixRenderer.recommendedAnimationFPS(for: style) == 30.0)
         for motion in AIWorkingAnimationStyle.allCases {
             var mStyle = style
             mStyle.workingAnimation = motion
             let anim = try #require(try AIMultiTaskMatrixRenderer.animation(tasks: [agy], focusedTaskID: agy.task, style: mStyle))
             if motion != .steady {
                 #expect(anim.loops == true)
+                #expect(anim.keyframes.count == 33)
                 #expect(anim.keyframes.first?.frame == anim.keyframes.last?.frame)
             } else {
                 #expect(anim.loops == false)
