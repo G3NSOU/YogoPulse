@@ -368,4 +368,24 @@ import YogoCore
     #expect(legacy.preferences.dotMatrixBrightness == 1.0)
     #expect(legacy.preferences.dotMatrixBrightnessShortcut == .default)
     #expect(legacy.preferences.aiLightingStyle.centeredRippleCustomColor == nil)
+    #expect(legacy.preferences.hasCompletedOnboarding == false)
+}
+
+@Test func onboardingPreferenceDefaultsFalseAndRoundTrips() throws {
+    let defaultPrefs = AppPreferences()
+    #expect(defaultPrefs.hasCompletedOnboarding == false)
+
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let legacyPrefsJSON = """
+    { "preferredTransport": "wireless" }
+    """
+    let decodedLegacy = try decoder.decode(AppPreferences.self, from: Data(legacyPrefsJSON.utf8))
+    #expect(decodedLegacy.hasCompletedOnboarding == false)
+
+    var completedPrefs = AppPreferences()
+    completedPrefs.hasCompletedOnboarding = true
+    let roundTripped = try decoder.decode(AppPreferences.self, from: encoder.encode(completedPrefs))
+    #expect(roundTripped.hasCompletedOnboarding == true)
 }

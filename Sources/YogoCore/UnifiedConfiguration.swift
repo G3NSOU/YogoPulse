@@ -686,6 +686,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var aiLightingStyle: AILightingStyleConfig
     public var dotMatrixBrightness: Double
     public var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
+    public var hasCompletedOnboarding: Bool
 
     private enum CodingKeys: String, CodingKey {
         case preferredTransport
@@ -704,6 +705,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case aiLightingStyle
         case dotMatrixBrightness
         case dotMatrixBrightnessShortcut
+        case hasCompletedOnboarding
     }
 
     public init(
@@ -722,7 +724,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         backlightColorCalibration: BacklightColorCalibration = .neutral,
         aiLightingStyle: AILightingStyleConfig = .default,
         dotMatrixBrightness: Double = 1.0,
-        dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig = .default
+        dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig = .default,
+        hasCompletedOnboarding: Bool = false
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -740,6 +743,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.aiLightingStyle = aiLightingStyle
         self.dotMatrixBrightness = DotMatrixBrightness.clamp(dotMatrixBrightness)
         self.dotMatrixBrightnessShortcut = dotMatrixBrightnessShortcut
+        self.hasCompletedOnboarding = hasCompletedOnboarding
     }
 
     public init(from decoder: Decoder) throws {
@@ -765,6 +769,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
             DotMatrixBrightnessShortcutConfig.self,
             forKey: .dotMatrixBrightnessShortcut
         ) ?? .default
+        self.hasCompletedOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
     }
 }
 

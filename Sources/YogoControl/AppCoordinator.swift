@@ -79,6 +79,7 @@ public final class AppCoordinator {
     public private(set) var dotMatrixBrightness: Double
     public private(set) var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
     public private(set) var launchAtLogin: Bool
+    public private(set) var hasCompletedOnboarding: Bool
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
     public private(set) var deviceSnapshot: YogoDeviceSnapshot?
@@ -194,6 +195,7 @@ public final class AppCoordinator {
             ? defaultConfig.preferences.dotMatrixBrightness
             : 1.0
         self.launchAtLogin = defaultConfig.preferences.launchAtLogin
+        self.hasCompletedOnboarding = defaultConfig.preferences.hasCompletedOnboarding
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
         self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
@@ -278,6 +280,7 @@ public final class AppCoordinator {
         dotMatrixBrightnessShortcut = configuration.preferences.dotMatrixBrightnessShortcut
         lastNonZeroDotMatrixBrightness = dotMatrixBrightness > 0.01 ? dotMatrixBrightness : 1.0
         launchAtLogin = configuration.preferences.launchAtLogin
+        hasCompletedOnboarding = configuration.preferences.hasCompletedOnboarding
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
         enableAIMonitoring = configuration.preferences.enableAIMonitoring
@@ -990,6 +993,13 @@ public final class AppCoordinator {
         statusMessage = enabled ? "已启用 6×6 多任务看板模式。" : "已切换为单任务主提醒模式。"
         await diagnosticsLog.log("6×6 多任务看板：\(enabled ? "已启用" : "单任务模式")", category: .config, level: .info)
         await refreshLogs()
+    }
+
+    public func completeOnboarding() {
+        guard !hasCompletedOnboarding || !configuration.preferences.hasCompletedOnboarding else { return }
+        configuration.preferences.hasCompletedOnboarding = true
+        hasCompletedOnboarding = true
+        persistConfiguration(context: "保存首次引导完成状态")
     }
 
     public func setAllowKnobLongPressConfirmation(_ enabled: Bool) async {

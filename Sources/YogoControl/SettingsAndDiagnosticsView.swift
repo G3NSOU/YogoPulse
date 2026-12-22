@@ -37,6 +37,7 @@ struct SettingsAndDiagnosticsView: View {
             backlightCalibrationCard
             generalSystemCard
             diagnosticsCard
+            aboutCard
         }
         .onAppear {
             draftCalibration = coordinator.backlightColorCalibration
@@ -554,6 +555,54 @@ struct SettingsAndDiagnosticsView: View {
                                     .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7)
                             )
                     )
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. About & Open Source Attribution
+
+    private var aboutCard: some View {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        let appIcon: NSImage? = {
+            if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+               let image = NSImage(contentsOf: icnsURL) {
+                return image
+            }
+            return Bundle.main.image(forResource: "AppIcon")
+        }()
+
+        return SectionCard("关于 YogoPulse", systemImage: "info.circle") {
+            Button("重新打开使用引导") {
+                YogoAppDelegate.shared?.openOnboardingWindow()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        } content: {
+            HStack(alignment: .center, spacing: 14) {
+                if let appIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 52, height: 52)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("YogoPulse")
+                            .font(.headline)
+                        StatusChip(text: "v\(version) (\(build))", color: .accentColor, filled: true)
+                        StatusChip(text: "MIT 开源", color: .green, filled: true)
+                    }
+                    Text("作者 / 出品：G3NSOU · 杭州九宸幻映文化传媒有限公司")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                    Text("专为 ATK YOGO 75 PRO 打造的原生 macOS 驱动与桌面光效伙伴，欢迎 Fork 自由拓展、优化功能并共同维护。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

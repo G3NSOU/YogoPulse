@@ -10,6 +10,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var coordinator: AppCoordinator?
     private var menuBarController: MenuBarPopoverController?
     private var consoleWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
     private var isTerminating = false
     private var terminationCompleted = false
 
@@ -28,6 +29,9 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         Task { @MainActor in
             await coordinator.start()
+            if !coordinator.hasCompletedOnboarding {
+                self.openOnboardingWindow()
+            }
         }
     }
 
@@ -46,6 +50,26 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func openOnboardingWindow() {
+        guard let coordinator else { return }
+        prepareToShowConsoleWindow()
+
+        let window = ensureOnboardingWindow(coordinator: coordinator)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func closeOnboardingWindow(openConsole: Bool) {
+        coordinator?.completeOnboarding()
+        onboardingWindow?.close()
+        if openConsole {
+            openConsoleWindow(section: .overview)
+        } else {
+            scheduleDockVisibilitySync()
+        }
+    }
+
     func prepareToShowConsoleWindow() {
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
@@ -62,9 +86,44 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let closed = notification.object as? NSWindow, closed == consoleWindow {
+        guard let closed = notification.object as? NSWindow else { return }
+        if closed == onboardingWindow {
+            coordinator?.completeOnboarding()
+            scheduleDockVisibilitySync()
+        } else if closed == consoleWindow {
             scheduleDockVisibilitySync()
         }
+    }
+
+    private func ensureOnboardingWindow(coordinator: AppCoordinator) -> NSWindow {
+        if let existing = onboardingWindow {
+            return existing
+        }
+
+        let rootView = OnboardingView(
+            coordinator: coordinator,
+            onSkip: { [weak self] in self?.closeOnboardingWindow(openConsole: false) },
+            onFinishOpenConsole: { [weak self] in self?.closeOnboardingWindow(openConsole: true) },
+            onFinishToMenuBar: { [weak self] in self?.closeOnboardingWindow(openConsole: false) }
+        )
+        let hostingController = NSHostingController(rootView: rootView)
+
+        let window = NSWindow(contentViewController: hostingController)
+        window.identifier = NSUserInterfaceItemIdentifier("onboarding")
+        window.title = "欢迎使用 YogoPulse"
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.setContentSize(NSSize(width: 780, height: 580))
+        window.contentMinSize = NSSize(width: 780, height: 580)
+        window.contentMaxSize = NSSize(width: 780, height: 580)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.center()
+        window.delegate = self
+
+        self.onboardingWindow = window
+        return window
     }
 
     private func ensureConsoleWindow(coordinator: AppCoordinator) -> NSWindow {
@@ -102,7 +161,8 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func syncDockVisibility() {
         let hasVisibleConsole = (consoleWindow?.isVisible == true) && (consoleWindow?.isMiniaturized == false)
-        if hasVisibleConsole {
+        let hasVisibleOnboarding = (onboardingWindow?.isVisible == true) && (onboardingWindow?.isMiniaturized == false)
+        if hasVisibleConsole || hasVisibleOnboarding {
             if NSApp.activationPolicy() != .regular {
                 NSApp.setActivationPolicy(.regular)
                 applyBundledAppIcon()
@@ -125,6 +185,25 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func openAboutPanel(_ sender: Any?) {
+        prepareToShowConsoleWindow()
+        let credits = NSAttributedString(
+            string: "作者 / 出品：G3NSOU · 杭州九宸幻映文化传媒有限公司\n开源协议：MIT License\n\n欢迎 Fork 自行拓展、优化功能并与社区共同维护。",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+        )
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits
+        ])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func openOnboardingFromMenu(_ sender: Any?) {
+        openOnboardingWindow()
+    }
+
     @objc private func openConsoleFromMenu(_ sender: Any?) {
         openConsoleWindow(section: coordinator?.selectedSection ?? .overview)
     }
@@ -135,6 +214,13 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // App Menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "YogoPulse")
+        let aboutItem = NSMenuItem(title: "关于 YogoPulse", action: #selector(openAboutPanel(_:)), keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        let onboardingItem = NSMenuItem(title: "使用引导与教程…", action: #selector(openOnboardingFromMenu(_:)), keyEquivalent: "")
+        onboardingItem.target = self
+        appMenu.addItem(onboardingItem)
+        appMenu.addItem(.separator())
         let openItem = NSMenuItem(title: "打开控制台…", action: #selector(openConsoleFromMenu(_:)), keyEquivalent: ",")
         openItem.target = self
         appMenu.addItem(openItem)
