@@ -532,13 +532,14 @@ struct YogoKeyboardCanvasView: View {
 
     // MARK: - V3 Bottom-Right YOGO 75 Badge (Single Unified Image — Scales Strictly With Board)
 
-    /// Exact V3 physical badge footprint (18.80 mm × 7.05 mm at 18.95 mm/u ≈ 0.992u × 0.372u,
-    /// exact 512:192 aspect ratio, centered on the right column midX = 17.05 and aligned with row 5 bottom).
+    /// Exact top 84/192 rows of the V3 bottom-right badge footprint (512:84 aspect ratio,
+    /// height = 0.372 * 84 / 192 = 0.16275u), keeping x/y/width locked so 'YOGO 75' stays at
+    /// the exact same relative position as Build 8 with zero shift.
     private static let yogo75BadgeFrame = YogoKeyLayout.PhysicalFrame(
         x: 16.554,
         y: 5.62,
         width: 0.992,
-        height: 0.372
+        height: 0.16275
     )
 
     private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics, badgeImage: NSImage?) {

@@ -419,12 +419,14 @@ def export_closeup_bezel(out_dir):
 
 
 BADGE_RES_X = 512
-BADGE_RES_Y = 192
+BADGE_FULL_RES_Y = 192
+BADGE_RES_Y = 84
 
 
 def export_yogo75_badge(out_dir):
-    """Render a crisp pure-white-on-transparent PNG of the bottom-right V3 logo
-    union ({YOGO 75, Line 1, Line 2}) using a top-down orthographic camera.
+    """Render a crisp pure-white-on-transparent PNG containing ONLY the bottom-right
+    V3 'YOGO 75' wordmark, cropped to the exact top 84 rows of the original 512×192
+    full-badge orthographic camera so relative placement stays identical to Build 8.
     Read-only with respect to the source .blend file.
     """
     bpy.ops.wm.open_mainfile(filepath=SOURCE_BLEND)
@@ -445,16 +447,23 @@ def export_yogo75_badge(out_dir):
         missing = [name for name in badge_names if name not in bpy.data.objects]
         raise RuntimeError(f"Missing badge objects in blend: {missing}")
 
+    # Compute the original full-badge union bbox BEFORE stripping the '75%' splines
+    # so cx, ortho_scale, and y_top match the Build 8 framing exactly.
     boxes = [world_bbox(o) for o in badge_objs]
     min_x = min(b[0] for b in boxes)
     max_x = max(b[1] for b in boxes)
     min_y = min(b[2] for b in boxes)
     max_y = max(b[3] for b in boxes)
     cx = (min_x + max_x) * 0.5
-    cy = (min_y + max_y) * 0.5
+    cy_full = (min_y + max_y) * 0.5
     span_x = max_x - min_x
     span_y = max_y - min_y
-    ortho_scale = max(span_x + 0.36, (span_y + 0.21) * (BADGE_RES_X / BADGE_RES_Y))
+    ortho_scale = max(span_x + 0.36, (span_y + 0.21) * (BADGE_RES_X / BADGE_FULL_RES_Y))
+
+    full_span_y = ortho_scale * (BADGE_FULL_RES_Y / BADGE_RES_X)
+    crop_span_y = ortho_scale * (BADGE_RES_Y / BADGE_RES_X)
+    y_top = cy_full + full_span_y * 0.5
+    cy_crop = y_top - crop_span_y * 0.5
 
     cam_data = bpy.data.cameras.new("BadgeOrthoCam")
     cam_data.type = "ORTHO"
@@ -462,10 +471,21 @@ def export_yogo75_badge(out_dir):
     cam_data.clip_start = 1.0
     cam_data.clip_end = 1000.0
     cam_obj = bpy.data.objects.new("BadgeOrthoCam", cam_data)
-    cam_obj.location = (cx, cy, 400.0)
+    cam_obj.location = (cx, cy_crop, 400.0)
     cam_obj.rotation_euler = (0.0, 0.0, 0.0)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
+
+    # Remove only the lower '75%' splines from the in-memory 'YOGO 75' curve (never save .blend).
+    yogo_obj = bpy.data.objects["YOGO 75"]
+    mw = yogo_obj.matrix_world
+    splines_to_remove = []
+    for sp in yogo_obj.data.splines:
+        pts = [mw @ mathutils.Vector(p.co[:3]) for p in (sp.bezier_points if sp.type == "BEZIER" else sp.points)]
+        if max(p.y for p in pts) < -53.0:
+            splines_to_remove.append(sp)
+    for sp in splines_to_remove:
+        yogo_obj.data.splines.remove(sp)
 
     white_mat = bpy.data.materials.new("Yogo75BadgePureWhite")
     white_mat.use_nodes = True
@@ -477,14 +497,13 @@ def export_yogo75_badge(out_dir):
     emit_node.inputs["Strength"].default_value = 1.0
     nt.links.new(emit_node.outputs["Emission"], out_node.inputs["Surface"])
 
-    for obj in badge_objs:
-        obj.data.materials.clear()
-        obj.data.materials.append(white_mat)
+    yogo_obj.data.materials.clear()
+    yogo_obj.data.materials.append(white_mat)
 
-    set_render_visibility(set(badge_names))
+    set_render_visibility({"YOGO 75"})
     out_path = os.path.join(out_dir, "yogo75-badge.png")
     render_to(scene, out_path)
-    print(f"BADGE_BBOX_X={min_x:.3f}..{max_x:.3f} Y={min_y:.3f}..{max_y:.3f} ORTHO={ortho_scale:.3f}")
+    print(f"BADGE_FULL_BBOX_X={min_x:.3f}..{max_x:.3f} Y={min_y:.3f}..{max_y:.3f} ORTHO={ortho_scale:.3f} REMOVED_SPLINES={len(splines_to_remove)} CY_CROP={cy_crop:.3f}")
 
 
 def main():
