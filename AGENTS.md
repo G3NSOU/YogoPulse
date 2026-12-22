@@ -1,14 +1,14 @@
 # YOGO 75 PRO 开发协作与执行规范
 
-主仓库：`/Volumes/PS2000-2T/AI-Workspaces/Antigravity/Yogo75Driver`（原 Codex 移交快照位于 `/Users/g3nsou/Documents/Codex/Yogo75Driver`，仅作历史归档，禁止修改或删除）。
+主仓库：`Yogo75Driver`（历史移交快照保存在本机独立归档目录，仅作只读参考，禁止修改或删除）。
 
 自 2026-12-20 起，本项目由 Antigravity（AGY）全权负责开发、测试、集成与交付。Codex 停止主动开发，除非用户另行指派。
 
 ## 文档入口（每轮必读与必同步）
 
-- 实时执行总纲：`/Volumes/AI-WorkSpace/Obsidian/Obsidian Vault/01-项目/ATK YOGO 75 PRO 自定义驱动/03_执行/开发执行总纲.md`
-- 项目首页：`/Volumes/AI-WorkSpace/Obsidian/Obsidian Vault/01-项目/ATK YOGO 75 PRO 自定义驱动/00_项目首页.md`
-- 完整交接快照（只读参考）：`/Volumes/AI-WorkSpace/Obsidian/Obsidian Vault/01-项目/ATK YOGO 75 PRO 自定义驱动/03_执行/AGY_完整项目交接.md`
+- 实时执行总纲：Obsidian 项目目录 `03_执行/开发执行总纲.md`
+- 项目首页：Obsidian 项目目录 `00_项目首页.md`
+- 完整交接快照（只读参考）：Obsidian 项目目录 `03_执行/AGY_完整项目交接.md`
 
 每轮开始前先读总纲，结束前同步更新总纲的阶段状态、执行记录、改动文件、验证命令与结果、待核验项及下一步，并将验收日志归档到同项目 `90_资料/实机协议/`。
 

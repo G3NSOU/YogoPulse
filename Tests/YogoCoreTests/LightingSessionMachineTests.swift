@@ -360,7 +360,7 @@ private final class MockHIDSession: HIDTransportSession {
         vendorID: YogoTransport.vendorID,
         productID: YogoTransport.wired.productID,
         firmwareVersion: "1.26",
-        serialNumber: "19971217",
+        serialNumber: "YOGO-TEST-SERIAL",
         locationID: 0x1100
     )
     let wiredRecord = SessionRecoveryRecord(
@@ -375,7 +375,7 @@ private final class MockHIDSession: HIDTransportSession {
         vendorID: YogoTransport.vendorID,
         productID: YogoTransport.wired.productID,
         firmwareVersion: "1.26",
-        serialNumber: "19971217",
+        serialNumber: "YOGO-TEST-SERIAL",
         locationID: 0x2200
     )
     let otherSerialWireless = HIDDeviceIdentity(
@@ -408,7 +408,7 @@ private final class MockHIDSession: HIDTransportSession {
     for (idx, byte) in expectedTail.enumerated() {
         wirelessConfig[56 + idx] = byte
     }
-    let wireless = MockHIDSession(transport: .wireless, serial: "19971217", config: wirelessConfig)
+    let wireless = MockHIDSession(transport: .wireless, serial: "YOGO-TEST-SERIAL", config: wirelessConfig)
     let store1 = InMemoryRecoveryStore()
     store1.record = wiredRecord
     let machine1 = LightingSessionStateMachine(session: wireless, recoveryStore: store1, sleepAction: { _ in })
@@ -440,7 +440,7 @@ private final class MockHIDSession: HIDTransportSession {
     var wiredConfig = [UInt8](repeating: 0, count: YogoTransport.wired.configurationSize)
     wiredConfig[2] = 6
     wiredConfig[30] = 0
-    let wired = MockHIDSession(transport: .wired, serial: "19971217", config: wiredConfig)
+    let wired = MockHIDSession(transport: .wired, serial: "YOGO-TEST-SERIAL", config: wiredConfig)
     let store2 = InMemoryRecoveryStore()
     store2.record = wirelessRecord
     let machine2 = LightingSessionStateMachine(session: wired, recoveryStore: store2, sleepAction: { _ in })

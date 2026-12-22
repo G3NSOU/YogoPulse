@@ -11,6 +11,16 @@
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
+<p align="center">
+  <img src="docs/screenshots/04-overview.png" alt="YogoPulse 主控制台概览" width="92%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/01-welcome.png" alt="YogoPulse 首次使用欢迎页" width="59%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse 菜单栏液态玻璃控制中心" width="31%" />
+</p>
+
 ---
 
 ## 目录
@@ -61,6 +71,12 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
   - **动态焦点条**：有活跃 AI 任务时显示焦点任务与一键跳窗/消警；空闲时支持快速切换场景；异常时才浮出待恢复告警。
 - 底部极简操作栏支持一键打开控制台（`⌘,`）与优雅退出（退出前自动恢复原厂配置）。
 
+<p align="center">
+  <img src="docs/screenshots/03-menubar-control-center.png" alt="菜单栏液态玻璃控制中心实机截图" width="360" />
+  <br />
+  <sub>菜单栏 332pt 液态玻璃控制中心：实时 6×6 微缩镜像、2×2 功能磁贴、点阵亮度滑块与 AI 焦点动态条</sub>
+</p>
+
 ### 2. 主控制台五大分区与首次使用 6 页图文引导
 
 主窗口采用 `NavigationSplitView` 固定侧边栏布局（最小窗口 `960×640`，最大阅读宽度 `1080pt`，全面适配浅色/深色模式），包含：
@@ -72,6 +88,20 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 5. **设置与诊断（Settings）**：默认打扰策略（Plan A / 双通道 / 纯点阵）、点阵屏亮度与全局快捷键绑定、粉孤岛轴背光 RGB 白平衡校色、开机启动（`SMAppService`）、结构化日志筛选与诊断 JSON 导出、以及「关于 YogoPulse」与重开引导入口。
 
 **首次打开引导（`OnboardingView.swift`）**：全新安装或首次升级到含 `hasCompletedOnboarding` 字段的版本时自动弹出 6 页图文并茂教程（欢迎、四大核心硬件能力、AI 信号灯实时预览、工作室/输入法角标与优先级阶梯、交互式双权限授权、菜单栏常驻与开源署名），支持点击步骤点跳转、随时「跳过引导」，完成后自动落盘不再打扰。
+
+<p align="center">
+  <img src="docs/screenshots/01-welcome.png" alt="首次使用引导欢迎页" width="48%" />
+  &nbsp;
+  <img src="docs/screenshots/02-onboarding-hardware.png" alt="首次使用引导硬件能力总览" width="48%" />
+  <br />
+  <sub>左：新版对称 Hero 展示台与 3 列磨砂特性条 · 右：官方 VIA 物理键位四大超能力总览</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/04-overview.png" alt="YogoPulse 概览页实机截图" width="88%" />
+  <br />
+  <sub>概览页：官方 VIA 1:1 等比键盘画布（纯内存镜像，不抢 HID 锁）、点阵亮度快捷条与通道/固件/运行状态三列卡片</sub>
+</p>
 
 ### 3. 双源 AI Agent 状态联动（Codex & Antigravity）
 
@@ -87,11 +117,23 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
   - **完成（`completed`）**：右→左青绿波纹（`RGB(0, 235, 175)`）扫过并自动退回下层或原厂；
   - 同样支持 **多任务按行看板（6 任务）** 与 **3×3 九宫格角标（9 任务）** 布局。
 
+<p align="center">
+  <img src="docs/screenshots/07-ai-widgets.png" alt="AI 与小组件页面实机截图" width="88%" />
+  <br />
+  <sub>AI 与小组件：双源 AI 事件中心、6×6「中/A」输入法角标、动效与配色实时预览及多任务看板自定义</sub>
+</p>
+
 ### 4. 旋钮与双侧键多手势引擎
 
 - 使用 `InputActionPipeline` + `GestureRecognizer` 识别单击（`singlePress`）、双击（`doublePress`）与长按（`longPress`）；
 - 支持 `openApplication`、自定义快捷键（`shortcut`）、切换场景（`switchScene`）与点阵屏亮度步进调节（`adjustDotMatrixBrightness`）；
 - 支持按前台应用 `bundleIdentifier` 自动切换 `SceneProfile`，并允许用户通过 `BoundTriggerKeySuppressor`（`CGEventTap`）精确抑制已绑定的小键盘 / F13–F24 / PrtSc / Insert / Menu 触发键，避免按键字符误输入到编辑器或聊天框。
+
+<p align="center">
+  <img src="docs/screenshots/05-controls-scenes.png" alt="按键与场景页面实机截图" width="88%" />
+  <br />
+  <sub>按键与场景：在交互式物理键盘上点选旋钮或双侧键配置单击/双击/长按动作、学习触发键并按前台 App 自动切场景</sub>
+</p>
 
 ### 5. 灯效工作室与多动画素材库
 
@@ -99,6 +141,12 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 - 支持自动无损迁移旧版单文件 `actions.json` 与 `lighting-animation.json`；
 - 内置 `KeyLayoutScanner`：对照固件 `1.26`（`0x24896`）6×16 矩阵与官方 VIA 布局，逐行/逐键扫描核验全部 84 颗 LED，并在 UI 显式提示旋钮（5,6）与双侧键（2,14 / 2,15）在固件矩阵中为 `255`（不在 `0..<84` 索引内）；
 - 速率自适应限流：**有线 USB 最高 30 FPS**，**2.4G 纯点阵最高 6 FPS**，**2.4G 含背光联动限幅 3 FPS**。
+
+<p align="center">
+  <img src="docs/screenshots/06-lighting-studio.png" alt="灯效工作室页面实机截图" width="88%" />
+  <br />
+  <sub>灯效工作室：左侧悬浮素材库（AI 模板 + 内置氛围 + 我的作品）、6×6 点阵画板、84 键实时预览与关键帧时间轴</sub>
+</p>
 
 ### 6. 6×6 输入法状态指示小组件
 
@@ -115,6 +163,12 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
   - **茶灰/深色键帽**（`1.00 / 0.72 / 0.65`）
   - **自定义滑块**（拖动 60fps 实时上机，松手持久化）
 - `DotMatrixBrightness` 仅缩放 `0x3C` 点阵像素，不影响全键背光；`DotMatrixBrightnessShortcutConfig` 支持 **Mac mini 无内建显示器场景**将闲置 `F1 / F2`、系统亮度键或自定义组合键绑定为点阵屏亮度调节。
+
+<p align="center">
+  <img src="docs/screenshots/08-settings.png" alt="设置与诊断页面实机截图" width="88%" />
+  <br />
+  <sub>设置与诊断：Plan A 打扰策略、点阵亮度与快捷键映射、粉孤岛轴 RGB 白平衡校色（1.00 / 0.27 / 0.27）与开机自启</sub>
+</p>
 
 ### 8. 防板载 Flash 磨损长生命周期会话与跨通道恢复
 
