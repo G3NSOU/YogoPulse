@@ -50,17 +50,26 @@ public struct SessionRecoveryRecord: Codable, Equatable, Sendable {
         self.keysStarted = keysStarted
     }
 
-    public func matches(identity: HIDDeviceIdentity) -> Bool {
-        guard transport == identity.transport,
-              vendorID == identity.vendorID,
+    public func matches(identity: HIDDeviceIdentity, allowCrossTransport: Bool = false) -> Bool {
+        guard vendorID == identity.vendorID,
               productID == identity.productID,
               firmwareVersion == identity.firmwareVersion else {
             return false
         }
-        if let serialNumber {
-            return serialNumber == identity.serialNumber
+        if transport == identity.transport {
+            if let serialNumber {
+                return serialNumber == identity.serialNumber
+            }
+            return locationID != nil && locationID == identity.locationID
         }
-        return locationID != nil && locationID == identity.locationID
+        // Cross-transport recovery (e.g. wired 56B <-> 2.4G 64B) is permitted only
+        // when explicitly enabled and both sides share a non-empty keyboard serial number.
+        guard allowCrossTransport,
+              let serialNumber, !serialNumber.isEmpty,
+              let currentSerial = identity.serialNumber, !currentSerial.isEmpty else {
+            return false
+        }
+        return serialNumber == currentSerial
     }
 }
 
@@ -352,8 +361,8 @@ public final class LightingSessionStateMachine {
         try recoveryStore.clear()
     }
 
-    /// Recovers a persisted session left by an earlier crash or forced exit.
-    public func recoverPending() throws -> SessionRecoveryRecord? {
+    /// Recovers a persisted session left by an earlier crash, disconnect, or transport switch.
+    public func recoverPending(allowCrossTransport: Bool = false) throws -> SessionRecoveryRecord? {
         guard let recovery = try recoveryStore.load() else { return nil }
         try session.open()
         sessionOpened = true
@@ -365,7 +374,7 @@ public final class LightingSessionStateMachine {
         try session.request(command: 0x10)
         let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
         let identity = session.deviceIdentity(info: info)
-        guard recovery.matches(identity: identity) else {
+        guard recovery.matches(identity: identity, allowCrossTransport: allowCrossTransport) else {
             throw LightingSessionError.recoveryDeviceMismatch
         }
         try finish(recovery: recovery)
@@ -471,22 +480,38 @@ public final class LightingSessionStateMachine {
     }
 
     private func restore(original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {
-        let current = try session.read(command: 0x14, count: original.count)
-        guard current != original else { return }
+        let targetCount = session.transport.configurationSize
+        let current = try session.read(command: 0x14, count: targetCount)
+        let commonCount = min(original.count, current.count)
+        let originalPrefix = Array(original.prefix(commonCount))
+        let currentPrefix = Array(current.prefix(commonCount))
+        guard currentPrefix != originalPrefix else { return }
         guard LightingConfigurationRestore.permitsRestore(
-            original: original,
-            current: current,
+            original: originalPrefix,
+            current: currentPrefix,
             keysStarted: keysStarted,
             pixelsStarted: pixelsStarted
         ) else {
             throw LightingSessionError.externalConfigurationChanged
         }
-        try send(command: 0x15, payload: original)
+        let payloadToWrite: [UInt8]
+        if original.count == targetCount {
+            payloadToWrite = original
+        } else if targetCount == 64 && original.count == 56 {
+            // Preserve the 2.4G-only trailing bytes (56..<64) while restoring bytes 0..<56.
+            payloadToWrite = original + Array(current.dropFirst(56))
+        } else if targetCount == 56 && original.count == 64 {
+            payloadToWrite = Array(original.prefix(56))
+        } else {
+            throw LightingSessionError.invalidRecovery
+        }
+        try send(command: 0x15, payload: payloadToWrite)
         if session.transport == .wired {
-            try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+            let completion = original.count == 64 ? Array(original.dropFirst(56)) : [UInt8](repeating: 0, count: 8)
+            try session.request(command: 0x15, offset: 56, length: 8, payload: completion)
         }
         for attempt in 0..<maxRestorePolls {
-            if try session.read(command: 0x14, count: original.count) == original {
+            if try session.read(command: 0x14, count: targetCount) == payloadToWrite {
                 return
             }
             if attempt + 1 < maxRestorePolls {

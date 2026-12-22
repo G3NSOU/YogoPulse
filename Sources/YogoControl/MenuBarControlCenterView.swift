@@ -478,7 +478,7 @@ struct MenuBarControlCenterView: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
-            Text("发现异常待恢复快照")
+            Text("发现灯效待恢复快照")
                 .font(.system(size: 11, weight: .semibold))
             Spacer(minLength: 4)
             Button("一键恢复") {
@@ -488,6 +488,7 @@ struct MenuBarControlCenterView: View {
             .tint(.orange)
             .controlSize(.mini)
         }
+        .help("切换接口或异常退出时保留的原厂灯效备份，点击一键恢复即可还原原厂模式并继续联动")
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(

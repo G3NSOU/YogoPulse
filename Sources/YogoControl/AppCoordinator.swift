@@ -133,6 +133,8 @@ public final class AppCoordinator {
     private var activeSceneAmbientAnimationID: UUID?
     private var activeSceneAmbientTransport: YogoTransport?
     private var triggerHighlightClearTask: Task<Void, Never>?
+    private var autoFallbackTask: Task<Void, Never>?
+    private var autoFellBackToWireless = false
     private var lastNonZeroDotMatrixBrightness: Double = 1.0
 
     public init(
@@ -350,6 +352,9 @@ public final class AppCoordinator {
 
         let stream = await lightingEngine.statusStream()
         statusObservationTask?.cancel()
+        autoFallbackTask?.cancel()
+        autoFallbackTask = nil
+        autoFellBackToWireless = false
         statusObservationTask = Task { [weak self] in
             for await status in stream {
                 guard let self, !Task.isCancelled else { break }
@@ -366,6 +371,9 @@ public final class AppCoordinator {
     }
 
     public func selectTransport(_ transport: YogoTransport) async {
+        autoFallbackTask?.cancel()
+        autoFallbackTask = nil
+        autoFellBackToWireless = false
         configuration.preferences.preferredTransport = transport
         selectedTransport = transport
         persistConfiguration(context: "保存目标接口偏好")
@@ -1328,6 +1336,9 @@ public final class AppCoordinator {
         triggerHighlightClearTask?.cancel()
         triggerHighlightClearTask = nil
         statusObservationTask?.cancel()
+        autoFallbackTask?.cancel()
+        autoFallbackTask = nil
+        autoFellBackToWireless = false
         statusObservationTask = nil
         aiSnapshotObservationTask?.cancel()
         aiSnapshotObservationTask = nil
@@ -1879,7 +1890,8 @@ public final class AppCoordinator {
     private func applyEngineStatus(_ status: LightingEngineStatus) {
         let previousError = engineStatus.lastErrorMessage
         let previousPending = engineStatus.hasPendingRecovery
-        let hadTransports = !availableTransports.isEmpty
+        let previousTransports = availableTransports
+        let hadTransports = !previousTransports.isEmpty
 
         engineStatus = status
         availableTransports = status.availableTransports
@@ -1888,6 +1900,66 @@ public final class AppCoordinator {
 
         if hadTransports != !availableTransports.isEmpty {
             syncTriggerKeySuppression()
+        }
+
+        if previousTransports.contains(.wired) && !status.availableTransports.contains(.wired),
+           status.selectedTransport == .wired,
+           status.availableTransports.contains(.wireless),
+           !isPreparedForTermination {
+            autoFallbackTask?.cancel()
+            autoFallbackTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, !Task.isCancelled, !self.isPreparedForTermination else { return }
+                guard self.selectedTransport == .wired,
+                      !self.availableTransports.contains(.wired),
+                      self.availableTransports.contains(.wireless) else {
+                    return
+                }
+                var wirelessReachable = false
+                if self.engineStatus.hasPendingRecovery {
+                    do {
+                        if (try await self.lightingEngine.recoverPending()) != nil {
+                            wirelessReachable = true
+                        } else {
+                            _ = try await self.lightingEngine.readReadOnlySnapshot(transport: .wireless)
+                            wirelessReachable = true
+                        }
+                    } catch {
+                        wirelessReachable = false
+                    }
+                } else {
+                    do {
+                        _ = try await self.lightingEngine.readReadOnlySnapshot(transport: .wireless)
+                        wirelessReachable = true
+                    } catch {
+                        wirelessReachable = false
+                    }
+                }
+                guard wirelessReachable,
+                      !Task.isCancelled,
+                      !self.isPreparedForTermination,
+                      self.selectedTransport == .wired,
+                      !self.availableTransports.contains(.wired),
+                      self.availableTransports.contains(.wireless) else {
+                    return
+                }
+                self.autoFellBackToWireless = true
+                await self.lightingEngine.setSelectedTransport(.wireless)
+                await self.syncActiveSceneAmbientLayer(force: true)
+                await self.diagnosticsLog.log("检测到有线断开且 2.4G 在线，已自动切至 2.4G 接口", category: .hid, level: .info)
+                await self.refreshLogs()
+            }
+        } else if autoFellBackToWireless && !previousTransports.contains(.wired) && status.availableTransports.contains(.wired),
+                  !isPreparedForTermination {
+            autoFellBackToWireless = false
+            autoFallbackTask?.cancel()
+            autoFallbackTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, !self.isPreparedForTermination else { return }
+                await self.lightingEngine.setSelectedTransport(.wired)
+                await self.syncActiveSceneAmbientLayer(force: true)
+                await self.diagnosticsLog.log("检测到有线重新连接，已自动切回有线 USB", category: .hid, level: .info)
+                await self.refreshLogs()
+            }
         }
 
         if let snapshot = deviceSnapshot,

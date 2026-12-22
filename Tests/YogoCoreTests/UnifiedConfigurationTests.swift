@@ -189,6 +189,7 @@ import YogoCore
 @Test func backlightColorCalibrationClampsAppliesOnlyToKeysAndDecodesLegacyDefaults() throws {
     #expect(BacklightColorCalibration.neutral.isIdentity)
     #expect(!BacklightColorCalibration.blueTranslucentSwitch.isIdentity)
+    #expect(BacklightCalibrationPreset.blueTranslucentSwitch.label == "粉孤岛轴")
 
     // Gains clamp strictly to [0.20, 1.00].
     let extreme = BacklightColorCalibration(preset: .custom, redGain: 5.0, greenGain: 0.01, blueGain: .nan)
@@ -207,8 +208,8 @@ import YogoCore
     #expect(calibrated.pixels == frame.pixels)
     let calibratedKey = try #require(calibrated.keys?.first)
     #expect(calibratedKey.red == 255)
-    #expect(calibratedKey.green == 80) // 178 * 0.45 = 80.1 -> 80
-    #expect(calibratedKey.blue == 85)  // 100 * 0.85 = 85
+    #expect(calibratedKey.green == 48) // 178 * 0.27 = 48.06 -> 48
+    #expect(calibratedKey.blue == 27)  // 100 * 0.27 = 27.0 -> 27
 
     // Legacy config lacking backlightColorCalibration decodes to `.neutral`.
     let legacyJSON = """

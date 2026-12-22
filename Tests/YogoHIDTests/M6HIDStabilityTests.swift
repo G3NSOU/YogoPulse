@@ -273,4 +273,74 @@ struct M6HIDStabilityTests {
 
         await engine.stop()
     }
+
+    @Test func wiredDisconnectThenSwitchToWirelessCrossRecoversAndResumesLighting() async throws {
+        let clock = MockTimeClock(now: Date(timeIntervalSince1970: 1_798_420_000), uptime: 100.0)
+        let sleepClock = MockSleepClock()
+        let monitor = MockDeviceTransportMonitor(initialTransports: [.wired, .wireless])
+        let store = InMemoryRecoveryStore()
+        let lock = MockDeviceLock()
+        let lifecycle = MockSystemLifecycleObserver()
+        let registry = MockHIDSessionRegistry()
+        let diagnostics = YogoDiagnosticsLog(maxEntries: 200)
+
+        let engine = LightingEngine(
+            initialTransport: .wired,
+            initialPolicy: .dotMatrixWithUrgentBacklight,
+            transportMonitor: monitor,
+            recoveryStore: store,
+            deviceLock: lock,
+            lifecycleObserver: lifecycle,
+            diagnosticsLog: diagnostics,
+            sessionFactory: registry.makeFactory(),
+            nowProvider: { clock.now },
+            uptimeProvider: { clock.uptime },
+            sleepClock: { try await sleepClock.sleep(for: $0) }
+        )
+
+        let stream = await engine.statusStream()
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        await engine.start()
+        _ = await iterator.next()
+        _ = await iterator.next()
+
+        // Active pixel layer on wired mutates onboard dotDisplayMode from 5 -> 0 on the physical keyboard.
+        let frame = try MockLightingFixtures.solidColor(RGBColor(red: 0, green: 140, blue: 255), pixels: true, keys: false)
+        await engine.upsertLayer(EngineLayerSpec(
+            id: "ai-cross",
+            priority: .aiWorking,
+            content: .staticFrame(frame),
+            startedAt: clock.now
+        ))
+        var status = await engine.status()
+        #expect(status.phase == .active)
+        #expect(registry.wired.config[30] == 0)
+
+        // Mirror the physical keyboard's muted mode onto wireless side, then unplug wired USB.
+        registry.wireless.config[30] = 0
+        let originalWirelessTail = Array(registry.wireless.config[56..<64])
+        monitor.emitDisconnected(.wired)
+        status = try await MockLightingFixtures.waitForStatus(of: engine) {
+            $0.phase == .recoveryPending && $0.pendingRecoveryTransport == .wired
+        }
+        #expect(lock.activeHoldCount == 0)
+        #expect(store.record?.transport == .wired)
+
+        // Switching to wireless must cross-recover the wired 56B snapshot over 2.4G (preserving bytes 56..<64),
+        // clear the pending record, reopen wireless, and resume the active pixel layer immediately.
+        await engine.setSelectedTransport(.wireless)
+        status = try await MockLightingFixtures.waitForStatus(of: engine) {
+            $0.selectedTransport == .wireless && $0.phase == .active && !$0.hasPendingRecovery && $0.isSessionOpen
+        }
+        #expect(status.activePixelLayerID == "ai-cross")
+        #expect(lock.activeHoldCount == 1)
+        #expect(registry.wireless.count(command: 0x15) > 0)
+        #expect(Array(registry.wireless.config[56..<64]) == originalWirelessTail)
+
+        await engine.stop()
+        #expect(registry.wireless.config[30] == 5)
+        #expect(store.record == nil)
+        #expect(lock.activeHoldCount == 0)
+    }
 }

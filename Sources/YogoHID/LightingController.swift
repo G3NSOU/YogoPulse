@@ -107,18 +107,22 @@ public enum LightingController {
         (try? PreviewRecovery.load())?.transport
     }
 
-    /// User-invoked recovery after an interruption. The persisted device identity must match.
+    /// User-invoked recovery after an interruption. Matches exact transport first,
+    /// and permits cross-transport recovery when `transport` is specified and serial matches.
     public static func recover(transport: YogoTransport? = nil) throws -> LightingPreviewResult? {
         try DeviceOperationLock.withLock {
             guard let recovery = try PreviewRecovery.load() else { return nil }
-            if let transport, transport != recovery.transport { throw YogoHIDError.recoveryDeviceMismatch }
-            let session = HIDSession(transport: recovery.transport)
+            let targetTransport = transport ?? recovery.transport
+            let allowCross = targetTransport != recovery.transport
+            let session = HIDSession(transport: targetTransport)
             try session.open()
             defer { session.close() }
             try session.request(command: 0x10)
             defer { _ = try? session.request(command: 0x11) }
             let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
-            guard recovery.matches(session: session, info: info) else { throw YogoHIDError.recoveryDeviceMismatch }
+            guard recovery.matches(session: session, info: info, allowCrossTransport: allowCross) else {
+                throw YogoHIDError.recoveryDeviceMismatch
+            }
             try finish(session, recovery: recovery)
             try PreviewRecovery.clear()
             return LightingPreviewResult(configurationWasRestored: true, originalKeyMode: recovery.original[2], originalDotMode: recovery.original[30])
@@ -149,18 +153,33 @@ public enum LightingController {
     }
 
     private static func restore(_ session: HIDSession, original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {
-        let current = try session.read(command: 0x14, count: original.count)
-        guard current != original else { return }
-        guard LightingConfigurationRestore.permitsRestore(original: original, current: current,
+        let targetCount = session.transport.configurationSize
+        let current = try session.read(command: 0x14, count: targetCount)
+        let commonCount = min(original.count, current.count)
+        let originalPrefix = Array(original.prefix(commonCount))
+        let currentPrefix = Array(current.prefix(commonCount))
+        guard currentPrefix != originalPrefix else { return }
+        guard LightingConfigurationRestore.permitsRestore(original: originalPrefix, current: currentPrefix,
             keysStarted: keysStarted, pixelsStarted: pixelsStarted) else { throw YogoHIDError.externalConfigurationChanged }
-        try send(session, command: 0x15, payload: original)
+        let payloadToWrite: [UInt8]
+        if original.count == targetCount {
+            payloadToWrite = original
+        } else if targetCount == 64 && original.count == 56 {
+            payloadToWrite = original + Array(current.dropFirst(56))
+        } else if targetCount == 56 && original.count == 64 {
+            payloadToWrite = Array(original.prefix(56))
+        } else {
+            throw YogoHIDError.invalidRecovery
+        }
+        try send(session, command: 0x15, payload: payloadToWrite)
         if session.transport == .wired {
             // Wired configuration reads 56 bytes and needs a separate eight-byte completion packet.
-            try session.request(command: 0x15, offset: 56, length: 8, payload: [UInt8](repeating: 0, count: 8))
+            let completion = original.count == 64 ? Array(original.dropFirst(56)) : [UInt8](repeating: 0, count: 8)
+            try session.request(command: 0x15, offset: 56, length: 8, payload: completion)
         }
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline {
-            if try session.read(command: 0x14, count: original.count) == original { return }
+            if try session.read(command: 0x14, count: targetCount) == payloadToWrite { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
         throw YogoHIDError.restorationFailed

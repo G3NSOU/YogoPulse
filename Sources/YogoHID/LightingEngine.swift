@@ -301,7 +301,7 @@ public actor LightingEngine {
             pendingRecoveryTransport = record.transport
             phase = .recoveryPending
             emitStatus(at: nowProvider())
-            if availableTransports.contains(record.transport) {
+            if !recoveryCandidateTransports(for: record).isEmpty {
                 startupRecoveryAttempted = true
                 do {
                     _ = try await recoverPending()
@@ -443,6 +443,13 @@ public actor LightingEngine {
         }
 
         selectedTransport = transport
+        if activeMachine == nil,
+           case .pending(let record) = inspectRecoveryStore(),
+           availableTransports.contains(transport),
+           (transport == record.transport || !(record.serialNumber?.isEmpty ?? true)) {
+            _ = try? await recoverPending()
+            return
+        }
         await reconcile()
     }
 
@@ -508,7 +515,8 @@ public actor LightingEngine {
             return nil
         }
 
-        guard availableTransports.contains(record.transport) else {
+        let candidates = recoveryCandidateTransports(for: record)
+        guard !candidates.isEmpty else {
             let error = LightingSessionError.unavailable(record.transport)
             hasPendingRecovery = true
             pendingRecoveryTransport = record.transport
@@ -524,14 +532,38 @@ public actor LightingEngine {
             throw error
         }
 
-        do {
-            let recovered = try performRecovery(for: record.transport)
+        var recoveredResult: SessionRecoveryRecord?
+        var usedTransport = record.transport
+        var usedCrossTransport = false
+        var lastError: Error = LightingSessionError.unavailable(record.transport)
+
+        for candidate in candidates {
+            do {
+                recoveredResult = try performRecovery(
+                    for: candidate.transport,
+                    allowCrossTransport: candidate.allowCrossTransport
+                )
+                usedTransport = candidate.transport
+                usedCrossTransport = candidate.allowCrossTransport
+                break
+            } catch {
+                lastError = error
+                if case .corrupt = inspectRecoveryStore() {
+                    break
+                }
+            }
+        }
+
+        if let recovered = recoveredResult {
             isCorruptRecoveryError = false
             hasPendingRecovery = false
             pendingRecoveryTransport = nil
             lastErrorMessage = monitorStartErrorMessage
+            let logText = usedCrossTransport
+                ? "已跨接口恢复待处理灯效配置（原 \(record.transport.label) → 经 \(usedTransport.label)）"
+                : "已恢复待处理灯效配置（\(usedTransport.label)）"
             await diagnosticsLog.log(
-                "已恢复待处理灯效配置（\(record.transport.label)）",
+                logText,
                 category: .lighting,
                 level: .info,
                 timestamp: nowProvider()
@@ -549,7 +581,8 @@ public actor LightingEngine {
                 emitStatus(at: nowProvider())
             }
             return recovered
-        } catch {
+        } else {
+            let error = lastError
             var overrideError: Error = error
             switch inspectRecoveryStore() {
             case .pending(let remaining):
@@ -688,7 +721,7 @@ public actor LightingEngine {
                 pendingRecoveryTransport = record.transport
                 phase = .recoveryPending
                 emitStatus(at: nowProvider())
-                if availableTransports.contains(record.transport) {
+                if !recoveryCandidateTransports(for: record).isEmpty {
                     do {
                         _ = try await recoverPending()
                     } catch {
@@ -805,7 +838,7 @@ public actor LightingEngine {
                     pendingRecoveryTransport = record.transport
                     phase = .recoveryPending
                     emitStatus(at: nowProvider())
-                    if transports.contains(record.transport) {
+                    if !recoveryCandidateTransports(for: record).isEmpty {
                         do {
                             _ = try await recoverPending()
                         } catch {
@@ -852,7 +885,8 @@ public actor LightingEngine {
                     pendingRecoveryTransport = record.transport
                     phase = .recoveryPending
                     emitStatus(at: nowProvider())
-                    if record.transport == transport && !suspendedForSleep && !isTerminating {
+                    let canCrossRecover = !(record.serialNumber?.isEmpty ?? true) && !availableTransports.contains(record.transport)
+                    if (record.transport == transport || canCrossRecover) && !suspendedForSleep && !isTerminating {
                         do {
                             _ = try await recoverPending()
                         } catch {
@@ -1207,7 +1241,23 @@ public actor LightingEngine {
         await reconcile()
     }
 
-    private func performRecovery(for transport: YogoTransport) throws -> SessionRecoveryRecord? {
+    private func recoveryCandidateTransports(for record: SessionRecoveryRecord) -> [(transport: YogoTransport, allowCrossTransport: Bool)] {
+        var candidates: [(transport: YogoTransport, allowCrossTransport: Bool)] = []
+        if availableTransports.contains(record.transport) {
+            candidates.append((record.transport, false))
+        }
+        if let serial = record.serialNumber, !serial.isEmpty {
+            if selectedTransport != record.transport && availableTransports.contains(selectedTransport) {
+                candidates.append((selectedTransport, true))
+            }
+            for transport in availableTransports where transport != record.transport && transport != selectedTransport {
+                candidates.append((transport, true))
+            }
+        }
+        return candidates
+    }
+
+    private func performRecovery(for transport: YogoTransport, allowCrossTransport: Bool = false) throws -> SessionRecoveryRecord? {
         let token = try deviceLock.acquire()
         defer { token.release() }
         let session = sessionFactory(transport)
@@ -1216,7 +1266,7 @@ public actor LightingEngine {
             recoveryStore: recoveryStore,
             sleepAction: { Thread.sleep(forTimeInterval: $0) }
         )
-        return try machine.recoverPending()
+        return try machine.recoverPending(allowCrossTransport: allowCrossTransport)
     }
 
     private func performReadOnlySnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {

@@ -100,7 +100,7 @@ public enum BacklightCalibrationPreset: String, CaseIterable, Codable, Hashable,
     public var label: String {
         switch self {
         case .neutral: "标准直出"
-        case .blueTranslucentSwitch: "蓝色半透轴"
+        case .blueTranslucentSwitch: "粉孤岛轴"
         case .warmTintedKeycap: "茶灰/深色键帽"
         case .custom: "自定义"
         }
@@ -109,7 +109,7 @@ public enum BacklightCalibrationPreset: String, CaseIterable, Codable, Hashable,
     public var defaultGains: (red: Double, green: Double, blue: Double) {
         switch self {
         case .neutral: (1.00, 1.00, 1.00)
-        case .blueTranslucentSwitch: (1.00, 0.45, 0.85)
+        case .blueTranslucentSwitch: (1.00, 0.27, 0.27)
         case .warmTintedKeycap: (1.00, 0.72, 0.65)
         case .custom: (1.00, 1.00, 1.00)
         }
@@ -131,7 +131,7 @@ public struct BacklightColorCalibration: Codable, Equatable, Sendable {
         preset: .neutral, redGain: 1.00, greenGain: 1.00, blueGain: 1.00
     )
     public static let blueTranslucentSwitch = BacklightColorCalibration(
-        preset: .blueTranslucentSwitch, redGain: 1.00, greenGain: 0.45, blueGain: 0.85
+        preset: .blueTranslucentSwitch, redGain: 1.00, greenGain: 0.27, blueGain: 0.27
     )
     public static let warmTintedKeycap = BacklightColorCalibration(
         preset: .warmTintedKeycap, redGain: 1.00, greenGain: 0.72, blueGain: 0.65

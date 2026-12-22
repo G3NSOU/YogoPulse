@@ -27,14 +27,21 @@ struct PreviewRecovery: Codable, Equatable {
         keysStarted = false
     }
 
-    func matches(session: HIDSession, info: YogoDeviceInfo) -> Bool {
+    func matches(session: HIDSession, info: YogoDeviceInfo, allowCrossTransport: Bool = false) -> Bool {
         let current = session.deviceIdentity(info: info)
-        guard transport == current.transport,
-              vendorID == current.vendorID,
+        guard vendorID == current.vendorID,
               productID == current.productID,
               firmwareVersion == current.firmwareVersion else { return false }
-        if let serialNumber { return serialNumber == current.serialNumber }
-        return locationID != nil && locationID == current.locationID
+        if transport == current.transport {
+            if let serialNumber { return serialNumber == current.serialNumber }
+            return locationID != nil && locationID == current.locationID
+        }
+        guard allowCrossTransport,
+              let serialNumber, !serialNumber.isEmpty,
+              let currentSerial = current.serialNumber, !currentSerial.isEmpty else {
+            return false
+        }
+        return serialNumber == currentSerial
     }
 
     static func url() throws -> URL {

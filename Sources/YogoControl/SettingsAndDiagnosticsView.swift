@@ -391,7 +391,7 @@ struct SettingsAndDiagnosticsView: View {
                     }
                 }
 
-                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认，避免对已调优的紧急琥珀色双重衰减；若自定义素材库动画使用标准逻辑色，可切到「蓝色半透轴」预设 (1.00 / 0.45 / 0.85)。")
+                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认，避免对已调优的紧急琥珀色双重衰减；若自定义素材库动画使用标准逻辑色，可切到「粉孤岛轴」预设 (1.00 / 0.27 / 0.27)。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

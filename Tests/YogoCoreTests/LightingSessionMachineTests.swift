@@ -350,3 +350,104 @@ private final class MockHIDSession: HIDTransportSession {
     #expect(try quietMachine.apply(frame: frame, now: 0.07, forceRefresh: true) == true)
     #expect(quiet.pixelPackets == 4)
 }
+
+@Test func crossTransportRecoveryMatchesSameSerialAndPreservesTrailingBytes() throws {
+    var wiredOriginal = [UInt8](repeating: 0, count: YogoTransport.wired.configurationSize)
+    wiredOriginal[2] = 6
+    wiredOriginal[30] = 5
+    let wiredIdentity = HIDDeviceIdentity(
+        transport: .wired,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: "19971217",
+        locationID: 0x1100
+    )
+    let wiredRecord = SessionRecoveryRecord(
+        identity: wiredIdentity,
+        original: wiredOriginal,
+        pixelsStarted: true,
+        keysStarted: false
+    )
+
+    let sameSerialWireless = HIDDeviceIdentity(
+        transport: .wireless,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: "19971217",
+        locationID: 0x2200
+    )
+    let otherSerialWireless = HIDDeviceIdentity(
+        transport: .wireless,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: "99999999",
+        locationID: 0x2200
+    )
+    let noSerialWireless = HIDDeviceIdentity(
+        transport: .wireless,
+        vendorID: YogoTransport.vendorID,
+        productID: YogoTransport.wired.productID,
+        firmwareVersion: "1.26",
+        serialNumber: nil,
+        locationID: 0x1100
+    )
+
+    #expect(!wiredRecord.matches(identity: sameSerialWireless, allowCrossTransport: false))
+    #expect(wiredRecord.matches(identity: sameSerialWireless, allowCrossTransport: true))
+    #expect(!wiredRecord.matches(identity: otherSerialWireless, allowCrossTransport: true))
+    #expect(!wiredRecord.matches(identity: noSerialWireless, allowCrossTransport: true))
+
+    // 1. Recover 56B wired record over 64B wireless while preserving trailing bytes 56..<64.
+    var wirelessConfig = [UInt8](repeating: 0, count: YogoTransport.wireless.configurationSize)
+    wirelessConfig[2] = 6
+    wirelessConfig[30] = 0 // muted on keyboard before cable unplug
+    let expectedTail: [UInt8] = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]
+    for (idx, byte) in expectedTail.enumerated() {
+        wirelessConfig[56 + idx] = byte
+    }
+    let wireless = MockHIDSession(transport: .wireless, serial: "19971217", config: wirelessConfig)
+    let store1 = InMemoryRecoveryStore()
+    store1.record = wiredRecord
+    let machine1 = LightingSessionStateMachine(session: wireless, recoveryStore: store1, sleepAction: { _ in })
+
+    #expect(throws: LightingSessionError.recoveryDeviceMismatch) {
+        try machine1.recoverPending(allowCrossTransport: false)
+    }
+    #expect(store1.record != nil)
+
+    let recovered1 = try machine1.recoverPending(allowCrossTransport: true)
+    #expect(recovered1 == wiredRecord)
+    #expect(store1.record == nil)
+    #expect(wireless.config[30] == 5)
+    #expect(Array(wireless.config[56..<64]) == expectedTail)
+
+    // 2. Recover 64B wireless record over 56B wired.
+    var wirelessOriginal = [UInt8](repeating: 0, count: YogoTransport.wireless.configurationSize)
+    wirelessOriginal[2] = 6
+    wirelessOriginal[30] = 5
+    for (idx, byte) in expectedTail.enumerated() {
+        wirelessOriginal[56 + idx] = byte
+    }
+    let wirelessRecord = SessionRecoveryRecord(
+        identity: sameSerialWireless,
+        original: wirelessOriginal,
+        pixelsStarted: true,
+        keysStarted: false
+    )
+    var wiredConfig = [UInt8](repeating: 0, count: YogoTransport.wired.configurationSize)
+    wiredConfig[2] = 6
+    wiredConfig[30] = 0
+    let wired = MockHIDSession(transport: .wired, serial: "19971217", config: wiredConfig)
+    let store2 = InMemoryRecoveryStore()
+    store2.record = wirelessRecord
+    let machine2 = LightingSessionStateMachine(session: wired, recoveryStore: store2, sleepAction: { _ in })
+
+    let recovered2 = try machine2.recoverPending(allowCrossTransport: true)
+    #expect(recovered2 == wirelessRecord)
+    #expect(store2.record == nil)
+    #expect(wired.config[30] == 5)
+    #expect(wired.completionPacketSeen)
+}
