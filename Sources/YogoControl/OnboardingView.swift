@@ -29,8 +29,8 @@ struct OnboardingView: View {
 
             VStack(spacing: 0) {
                 headerBar
-                    .padding(.top, 18)
-                    .padding(.horizontal, 26)
+                    .padding(.top, 10)
+                    .padding(.horizontal, 28)
                     .padding(.bottom, 10)
 
                 Divider().opacity(0.28)
@@ -104,19 +104,7 @@ struct OnboardingView: View {
     // MARK: - Header & Footer
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            // Reserve space on the left for macOS window close button.
-            Color.clear.frame(width: 56, height: 1)
-
-            StatusChip(
-                text: "第 \(currentPage + 1) / \(totalPages) 步",
-                systemImage: "sparkles",
-                color: .accentColor,
-                filled: true
-            )
-
-            Spacer(minLength: 8)
-
+        ZStack {
             HStack(spacing: 6) {
                 ForEach(0..<totalPages, id: \.self) { index in
                     Button {
@@ -125,7 +113,7 @@ struct OnboardingView: View {
                         }
                     } label: {
                         Capsule(style: .continuous)
-                            .fill(index == currentPage ? Color.accentColor : Color.primary.opacity(index < currentPage ? 0.36 : 0.14))
+                            .fill(index == currentPage ? Color.accentColor : Color.primary.opacity(index < currentPage ? 0.36 : 0.15))
                             .frame(width: index == currentPage ? 22 : 7, height: 7)
                     }
                     .buttonStyle(.plain)
@@ -133,17 +121,30 @@ struct OnboardingView: View {
                 }
             }
 
-            Spacer(minLength: 8)
+            HStack(spacing: 12) {
+                StatusChip(
+                    text: "第 \(currentPage + 1) / \(totalPages) 步",
+                    systemImage: "sparkles",
+                    color: .accentColor,
+                    filled: true
+                )
 
-            Button("跳过引导") {
-                onSkip()
+                Spacer(minLength: 8)
+
+                Button("跳过引导") {
+                    onSkip()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(Color.primary.opacity(0.06))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6))
+                )
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
         }
     }
 
@@ -202,80 +203,156 @@ struct OnboardingView: View {
     // MARK: - Page 1: Welcome
 
     private var welcomePage: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 20) {
             Spacer(minLength: 0)
 
-            HStack(spacing: 28) {
-                if let icon = bundledAppIcon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 112, height: 112)
-                        .shadow(color: Color.accentColor.opacity(0.28), radius: 18, y: 8)
-                } else {
-                    Image(systemName: "square.grid.3x3.topleft.filled")
-                        .font(.system(size: 72))
-                        .foregroundStyle(Color.accentColor)
-                }
-
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .light))
-                    .foregroundStyle(.tertiary)
-
-                TimelineView(.animation(minimumInterval: 1.0 / 18.0)) { context in
-                    let frame = Self.sampleAIFrame(
-                        source: .antigravity,
-                        state: .working,
-                        phase: context.date.timeIntervalSinceReferenceDate
-                    )
-                    VStack(spacing: 6) {
-                        DotMatrixPreview(pixels: frame?.pixels, cellSize: 11, spacing: 3)
-                        Text("实时 6×6 点阵演示")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+            // Cohesive symmetrical Hero Stage: twin-height G1 icon + live 6×6 dot matrix
+            VStack(spacing: 10) {
+                HStack(spacing: 22) {
+                    if let icon = bundledAppIcon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 88, height: 88)
+                            .shadow(color: Color(red: 0.18, green: 0.72, blue: 0.88).opacity(0.24), radius: 16, y: 6)
+                    } else {
+                        Image(systemName: "square.grid.3x3.topleft.filled")
+                            .font(.system(size: 64))
+                            .foregroundStyle(Color.accentColor)
                     }
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10))
+                        .frame(width: 1, height: 54)
+
+                    TimelineView(.animation(minimumInterval: 1.0 / 18.0)) { context in
+                        let frame = Self.sampleAIFrame(
+                            source: .antigravity,
+                            state: .working,
+                            phase: context.date.timeIntervalSinceReferenceDate
+                        )
+                        DotMatrixPreview(pixels: frame?.pixels, cellSize: 10, spacing: 2.8)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.035)
+                                : Color.black.opacity(0.03)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .strokeBorder(
+                                    colorScheme == .dark
+                                        ? Color.white.opacity(0.09)
+                                        : Color.black.opacity(0.07),
+                                    lineWidth: 0.8
+                                )
+                        )
+                )
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(red: 0.16, green: 0.84, blue: 0.68))
+                        .frame(width: 6, height: 6)
+                    Text("ATK YOGO 75 PRO · 6×6 实时点阵")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                 }
             }
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Text("欢迎使用 YogoPulse")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
 
-                Text("专为 **ATK YOGO 75 PRO** 打造的原生 macOS 智能驱动与桌面光效伙伴。\n无需折腾网页驱动，让右上角 6×6 点阵屏、84 键背光、旋钮与双侧键协作得恰到好处。")
-                    .font(.system(size: 14))
+                Text("专为 ATK YOGO 75 PRO 打造的原生 macOS 智能驱动与桌面光效伙伴。\n无需网页驱动，让右上角 6×6 点阵屏、84 键背光、旋钮与双侧键恰如其分地协同。")
+                    .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-                    .frame(maxWidth: 560)
+                    .lineSpacing(4.5)
+                    .frame(maxWidth: 530)
             }
 
-            FlowLayout(spacing: 10, lineSpacing: 8) {
-                featureChip("原生 Swift 6 · 零第三方依赖", icon: "swift", color: .orange)
-                featureChip("纯内存流 · 不伤板载闪存", icon: "shield.checkered", color: .green)
-                featureChip("MIT 开源 · 欢迎 Fork 共建", icon: "chevron.left.forwardslash.chevron.right", color: .blue)
+            // Centered 3-column frosted feature strip (calm, balanced, zero garish pills)
+            HStack(spacing: 0) {
+                welcomePillar(
+                    icon: "swift",
+                    tint: Color(red: 0.35, green: 0.65, blue: 1.0),
+                    title: "原生 Swift 6",
+                    subtitle: "零第三方依赖 · 轻盈低占"
+                )
+                pillarDivider
+                welcomePillar(
+                    icon: "shield.checkered",
+                    tint: Color(red: 0.20, green: 0.80, blue: 0.64),
+                    title: "纯 RAM 推流",
+                    subtitle: "守护原厂板载闪存寿命"
+                )
+                pillarDivider
+                welcomePillar(
+                    icon: "arrow.triangle.branch",
+                    tint: Color(red: 0.64, green: 0.56, blue: 1.0),
+                    title: "MIT 开源共创",
+                    subtitle: "欢迎 Fork 拓展与共维"
+                )
             }
+            .padding(.vertical, 13)
+            .frame(maxWidth: 620)
+            .liquidGlassCard(cornerRadius: 14)
 
-            HStack(spacing: 8) {
-                Image(systemName: "keyboard")
-                    .foregroundStyle(.secondary)
-                Text("仅完整支持带 6×6 点阵屏与旋钮的 YOGO 75 PRO；插入其他品牌或减配型号会自动隔离并友好提示。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                    Text("仅完整支持带 6×6 点阵屏与旋钮的 YOGO 75 PRO；插入其他品牌或减配型号会自动隔离并友好提示。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Text("由 G3NSOU · 杭州九宸幻映文化传媒有限公司 打造")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
 
             Spacer(minLength: 0)
-
-            Text("由 G3NSOU · 杭州九宸幻映文化传媒有限公司 打造")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var pillarDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.08))
+            .frame(width: 0.75, height: 34)
+    }
+
+    private func welcomePillar(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
+                    .frame(width: 30, height: 30)
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
     }
 
     // MARK: - Page 2: Hardware Overview
@@ -645,20 +722,6 @@ struct OnboardingView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func featureChip(_ text: String, icon: String, color: Color) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(color)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .liquidGlassChromeCapsule(tint: color)
     }
 
     private func miniInfoCard(number: String, title: String, detail: String, icon: String, tint: Color) -> some View {

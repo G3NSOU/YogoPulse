@@ -2,12 +2,21 @@ import SwiftUI
 
 // MARK: - Page scaffold
 
+struct ConsoleScrollOffsetPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// Shared scroll container for every console section: centred readable column
-/// (max 1080pt) and consistent 22pt gutters. The window toolbar already renders the
-/// section title, so pages do not duplicate a giant title inside the scroll body.
+/// (max 1080pt) and consistent 22pt gutters. Reports scroll depth so the detail
+/// toolbar can smoothly reveal a frosted backdrop when content scrolls underneath.
 struct ConsolePage<Content: View>: View {
     var spacing: CGFloat = 16
     @ViewBuilder let content: () -> Content
+    @State private var scrollDepth: CGFloat = 0
 
     static var maxReadableWidth: CGFloat { 1080 }
 
@@ -17,7 +26,13 @@ struct ConsolePage<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
+        scrollContainer
+            .preference(key: ConsoleScrollOffsetPreferenceKey.self, value: scrollDepth)
+    }
+
+    @ViewBuilder
+    private var scrollContainer: some View {
+        let baseScroll = ScrollView {
             VStack(alignment: .leading, spacing: spacing) {
                 content()
             }
@@ -26,8 +41,38 @@ struct ConsolePage<Content: View>: View {
             .padding(.top, 16)
             .padding(.bottom, 26)
             .frame(maxWidth: .infinity)
+            .background {
+                if #unavailable(macOS 15.0) {
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: ConsoleScrollOffsetPreferenceKey.self,
+                            value: max(0, -proxy.frame(in: .named("ConsolePageScroll")).minY)
+                        )
+                    }
+                }
+            }
         }
+        .coordinateSpace(name: "ConsolePageScroll")
         .scrollIndicators(.automatic)
+
+        if #available(macOS 26.0, *) {
+            baseScroll
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    max(0, geo.contentOffset.y + geo.contentInsets.top)
+                } action: { _, newOffset in
+                    scrollDepth = newOffset
+                }
+        } else if #available(macOS 15.0, *) {
+            baseScroll
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    max(0, geo.contentOffset.y + geo.contentInsets.top)
+                } action: { _, newOffset in
+                    scrollDepth = newOffset
+                }
+        } else {
+            baseScroll
+        }
     }
 }
 

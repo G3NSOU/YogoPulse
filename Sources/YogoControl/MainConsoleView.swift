@@ -7,6 +7,8 @@ struct MainConsoleView: View {
     @Bindable var coordinator: AppCoordinator
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredSection: ConsoleSection?
+    @State private var detailScrollDepth: CGFloat = 0
+    @State private var detailTopSafeArea: CGFloat = 52
 
     var body: some View {
         NavigationSplitView {
@@ -24,6 +26,11 @@ struct MainConsoleView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .navigationSplitViewColumnWidth(min: 186, ideal: 204, max: 232)
         } detail: {
+            let detailBackground = colorScheme == .dark
+                ? Color(red: 0.085, green: 0.090, blue: 0.105)
+                : Color(nsColor: .windowBackgroundColor)
+            let toolbarBlurProgress = min(1.0, max(0.0, (detailScrollDepth - 2.0) / 16.0))
+
             Group {
                 switch coordinator.selectedSection {
                 case .overview:
@@ -39,10 +46,49 @@ struct MainConsoleView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(ConsoleScrollOffsetPreferenceKey.self) { offset in
+                detailScrollDepth = offset
+            }
+            .onChange(of: coordinator.selectedSection) { _, _ in
+                detailScrollDepth = 0
+            }
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear {
+                            if proxy.safeAreaInsets.top > 0 {
+                                detailTopSafeArea = proxy.safeAreaInsets.top
+                            }
+                        }
+                        .onChange(of: proxy.safeAreaInsets.top) { _, newValue in
+                            if newValue > 0 {
+                                detailTopSafeArea = newValue
+                            }
+                        }
+                }
+            }
+            .overlay {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .bottom) {
+                        Rectangle()
+                            .fill(.bar)
+                        Rectangle()
+                            .fill(detailBackground.opacity(colorScheme == .dark ? 0.74 : 0.80))
+                        Rectangle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
+                            .frame(height: 0.5)
+                    }
+                    .frame(height: max(detailTopSafeArea, 52))
+                    .opacity(toolbarBlurProgress)
+                    .animation(.easeOut(duration: 0.15), value: toolbarBlurProgress > 0.02)
+
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+            }
             .background(
-                (colorScheme == .dark
-                    ? Color(red: 0.085, green: 0.090, blue: 0.105)
-                    : Color(nsColor: .windowBackgroundColor)),
+                detailBackground,
                 ignoresSafeAreaEdges: .all
             )
             .toolbarBackground(.hidden, for: .windowToolbar)
