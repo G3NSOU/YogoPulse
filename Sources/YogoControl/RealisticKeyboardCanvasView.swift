@@ -264,9 +264,10 @@ struct RealisticKeyboardCanvasView: View {
                     .frame(width: size.width, height: size.height)
 
                 // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow
-                // Single-pass GPU-blurred seam glow strictly clipped inside the recessed key-well cavity.
+                // Flattened via compositingGroup and hard-clipped strictly inside the dark CNC key-well opening
+                // so blurred glow/shadows can NEVER bleed onto the anodized silver CNC bezel.
                 if let keys = frame?.keys {
-                    let keyWell = keyWellBounds(manifest: manifest, size: size)
+                    let keyWell = keyWellBounds(size: size)
                     let blurRadius = max(3.4, size.width * 0.0080)
                     ZStack {
                         Canvas(rendersAsynchronously: false) { ctx, canvasSize in
@@ -279,11 +280,13 @@ struct RealisticKeyboardCanvasView: View {
                         }
                     }
                     .frame(width: size.width, height: size.height)
-                    .mask(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: max(5, size.height * 0.018), style: .continuous)
-                            .frame(width: keyWell.width, height: keyWell.height)
-                            .offset(x: keyWell.minX, y: keyWell.minY)
-                    }
+                    .compositingGroup()
+                    .clipShape(
+                        KeyWellClipShape(
+                            rect: keyWell,
+                            cornerRadius: max(4, size.height * 0.015)
+                        )
+                    )
                     .blendMode(colorScheme == .dark ? .plusLighter : .screen)
                     .allowsHitTesting(false)
                 }
@@ -404,18 +407,14 @@ struct RealisticKeyboardCanvasView: View {
 
     // MARK: - Layer Drawing Helpers
 
-    private func keyWellBounds(manifest: KeyboardLayoutManifest, size: CGSize) -> CGRect {
-        guard let first = manifest.keys.first else {
-            return CGRect(origin: .zero, size: size)
-        }
-        var union = first.cgRect(in: size)
-        for rect in manifest.keys.dropFirst() {
-            union = union.union(rect.cgRect(in: size))
-        }
-        // Keep a razor-tight margin strictly inside the recessed black key-well border so
-        // backlight blur/shadows never bleed onto the anodized silver CNC bezel or outside the chassis.
-        let innerGap = max(1.0, size.width * 0.0024)
-        return union.insetBy(dx: -innerGap, dy: -innerGap)
+    /// Exact inner aperture of the recessed dark 84-key well in `chassis-{dark|light}.png`
+    /// (measured strictly inside the silver CNC chamfer wall on all 4 sides so glow never touches the frame).
+    private func keyWellBounds(size: CGSize) -> CGRect {
+        let minX = 0.0428 * size.width
+        let maxX = 0.8702 * size.width
+        let minY = 0.0898 * size.height
+        let maxY = 0.9090 * size.height
+        return CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
     }
 
     private func drawKeySeamGlow(
@@ -576,5 +575,14 @@ struct RealisticKeyboardCanvasView: View {
                 ? "点击旋钮、旋钮左右两侧的 ↺ / ↻ 或黑白双侧键选择要配置的控件"
                 : "实景键盘镜像（三层贴图合成 · 实时只读镜像，不抢 HID 锁）"
         }
+    }
+}
+
+private struct KeyWellClipShape: Shape {
+    let rect: CGRect
+    let cornerRadius: CGFloat
+
+    func path(in _: CGRect) -> Path {
+        Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
     }
 }
