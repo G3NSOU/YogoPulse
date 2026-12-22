@@ -206,12 +206,54 @@ struct AIMultiTaskMatrixRendererTests {
             #expect(roundTripped == alert)
         }
 
+        let black = RGBColor(red: 0, green: 0, blue: 0)
         let awaitingAlert = try #require(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .awaitingUser))
-        let peakKey = try #require(awaitingAlert.keyframes.first?.frame.keys?.first)
+        #expect(awaitingAlert.keyframes.first?.frame.keys?.allSatisfy { $0 == black } == true)
+        #expect(awaitingAlert.keyframes.last?.frame.keys?.allSatisfy { $0 == black } == true)
+        let peakIndex = awaitingAlert.keyframes.count / 2
+        let peakKey = try #require(awaitingAlert.keyframes[peakIndex].frame.keys?.first)
         #expect(peakKey.red > 200)
         #expect(peakKey.green > 30 && peakKey.green < 60)
         #expect(peakKey.blue == 0)
         #expect(Double(peakKey.green) / Double(peakKey.red) < 0.35)
+    }
+
+    @Test func allBacklightAnimationsStartAndEndInAllBlack() throws {
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        var backlightAnimations: [LightingAnimation] = []
+        for state in [AITaskState.awaitingUser, .failed] {
+            for alertAnim in [AIAlertAnimationStyle.breathe, .urgentFlash] {
+                var style = AILightingStyleConfig.default
+                style.alertAnimation = alertAnim
+                if let anim = try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: state, style: style) {
+                    backlightAnimations.append(anim)
+                }
+            }
+        }
+        for compStyle in AIMultiTaskMatrixRenderer.AICompletionBacklightStyle.allCases {
+            backlightAnimations.append(try AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: compStyle))
+        }
+        for state in [AITaskState.working, .awaitingUser, .completed, .failed] {
+            if let anim = try AILightingPresetLibrary.animation(for: state, source: .antigravity, channels: .both) {
+                backlightAnimations.append(anim)
+            }
+        }
+        for preset in LightingBuiltInPresets.all + LightingBuiltInPresets.aiTemplates where preset.includesBacklight {
+            backlightAnimations.append(preset.animation)
+        }
+        backlightAnimations.append(try LightingBuiltInPresets.makeStarterTemplate(name: "Test Backlight", includeBacklight: true))
+
+        #expect(!backlightAnimations.isEmpty)
+        for anim in backlightAnimations {
+            let firstKeys = try #require(anim.keyframes.first?.frame.keys, "Missing keys on first frame of \(anim.name)")
+            let lastKeys = try #require(anim.keyframes.last?.frame.keys, "Missing keys on last frame of \(anim.name)")
+            #expect(firstKeys.allSatisfy { $0 == black }, "\(anim.name) must start with all backlight keys off")
+            #expect(lastKeys.allSatisfy { $0 == black }, "\(anim.name) must end with all backlight keys off")
+            let hasLitFrame = anim.keyframes.contains { kf in
+                kf.frame.keys?.contains(where: { $0 != black }) == true
+            }
+            #expect(hasLitFrame, "\(anim.name) must light up during animation")
+        }
     }
 
     @Test func sourceColorsDistinctlySeparateCodexPurpleAntigravityBlueAndCustomTeal() throws {

@@ -97,7 +97,6 @@ public enum AILightingPresetLibrary {
             RGBColor(red: 0, green: 165, blue: 200) // neutral cyan
         }
         let dim = scaled(accent, by: 0.25)
-        let keyLowFactor = 0.18
         let keyHighFactor = 0.45
 
         // Outer ring in clockwise order on the 6x6 matrix.
@@ -129,8 +128,8 @@ public enum AILightingPresetLibrary {
             // Preserve a source-specific glyph within the moving perimeter.
             for index in glyph { pixels[index] = accent }
             let phase = Double(head) / Double(ring.count)
-            let breath = 0.5 - 0.5 * cos(phase * 2.0 * .pi)
-            let keyColor = scaled(accent, by: keyLowFactor + (keyHighFactor - keyLowFactor) * breath)
+            let breath = (step == 0 || step == ring.count) ? 0.0 : (0.5 - 0.5 * cos(phase * 2.0 * .pi))
+            let keyColor = scaled(accent, by: keyHighFactor * breath)
             let keys = Array(repeating: keyColor, count: keyCount)
             return LightingKeyframe(
                 id: keyframeID(state: .working, source: source, channels: channels, index: step),
@@ -154,7 +153,6 @@ public enum AILightingPresetLibrary {
         let amber = RGBColor(red: 255, green: 168, blue: 0)
         let warmDim = scaled(amber, by: 0.22)
         let keyAmber = AIMultiTaskMatrixRenderer.backlightAmber
-        let keyDim = scaled(keyAmber, by: 0.22)
         let keyHigh = scaled(keyAmber, by: 0.88)
 
         // 6x6 exclamation mark '!'
@@ -166,17 +164,17 @@ public enum AILightingPresetLibrary {
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 0),
                 time: 0.0,
-                frame: makeFrame(pixels: highPixels, keys: Array(repeating: keyHigh, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: lowPixels, keys: Array(repeating: black, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 1),
                 time: 0.75,
-                frame: makeFrame(pixels: lowPixels, keys: Array(repeating: keyDim, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: highPixels, keys: Array(repeating: keyHigh, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .awaitingUser, source: source, channels: channels, index: 2),
                 time: 1.5,
-                frame: makeFrame(pixels: highPixels, keys: Array(repeating: keyHigh, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: lowPixels, keys: Array(repeating: black, count: keyCount), channels: channels)
             )
         ]
         return try LightingAnimation(
@@ -205,7 +203,7 @@ public enum AILightingPresetLibrary {
             LightingKeyframe(
                 id: keyframeID(state: .completed, source: source, channels: channels, index: 0),
                 time: 0.0,
-                frame: makeFrame(pixels: dimPixels, keys: Array(repeating: softGreen, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: dimPixels, keys: Array(repeating: black, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .completed, source: source, channels: channels, index: 1),
@@ -249,17 +247,17 @@ public enum AILightingPresetLibrary {
             LightingKeyframe(
                 id: keyframeID(state: .failed, source: source, channels: channels, index: 0),
                 time: 0.0,
-                frame: makeFrame(pixels: brightPixels, keys: Array(repeating: keyAlert, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: dimPixels, keys: Array(repeating: black, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .failed, source: source, channels: channels, index: 1),
                 time: 0.6,
-                frame: makeFrame(pixels: dimPixels, keys: Array(repeating: dimRed, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: brightPixels, keys: Array(repeating: keyAlert, count: keyCount), channels: channels)
             ),
             LightingKeyframe(
                 id: keyframeID(state: .failed, source: source, channels: channels, index: 2),
                 time: 1.2,
-                frame: makeFrame(pixels: brightPixels, keys: Array(repeating: keyAlert, count: keyCount), channels: channels)
+                frame: makeFrame(pixels: dimPixels, keys: Array(repeating: black, count: keyCount), channels: channels)
             )
         ]
         return try LightingAnimation(

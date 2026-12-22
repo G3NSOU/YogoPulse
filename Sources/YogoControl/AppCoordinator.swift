@@ -1672,9 +1672,16 @@ public final class AppCoordinator {
             let fps = min(20.0, maxFPS)
             content = .animation(animation, framesPerSecond: fps)
         }
-        let expiresAt = animation.loops
-            ? now.addingTimeInterval(boundedDuration)
-            : now.addingTimeInterval(animation.duration + 0.1)
+        let expiresAt: Date
+        if animation.loops {
+            // Snap looping previews to an exact integer number of full cycles so backlight
+            // animations always finish cleanly at their all-black closing frame instead of cutting mid-wave.
+            let cycleDuration = max(0.2, animation.duration)
+            let fullCycles = max(1, Int((boundedDuration / cycleDuration).rounded()))
+            expiresAt = now.addingTimeInterval(Double(fullCycles) * cycleDuration + 0.05)
+        } else {
+            expiresAt = now.addingTimeInterval(animation.duration + 0.1)
+        }
         await lightingEngine.upsertLayer(
             EngineLayerSpec(
                 id: Self.libraryPreviewLayerID,

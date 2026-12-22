@@ -716,8 +716,8 @@ public enum LightingBuiltInPresets {
         let brightPixels = (0..<pixelCount).map { border.contains($0) ? accent : soft }
         let dimPixels = (0..<pixelCount).map { border.contains($0) ? scaled(accent, by: 0.45) : black }
 
-        let keysBright: [RGBColor]? = includeBacklight ? Array(repeating: scaled(accent, by: 0.30), count: keyCount) : nil
-        let keysDim: [RGBColor]? = includeBacklight ? Array(repeating: scaled(accent, by: 0.12), count: keyCount) : nil
+        let keysBright: [RGBColor]? = includeBacklight ? Array(repeating: scaled(accent, by: 0.36), count: keyCount) : nil
+        let keysBlack: [RGBColor]? = includeBacklight ? Array(repeating: black, count: keyCount) : nil
 
         let duration: TimeInterval = 2.0
         return try LightingAnimation(
@@ -726,9 +726,9 @@ public enum LightingBuiltInPresets {
             loops: true,
             interpolation: .linear,
             keyframes: [
-                LightingKeyframe(id: UUID(), time: 0.0, frame: try LightingFrame(pixels: brightPixels, keys: keysBright)),
-                LightingKeyframe(id: UUID(), time: 1.0, frame: try LightingFrame(pixels: dimPixels, keys: keysDim)),
-                LightingKeyframe(id: UUID(), time: duration, frame: try LightingFrame(pixels: brightPixels, keys: keysBright))
+                LightingKeyframe(id: UUID(), time: 0.0, frame: try LightingFrame(pixels: dimPixels, keys: keysBlack)),
+                LightingKeyframe(id: UUID(), time: 1.0, frame: try LightingFrame(pixels: brightPixels, keys: keysBright)),
+                LightingKeyframe(id: UUID(), time: duration, frame: try LightingFrame(pixels: dimPixels, keys: keysBlack))
             ]
         )
     }
@@ -790,10 +790,13 @@ public enum LightingBuiltInPresets {
                 let wave = 0.5 + 0.5 * sin(x * 2.0 * .pi - phase + y * 0.8)
                 return scaled(blend(deepBlue, aqua, t: wave), by: 0.25 + 0.75 * wave)
             }
-            let keys = positions.map { pos -> RGBColor in
-                let wave = 0.5 + 0.5 * sin(pos.x * 2.0 * .pi - phase + pos.y * 0.65)
-                return scaled(blend(deepBlue, aqua, t: wave), by: 0.16 + 0.64 * pow(wave, 1.3))
-            }
+            let keyEnvelope = (step == 0 || step == stepCount) ? 0.0 : pow(sin(progress * .pi), 0.72)
+            let keys: [RGBColor] = (step == 0 || step == stepCount)
+                ? Array(repeating: black, count: keyCount)
+                : positions.map { pos -> RGBColor in
+                    let wave = 0.5 + 0.5 * sin(pos.x * 2.0 * .pi - phase + pos.y * 0.65)
+                    return scaled(blend(deepBlue, aqua, t: wave), by: (0.16 + 0.64 * pow(wave, 1.3)) * keyEnvelope)
+                }
             return LightingKeyframe(
                 id: presetKeyframeID(preset: 0x02, index: step),
                 time: time,
@@ -859,10 +862,11 @@ public enum LightingBuiltInPresets {
             let progress = Double(step) / Double(stepCount)
             let time = step == stepCount ? duration : progress * duration
             let breath = (step == 0 || step == stepCount)
-                ? 1.0
-                : pow(0.5 + 0.5 * cos(progress * 2.0 * .pi), 1.45)
-            let factor = 0.14 + 0.42 * breath
-            let keys = Array(repeating: scaled(amber, by: factor), count: keyCount)
+                ? 0.0
+                : pow(0.5 - 0.5 * cos(progress * 2.0 * .pi), 1.45)
+            let keys: [RGBColor] = (step == 0 || step == stepCount)
+                ? Array(repeating: black, count: keyCount)
+                : Array(repeating: scaled(amber, by: 0.56 * breath), count: keyCount)
             return LightingKeyframe(
                 id: presetKeyframeID(preset: 0x04, index: step),
                 time: time,
@@ -952,7 +956,7 @@ public enum LightingBuiltInPresets {
         let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
             let progress = Double(step) / Double(stepCount)
             let time = step == stepCount ? duration : progress * duration
-            let wave = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
+            let wave = (step == 0 || step == stepCount) ? 0.0 : (0.5 - 0.5 * cos(progress * 2.0 * .pi))
             let pixels = (0..<pixelCount).map { idx -> RGBColor in
                 if exclamation.contains(idx) {
                     return scaled(amberPixel, by: 0.45 + 0.55 * wave)
@@ -962,7 +966,9 @@ public enum LightingBuiltInPresets {
                 }
                 return black
             }
-            let keys = Array(repeating: scaled(amberBacklight, by: 0.12 + 0.72 * pow(wave, 1.5)), count: keyCount)
+            let keys: [RGBColor] = (step == 0 || step == stepCount)
+                ? Array(repeating: black, count: keyCount)
+                : Array(repeating: scaled(amberBacklight, by: 0.84 * pow(wave, 1.45)), count: keyCount)
             return LightingKeyframe(
                 id: presetKeyframeID(preset: 0x12, index: step),
                 time: time,
@@ -995,14 +1001,16 @@ public enum LightingBuiltInPresets {
         let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
             let progress = Double(step) / Double(stepCount)
             let time = step == stepCount ? duration : progress * duration
-            let pulse = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
+            let pulse = (step == 0 || step == stepCount) ? 0.0 : (0.5 - 0.5 * cos(progress * 2.0 * .pi))
             let pixels = (0..<pixelCount).map { idx -> RGBColor in
                 if cross.contains(idx) {
                     return scaled(crimson, by: 0.35 + 0.65 * pulse)
                 }
                 return scaled(crimson, by: 0.04 + 0.08 * pulse)
             }
-            let keys = Array(repeating: scaled(crimson, by: 0.10 + 0.80 * pow(pulse, 1.8)), count: keyCount)
+            let keys: [RGBColor] = (step == 0 || step == stepCount)
+                ? Array(repeating: black, count: keyCount)
+                : Array(repeating: scaled(crimson, by: 0.90 * pow(pulse, 1.65)), count: keyCount)
             return LightingKeyframe(
                 id: presetKeyframeID(preset: 0x13, index: step),
                 time: time,
@@ -1048,11 +1056,13 @@ public enum LightingBuiltInPresets {
                 return scaled(mint, by: 0.65 * wave * envelope)
             }
             let waveCenterX = 1.12 - progress * 1.24
-            let keys = positions.map { pos -> RGBColor in
-                let dist = abs(pos.x - waveCenterX)
-                let glow = exp(-(dist * dist) / (2.0 * 0.14 * 0.14))
-                return scaled(mint, by: 0.85 * glow * envelope)
-            }
+            let keys: [RGBColor] = (step == 0 || step == stepCount)
+                ? Array(repeating: black, count: keyCount)
+                : positions.map { pos -> RGBColor in
+                    let dist = abs(pos.x - waveCenterX)
+                    let glow = exp(-(dist * dist) / (2.0 * 0.14 * 0.14))
+                    return scaled(mint, by: 0.85 * glow * envelope)
+                }
             return LightingKeyframe(
                 id: presetKeyframeID(preset: 0x14, index: step),
                 time: time,

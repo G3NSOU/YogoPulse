@@ -185,11 +185,6 @@ struct RealisticKeyboardCanvasView: View {
                     realisticBoard(manifest: manifest, textures: textures)
                         .aspectRatio(manifest.aspectRatio, contentMode: .fit)
                         .frame(maxWidth: maxBoardWidth)
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.16),
-                            radius: colorScheme == .dark ? 18 : 12,
-                            y: 8
-                        )
 
                     if showsStatusLine {
                         HStack(alignment: .center, spacing: 8) {
@@ -258,10 +253,17 @@ struct RealisticKeyboardCanvasView: View {
 
             ZStack(alignment: .topLeading) {
                 // Layer 1: Anodized Silver CNC Chassis + Plate + Fixed Wells
+                // Apply the outer board drop-shadow ONLY to the static chassis layer so SwiftUI
+                // never propagates a drop-shadow onto the live RGB backlight layer or PBT keycaps!
                 Image(nsImage: textures.chassis)
                     .resizable()
                     .interpolation(.high)
                     .frame(width: size.width, height: size.height)
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.16),
+                        radius: colorScheme == .dark ? 18 : 12,
+                        y: 8
+                    )
 
                 // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow
                 // Flattened via compositingGroup and hard-clipped strictly inside the dark CNC key-well opening

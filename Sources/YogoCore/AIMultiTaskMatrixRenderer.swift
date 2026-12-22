@@ -607,7 +607,6 @@ public enum AIMultiTaskMatrixRenderer {
         let baseColor: RGBColor
         let name: String
         let duration: TimeInterval
-        let lowFactor: Double
         let highFactor: Double
         let kind: UInt8
 
@@ -616,14 +615,12 @@ public enum AIMultiTaskMatrixRenderer {
             baseColor = style.awaitingBacklightColor
             name = "ai.urgentAlert.awaitingUser"
             duration = 1.8
-            lowFactor = 0.22
             highFactor = 0.88
             kind = 0x11
         case .failed:
             baseColor = style.failedColor
             name = "ai.urgentAlert.failed"
             duration = 1.4
-            lowFactor = 0.16
             highFactor = 0.68
             kind = 0x12
         case .working, .completed, .cancelled:
@@ -636,12 +633,18 @@ public enum AIMultiTaskMatrixRenderer {
             let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
                 let progress = Double(step) / Double(stepCount)
                 let time = step == stepCount ? duration : progress * duration
-                let rawCos = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
-                let eased = pow(rawCos, 1.45)
-                let factor = lowFactor + (highFactor - lowFactor) * eased
+                let keys: [RGBColor]
+                if step == 0 || step == stepCount {
+                    keys = [RGBColor](repeating: black, count: keyCount)
+                } else {
+                    let rawCos = 0.5 - 0.5 * cos(progress * 2.0 * .pi)
+                    let eased = pow(rawCos, 1.35)
+                    let factor = highFactor * eased
+                    keys = [RGBColor](repeating: scaled(baseColor, by: factor), count: keyCount)
+                }
                 let frame = try LightingFrame(
                     pixels: nil,
-                    keys: [RGBColor](repeating: scaled(baseColor, by: factor), count: keyCount)
+                    keys: keys
                 )
                 return LightingKeyframe(
                     id: keyframeID(kind: kind, index: step),
@@ -663,12 +666,18 @@ public enum AIMultiTaskMatrixRenderer {
             let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
                 let progress = Double(step) / Double(stepCount)
                 let time = step == stepCount ? flashDuration : progress * flashDuration
-                let raw = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
-                let sharp = raw > 0.45 ? 1.0 : 0.08
-                let factor = lowFactor * 0.5 + (highFactor - lowFactor * 0.5) * sharp
+                let keys: [RGBColor]
+                if step == 0 || step == stepCount {
+                    keys = [RGBColor](repeating: black, count: keyCount)
+                } else {
+                    let raw = 0.5 - 0.5 * cos(progress * 2.0 * .pi)
+                    let sharp = raw > 0.45 ? 1.0 : (raw * 0.25)
+                    let factor = highFactor * sharp
+                    keys = [RGBColor](repeating: scaled(baseColor, by: factor), count: keyCount)
+                }
                 let frame = try LightingFrame(
                     pixels: nil,
-                    keys: [RGBColor](repeating: scaled(baseColor, by: factor), count: keyCount)
+                    keys: keys
                 )
                 return LightingKeyframe(
                     id: keyframeID(kind: kind, index: step),
