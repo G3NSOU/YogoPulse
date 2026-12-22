@@ -186,6 +186,7 @@ struct RealisticKeyboardCanvasView: View {
     var statusTrailing: AnyView? = nil
     var onSelectControl: ((KeyboardControl) -> Void)?
     var onTapDotMatrix: (() -> Void)?
+    var onHoverStatusChange: ((String?) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered: YogoBoardElement?
@@ -246,6 +247,9 @@ struct RealisticKeyboardCanvasView: View {
         }
         .onChange(of: colorScheme) { _, _ in
             reloadAssets()
+        }
+        .onChange(of: hovered) { _, newValue in
+            onHoverStatusChange?(newValue == nil ? nil : statusText)
         }
     }
 
@@ -568,7 +572,7 @@ struct RealisticKeyboardCanvasView: View {
     private var statusSymbol: String {
         switch hovered {
         case .key: "keyboard"
-        case .pixel: "rectangle.split.3x1"
+        case .pixel: "square.grid.3x3"
         case .control: "dial.medium"
         case nil: "camera.metering.matrix"
         }

@@ -99,6 +99,7 @@ struct YogoKeyboardCanvasView: View {
     var onSelectControl: ((KeyboardControl) -> Void)?
     var onTapKey: ((Int) -> Void)?
     var onTapPixel: ((Int) -> Void)?
+    var onHoverStatusChange: ((String?) -> Void)? = nil
 
     @State private var hovered: YogoBoardElement?
     @State private var lastPainted: YogoBoardElement?
@@ -143,6 +144,9 @@ struct YogoKeyboardCanvasView: View {
                     .frame(maxWidth: maxBoardWidth)
                     .frame(maxWidth: .infinity)
             }
+        }
+        .onChange(of: hovered) { _, newValue in
+            onHoverStatusChange?(newValue == nil ? nil : statusText)
         }
     }
 

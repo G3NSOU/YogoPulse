@@ -72,6 +72,7 @@ struct LightingStudioView: View {
     @State private var scannerKeyIndex = 0
     @State private var showPixelRealistic = false
     @State private var showBoardRealistic = false
+    @State private var hoveredBoardStatus: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -417,31 +418,10 @@ struct LightingStudioView: View {
 
     // MARK: - Top Row: Frameless Full-Width Hero Keyboard (Overview-Style + Bottom-Right 画板/实景 Switch)
 
-    private var boardStyleTrailingControl: AnyView {
-        let binding = Binding<Bool>(
-            get: { showBoardRealistic },
-            set: { newValue in
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    showBoardRealistic = newValue
-                }
-            }
-        )
-        return AnyView(
-            Picker("键盘显示", selection: binding) {
-                Text("画板").tag(false)
-                Text("实景").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.mini)
-            .frame(width: 102)
-        )
-    }
-
     private var heroKeyboardStage: some View {
         let displayFrame = currentDisplayFrame
         let liveSynced = isKeyboardPreviewActive
-        let statusHint: String? = {
+        let statusHint: String = {
             if liveSynced {
                 return showBoardRealistic
                     ? "键盘实时同步预览中（与实体键盘及下方点阵屏同步）"
@@ -460,41 +440,77 @@ struct LightingStudioView: View {
                 : "画板整机预览 · 开启背光通道后可直接点击或拖动按键涂色"
         }()
 
-        return Group {
-            if showBoardRealistic {
-                RealisticKeyboardCanvasView(
-                    mode: .liveMirror,
-                    frame: displayFrame,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers,
-                    showsStatusLine: true,
-                    statusOverride: statusHint,
-                    statusTrailing: boardStyleTrailingControl,
-                    onTapDotMatrix: draftHasPixels ? {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            showPixelRealistic.toggle()
-                        }
-                    } : nil
-                )
-            } else {
-                YogoKeyboardCanvasView(
-                    mode: draftHasKeys ? .keyPainter : .liveMirror,
-                    frame: displayFrame,
-                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers,
-                    showsStatusLine: true,
-                    statusOverride: statusHint,
-                    statusTrailing: boardStyleTrailingControl,
-                    onTapKey: { keyIndex in
-                        guard draftHasKeys else { return }
-                        applyTool(toKey: keyIndex)
-                    },
-                    onTapPixel: { pixelIndex in
-                        guard draftHasPixels else { return }
-                        applyTool(toPixel: pixelIndex)
+        return VStack(spacing: 8) {
+            Color.clear
+                .aspectRatio(CGFloat(2000.0 / 760.0), contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    if showBoardRealistic {
+                        RealisticKeyboardCanvasView(
+                            mode: .liveMirror,
+                            frame: displayFrame,
+                            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                            triggers: coordinator.configuration.triggers,
+                            showsStatusLine: false,
+                            statusOverride: statusHint,
+                            onTapDotMatrix: draftHasPixels ? {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showPixelRealistic.toggle()
+                                }
+                            } : nil,
+                            onHoverStatusChange: { hoveredBoardStatus = $0 }
+                        )
+                    } else {
+                        YogoKeyboardCanvasView(
+                            mode: draftHasKeys ? .keyPainter : .liveMirror,
+                            frame: displayFrame,
+                            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                            triggers: coordinator.configuration.triggers,
+                            showsStatusLine: false,
+                            statusOverride: statusHint,
+                            onTapKey: { keyIndex in
+                                guard draftHasKeys else { return }
+                                applyTool(toKey: keyIndex)
+                            },
+                            onTapPixel: { pixelIndex in
+                                guard draftHasPixels else { return }
+                                applyTool(toPixel: pixelIndex)
+                            },
+                            onHoverStatusChange: { hoveredBoardStatus = $0 }
+                        )
                     }
+                }
+
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: showBoardRealistic ? "camera.metering.matrix" : (draftHasKeys ? "hand.point.up.left" : "eye"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                Text(hoveredBoardStatus ?? statusHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                CapsuleSegmentedControl(
+                    selection: Binding<Bool>(
+                        get: { showBoardRealistic },
+                        set: { newValue in
+                            hoveredBoardStatus = nil
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showBoardRealistic = newValue
+                            }
+                        }
+                    ),
+                    options: [
+                        CapsuleSegmentOption(value: false, label: "画板"),
+                        CapsuleSegmentOption(value: true, label: "实景")
+                    ],
+                    style: .compact
                 )
             }
+            .frame(height: 24)
+            .padding(.horizontal, 4)
         }
     }
 
@@ -524,52 +540,62 @@ struct LightingStudioView: View {
     ) -> some View {
         SectionCard(
             "点阵屏预览",
-            systemImage: showingRealisticDot ? "rectangle.split.3x1" : "square.grid.3x3"
+            systemImage: "square.grid.3x3"
         ) {
             HStack(spacing: 6) {
                 if !showingRealisticDot {
                     StatusChip(text: activeTool.label, color: .accentColor, filled: true)
                 }
-                Picker("点阵显示", selection: $showPixelRealistic) {
-                    Text("画板").tag(false)
-                    Text("实景").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.mini)
-                .frame(width: 102)
+                CapsuleSegmentedControl(
+                    selection: Binding<Bool>(
+                        get: { showPixelRealistic },
+                        set: { newValue in
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showPixelRealistic = newValue
+                            }
+                        }
+                    ),
+                    options: [
+                        CapsuleSegmentOption(value: false, label: "画板"),
+                        CapsuleSegmentOption(value: true, label: "实景")
+                    ],
+                    style: .compact
+                )
             }
         } content: {
             VStack {
                 Spacer(minLength: 0)
                 HStack {
                     Spacer(minLength: 0)
-                    if showingRealisticDot {
-                        FlutedGlassDotMatrixView(
-                            pixels: displayFrame?.pixels,
-                            size: 196,
-                            showsHint: false
-                        )
-                    } else {
-                        DotMatrix6x6View(
-                            pixels: displayFrame?.pixels,
-                            cellSize: 24,
-                            spacing: 5,
-                            interactive: true,
-                            onTapPixel: { idx in
-                                applyTool(toPixel: idx)
-                            }
-                        )
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(YogoBoardPalette.screenBezel)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-                                )
-                        )
+                    Group {
+                        if showingRealisticDot {
+                            FlutedGlassDotMatrixView(
+                                pixels: displayFrame?.pixels,
+                                size: 196,
+                                showsHint: false
+                            )
+                        } else {
+                            DotMatrix6x6View(
+                                pixels: displayFrame?.pixels,
+                                cellSize: 24,
+                                spacing: 5,
+                                interactive: true,
+                                onTapPixel: { idx in
+                                    applyTool(toPixel: idx)
+                                }
+                            )
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(YogoBoardPalette.screenBezel)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                    )
+                            )
+                        }
                     }
+                    .frame(width: 196, height: 196)
                     Spacer(minLength: 0)
                 }
                 Spacer(minLength: 0)
@@ -656,14 +682,14 @@ struct LightingStudioView: View {
 
                 Divider().opacity(0.3)
 
-                Picker("工具", selection: $activeTool) {
-                    ForEach(EditorTool.allCases) { tool in
-                        Label(tool.label, systemImage: tool.systemImage).tag(tool)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.small)
+                CapsuleSegmentedControl(
+                    selection: $activeTool,
+                    options: EditorTool.allCases.map {
+                        CapsuleSegmentOption(value: $0, label: $0.label, systemImage: $0.systemImage)
+                    },
+                    style: .regular,
+                    expandsToFill: true
+                )
 
                 FlowLayout(spacing: 6, lineSpacing: 8) {
                     HStack(spacing: 5) {
@@ -753,14 +779,14 @@ struct LightingStudioView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Picker("插值", selection: $draftInterpolation) {
-                        Text("线性").tag(LightingInterpolation.linear)
-                        Text("阶跃").tag(LightingInterpolation.step)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .frame(width: 108)
+                    CapsuleSegmentedControl(
+                        selection: $draftInterpolation,
+                        options: [
+                            CapsuleSegmentOption(value: LightingInterpolation.linear, label: "线性"),
+                            CapsuleSegmentOption(value: LightingInterpolation.step, label: "阶跃")
+                        ],
+                        style: .compact
+                    )
                     .onChange(of: draftInterpolation) { _, _ in
                         if !suppressDirtyTracking { isDirty = true }
                     }

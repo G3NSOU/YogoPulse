@@ -263,13 +263,14 @@ struct ControlsAndScenesView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
-                            Picker("手势", selection: $selectedGesture) {
-                                ForEach(KeyGesture.allCases, id: \.self) { gesture in
-                                    Text(gesture.label).tag(gesture)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
+                            CapsuleSegmentedControl(
+                                selection: $selectedGesture,
+                                options: KeyGesture.allCases.map {
+                                    CapsuleSegmentOption(value: $0, label: $0.label)
+                                },
+                                style: .regular,
+                                expandsToFill: true
+                            )
                         }
                     }
 
@@ -277,13 +278,14 @@ struct ControlsAndScenesView: View {
                         Text("动作类型")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Picker("动作类型", selection: $actionKind) {
-                            ForEach(ActionKind.allCases) { kind in
-                                Text(kind.label).tag(kind)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
+                        CapsuleSegmentedControl(
+                            selection: $actionKind,
+                            options: ActionKind.allCases.map {
+                                CapsuleSegmentOption(value: $0, label: $0.label)
+                            },
+                            style: .regular,
+                            expandsToFill: true
+                        )
                     }
                 }
 

@@ -161,6 +161,175 @@ struct StatusChip: View {
     }
 }
 
+// MARK: - Unified Capsule Segmented Control
+
+struct CapsuleSegmentOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let label: String
+    var systemImage: String? = nil
+
+    var id: Value { value }
+}
+
+enum CapsuleSegmentStyle {
+    /// Prominent accent-tinted pill navigation for primary page/mode switching.
+    case primaryNav
+    /// Standard elevated Liquid Glass segmented control for in-card presets and modes.
+    case regular
+    /// Compact inline segmented pill for secondary toggles (e.g. 画板 / 实景, 线性 / 阶跃).
+    case compact
+
+    var height: CGFloat {
+        switch self {
+        case .primaryNav: 30
+        case .regular: 26
+        case .compact: 22
+        }
+    }
+
+    var fontSize: CGFloat {
+        switch self {
+        case .primaryNav: 12
+        case .regular: 11.5
+        case .compact: 11
+        }
+    }
+
+    var horizontalPadding: CGFloat {
+        switch self {
+        case .primaryNav: 12
+        case .regular: 10
+        case .compact: 9
+        }
+    }
+
+    var trackPadding: CGFloat {
+        switch self {
+        case .primaryNav: 3
+        case .regular: 2.5
+        case .compact: 2
+        }
+    }
+
+    var iconSize: CGFloat {
+        switch self {
+        case .primaryNav: 11.5
+        case .regular: 10.5
+        case .compact: 10
+        }
+    }
+
+    var itemSpacing: CGFloat {
+        switch self {
+        case .primaryNav: 5
+        case .regular: 4
+        case .compact: 3.5
+        }
+    }
+}
+
+/// Pure-SwiftUI Liquid Glass capsule segmented control with sliding `matchedGeometryEffect` thumb.
+/// Supports three hierarchical sizes (`.primaryNav`, `.regular`, `.compact`) and light/dark adaptation.
+struct CapsuleSegmentedControl<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [CapsuleSegmentOption<Value>]
+    var style: CapsuleSegmentStyle = .regular
+    var expandsToFill = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumbNamespace
+
+    var body: some View {
+        let isDark = (colorScheme == .dark)
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                segmentButton(option: option, isDark: isDark)
+            }
+        }
+        .padding(style.trackPadding)
+        .frame(maxWidth: expandsToFill ? .infinity : nil)
+        .background(trackBackground(isDark: isDark))
+    }
+
+    private func segmentButton(option: CapsuleSegmentOption<Value>, isDark: Bool) -> some View {
+        let isSelected = (selection == option.value)
+        let activeColor: Color = {
+            switch style {
+            case .primaryNav:
+                return Color.accentColor
+            case .regular, .compact:
+                return Color.primary
+            }
+        }()
+
+        return Button {
+            guard selection != option.value else { return }
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                selection = option.value
+            }
+        } label: {
+            HStack(spacing: style.itemSpacing) {
+                if let systemImage = option.systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: style.iconSize, weight: isSelected ? .semibold : .medium))
+                }
+                Text(option.label)
+                    .font(.system(size: style.fontSize, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: !expandsToFill, vertical: false)
+            }
+            .foregroundStyle(isSelected ? activeColor : Color.secondary)
+            .padding(.horizontal, style.horizontalPadding)
+            .frame(maxWidth: expandsToFill ? .infinity : nil)
+            .frame(height: style.height - style.trackPadding * 2)
+            .contentShape(Capsule())
+            .background {
+                if isSelected {
+                    thumbBackground(isDark: isDark)
+                        .matchedGeometryEffect(id: "capsule-thumb", in: thumbNamespace)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func trackBackground(isDark: Bool) -> some View {
+        Capsule()
+            .fill(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.055))
+            .overlay(
+                Capsule()
+                    .strokeBorder(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07), lineWidth: 0.75)
+            )
+    }
+
+    @ViewBuilder
+    private func thumbBackground(isDark: Bool) -> some View {
+        switch style {
+        case .primaryNav:
+            Capsule()
+                .fill(Color.accentColor.opacity(isDark ? 0.26 : 0.16))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 0.85)
+                )
+        case .regular, .compact:
+            Capsule()
+                .fill(isDark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08), lineWidth: 0.6)
+                )
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.22 : 0.08),
+                    radius: isDark ? 2 : 3,
+                    y: 1
+                )
+        }
+    }
+}
+
 // MARK: - Adaptive equal-height columns
 
 /// Responsive grid: chooses as many columns as fit `minColumnWidth`, gives every cell

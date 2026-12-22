@@ -20,6 +20,14 @@ struct AIAndWidgetsView: View {
             case .inputMethod: "输入法"
             }
         }
+
+        var systemImage: String {
+            switch self {
+            case .live: "dot.radiowaves.left.and.right"
+            case .aiStyle: "sparkles"
+            case .inputMethod: "character.textbox"
+            }
+        }
     }
 
     @State private var previewChannel: PreviewChannel = .live
@@ -57,41 +65,33 @@ struct AIAndWidgetsView: View {
     private var unifiedMatrixWorkbenchCard: some View {
         SectionCard(
             "点阵屏预览",
-            systemImage: showRealisticDotMatrix ? "rectangle.split.3x1" : "square.grid.3x3"
+            systemImage: "square.grid.3x3"
         ) {
-            HStack(spacing: 8) {
-                StatusChip(
-                    text: stageStatusChipText,
-                    color: stageStatusChipColor,
-                    filled: true
-                )
-                Picker("点阵显示", selection: Binding<Bool>(
-                    get: { showRealisticDotMatrix },
-                    set: { newValue in
+            CapsuleSegmentedControl(
+                selection: Binding<PreviewChannel>(
+                    get: { previewChannel },
+                    set: { newChannel in
                         withAnimation(.easeInOut(duration: 0.16)) {
-                            showRealisticDotMatrix = newValue
+                            previewChannel = newChannel
                         }
                     }
-                )) {
-                    Text("画板").tag(false)
-                    Text("实景").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.mini)
-                .frame(width: 102)
-            }
+                ),
+                options: PreviewChannel.allCases.map {
+                    CapsuleSegmentOption(value: $0, label: $0.label, systemImage: $0.systemImage)
+                },
+                style: .primaryNav
+            )
         } content: {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 18) {
                     unifiedMatrixStageColumn
-                        .frame(width: 212)
+                        .frame(width: 224)
 
                     Divider()
                         .opacity(0.28)
 
                     contextualWorkbenchPane
-                        .frame(minWidth: 480, idealWidth: 480, maxWidth: .infinity, alignment: .topLeading)
+                        .frame(minWidth: 468, idealWidth: 468, maxWidth: .infinity, alignment: .topLeading)
                 }
 
                 VStack(alignment: .leading, spacing: 16) {
@@ -124,22 +124,30 @@ struct AIAndWidgetsView: View {
             }
             .frame(width: Self.matrixStageSize, height: Self.matrixStageSize)
 
-            Picker("预览来源", selection: Binding<PreviewChannel>(
-                get: { previewChannel },
-                set: { newChannel in
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        previewChannel = newChannel
-                    }
-                }
-            )) {
-                ForEach(PreviewChannel.allCases) { channel in
-                    Text(channel.label).tag(channel)
-                }
+            HStack(spacing: 6) {
+                StatusChip(
+                    text: stageStatusChipText,
+                    color: stageStatusChipColor,
+                    filled: true
+                )
+                Spacer(minLength: 4)
+                CapsuleSegmentedControl(
+                    selection: Binding<Bool>(
+                        get: { showRealisticDotMatrix },
+                        set: { newValue in
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showRealisticDotMatrix = newValue
+                            }
+                        }
+                    ),
+                    options: [
+                        CapsuleSegmentOption(value: false, label: "画板"),
+                        CapsuleSegmentOption(value: true, label: "实景")
+                    ],
+                    style: .compact
+                )
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 208)
+            .frame(width: 210)
 
             if previewChannel == .inputMethod {
                 StatusChip(text: "纯系统 API · 无需输入监控", color: .secondary)
@@ -328,15 +336,15 @@ struct AIAndWidgetsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
-                Picker("来源", selection: $previewSource) {
-                    Text("AGY").tag(AIEventSource.antigravity)
-                    Text("Codex").tag(AIEventSource.codex)
-                    Text("自定义").tag(AIEventSource.custom)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
-                .frame(width: 156)
+                CapsuleSegmentedControl(
+                    selection: $previewSource,
+                    options: [
+                        CapsuleSegmentOption(value: AIEventSource.antigravity, label: "AGY"),
+                        CapsuleSegmentOption(value: AIEventSource.codex, label: "Codex"),
+                        CapsuleSegmentOption(value: AIEventSource.custom, label: "自定义")
+                    ],
+                    style: .compact
+                )
 
                 Spacer(minLength: 0)
             }
@@ -411,23 +419,23 @@ struct AIAndWidgetsView: View {
                     Text("波纹配色")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Picker("居中赛博波纹配色", selection: Binding<Bool>(
-                        get: { style.centeredRippleCustomColor != nil },
-                        set: { useCustom in
-                            var updated = coordinator.aiLightingStyle
-                            updated.centeredRippleCustomColor = useCustom
-                                ? (updated.centeredRippleCustomColor ?? YogoCore.RGBColor(red: 0, green: 190, blue: 255))
-                                : nil
-                            Task { await coordinator.setAILightingStyle(updated) }
-                        }
-                    )) {
-                        Text("跟随 Agent").tag(false)
-                        Text("自定义+白").tag(true)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.mini)
-                    .frame(width: 162)
+                    CapsuleSegmentedControl(
+                        selection: Binding<Bool>(
+                            get: { style.centeredRippleCustomColor != nil },
+                            set: { useCustom in
+                                var updated = coordinator.aiLightingStyle
+                                updated.centeredRippleCustomColor = useCustom
+                                    ? (updated.centeredRippleCustomColor ?? YogoCore.RGBColor(red: 0, green: 190, blue: 255))
+                                    : nil
+                                Task { await coordinator.setAILightingStyle(updated) }
+                            }
+                        ),
+                        options: [
+                            CapsuleSegmentOption(value: false, label: "跟随 Agent"),
+                            CapsuleSegmentOption(value: true, label: "自定义+白")
+                        ],
+                        style: .compact
+                    )
 
                     if let customRGB = style.centeredRippleCustomColor {
                         ColorPicker("", selection: Binding<Color>(
@@ -482,12 +490,15 @@ struct AIAndWidgetsView: View {
                     .controlSize(.small)
             }
 
-            Picker("显示模式", selection: inputMethodModeBinding) {
-                Text("切换时瞬时 1.5s").tag(InputMethodIndicatorMode.transientOnSwitch)
-                Text("空闲时常驻显示").tag(InputMethodIndicatorMode.persistent)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            CapsuleSegmentedControl(
+                selection: inputMethodModeBinding,
+                options: [
+                    CapsuleSegmentOption(value: InputMethodIndicatorMode.transientOnSwitch, label: "切换时瞬时 1.5s"),
+                    CapsuleSegmentOption(value: InputMethodIndicatorMode.persistent, label: "空闲时常驻显示")
+                ],
+                style: .regular,
+                expandsToFill: true
+            )
 
             Text("使用纯 Apple Carbon HIToolbox 实时感知中/英文输入法（零击键监控）。通过 `.widget` 图层渲染，遇 AI 看板、旋钮反馈或紧急提醒时自动让位。")
                 .font(.caption)
@@ -952,9 +963,9 @@ struct AIAndWidgetsView: View {
         case .live:
             coordinator.aiSnapshot.visibleTasks.isEmpty ? "实时镜像" : "实时 · \(coordinator.aiSnapshot.visibleTasks.count) 任务"
         case .aiStyle:
-            "AI 样式 · 30 FPS"
+            "30 FPS 模拟"
         case .inputMethod:
-            "输入法「\(displayedInputMethodState.label)」"
+            "「\(displayedInputMethodState.label)」"
         }
     }
 

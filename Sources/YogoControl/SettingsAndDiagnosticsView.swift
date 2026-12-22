@@ -327,27 +327,28 @@ struct SettingsAndDiagnosticsView: View {
             StatusChip(text: "仅作用于全键背光 0x2E", color: .secondary)
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-                Picker("校准预设", selection: Binding(
-                    get: { draftCalibration.preset },
-                    set: { preset in
-                        let next = preset == .custom
-                            ? BacklightColorCalibration(
-                                preset: .custom,
-                                redGain: draftCalibration.redGain,
-                                greenGain: draftCalibration.greenGain,
-                                blueGain: draftCalibration.blueGain
-                            )
-                            : BacklightColorCalibration(preset: preset)
-                        draftCalibration = next
-                        Task { await coordinator.setBacklightColorCalibration(next) }
-                    }
-                )) {
-                    ForEach(BacklightCalibrationPreset.allCases, id: \.self) { preset in
-                        Text(preset.label).tag(preset)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+                CapsuleSegmentedControl(
+                    selection: Binding<BacklightCalibrationPreset>(
+                        get: { draftCalibration.preset },
+                        set: { preset in
+                            let next = preset == .custom
+                                ? BacklightColorCalibration(
+                                    preset: .custom,
+                                    redGain: draftCalibration.redGain,
+                                    greenGain: draftCalibration.greenGain,
+                                    blueGain: draftCalibration.blueGain
+                                )
+                                : BacklightColorCalibration(preset: preset)
+                            draftCalibration = next
+                            Task { await coordinator.setBacklightColorCalibration(next) }
+                        }
+                    ),
+                    options: BacklightCalibrationPreset.allCases.map {
+                        CapsuleSegmentOption(value: $0, label: $0.label)
+                    },
+                    style: .regular,
+                    expandsToFill: true
+                )
 
                 VStack(spacing: 10) {
                     gainSlider(label: "红通道 R", value: draftCalibration.redGain, tint: .red) { v in
