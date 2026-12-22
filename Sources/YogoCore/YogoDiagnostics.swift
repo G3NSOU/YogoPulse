@@ -60,7 +60,7 @@ public struct DiagnosticSnapshot: Codable, Equatable, Sendable {
 /// for exporting sanitized diagnostic bundles.
 public actor YogoDiagnosticsLog {
     public static let shared = YogoDiagnosticsLog()
-    public static let subsystem = "local.yogocontrol.dev"
+    public static let subsystem = "local.yogopulse.app"
 
     private let maxEntries: Int
     private var entries: [YogoLogEntry] = []

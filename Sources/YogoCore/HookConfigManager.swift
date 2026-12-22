@@ -70,7 +70,9 @@ public enum HookConfigManagerError: Error, LocalizedError, Equatable, Sendable {
 }
 
 public struct HookConfigManager: Sendable {
-    public static let defaultYogoctlPath = "/Applications/YogoControl.app/Contents/MacOS/yogoctl"
+    public static let agyNamespace = "yogo-pulse"
+    public static let legacyAGYNamespace = "yogo-control"
+    public static let defaultYogoctlPath = "/Applications/YogoPulse.app/Contents/MacOS/yogopulse-cli"
 
     public static let agyEvents: [String] = [
         "SessionStart",
@@ -138,7 +140,8 @@ public struct HookConfigManager: Sendable {
         }
 
         let orcaUntouched = isOrcaAGYUntouched(in: root)
-        guard let yogo = root["yogo-control"] as? [String: Any] else {
+        guard let yogo = (root[Self.agyNamespace] as? [String: Any])
+                ?? (root[Self.legacyAGYNamespace] as? [String: Any]) else {
             return AGYHookStatus(state: .notInstalled, hasBackup: hasBackup, orcaUntouched: orcaUntouched)
         }
 
@@ -153,7 +156,10 @@ public struct HookConfigManager: Sendable {
 
         let hasAllEvents = Self.agyEvents.allSatisfy { event in
             let eventCommands = extractAGYCommands(from: yogo[event])
-            return eventCommands.contains { $0.contains("yogoctl event") && $0.contains("--event \(event)") }
+            return eventCommands.contains {
+                ($0.contains("yogopulse-cli event") || $0.contains("yogoctl event"))
+                    && $0.contains("--event \(event)")
+            }
         }
         let state: HookInstallState = hasAllEvents ? .enabled : (commands.isEmpty ? .notInstalled : .disabled)
         return AGYHookStatus(state: state, hasBackup: hasBackup, orcaUntouched: orcaUntouched)
@@ -208,7 +214,8 @@ public struct HookConfigManager: Sendable {
         }
 
         let originalOrca = root["orca-status"]
-        root["yogo-control"] = buildAGYYogoNamespace(enabled: true)
+        root.removeValue(forKey: Self.legacyAGYNamespace)
+        root[Self.agyNamespace] = buildAGYYogoNamespace(enabled: true)
 
         try verifyAGYOrcaPreserved(originalOrca: originalOrca, updatedRoot: root)
         try writeJSONObject(root, to: agyHooksURL)
@@ -220,9 +227,10 @@ public struct HookConfigManager: Sendable {
         try backupIfNeeded(sourceURL: agyHooksURL, backupURL: agyBackupURL)
 
         let originalOrca = root["orca-status"]
-        guard var yogo = root["yogo-control"] as? [String: Any] else { return }
+        let key = (root[Self.agyNamespace] != nil) ? Self.agyNamespace : Self.legacyAGYNamespace
+        guard var yogo = root[key] as? [String: Any] else { return }
         yogo["enabled"] = false
-        root["yogo-control"] = yogo
+        root[key] = yogo
 
         try verifyAGYOrcaPreserved(originalOrca: originalOrca, updatedRoot: root)
         try writeJSONObject(root, to: agyHooksURL)
@@ -234,8 +242,9 @@ public struct HookConfigManager: Sendable {
         try backupIfNeeded(sourceURL: agyHooksURL, backupURL: agyBackupURL)
 
         let originalOrca = root["orca-status"]
-        guard root["yogo-control"] != nil else { return }
-        root.removeValue(forKey: "yogo-control")
+        guard root[Self.agyNamespace] != nil || root[Self.legacyAGYNamespace] != nil else { return }
+        root.removeValue(forKey: Self.agyNamespace)
+        root.removeValue(forKey: Self.legacyAGYNamespace)
 
         try verifyAGYOrcaPreserved(originalOrca: originalOrca, updatedRoot: root)
         try writeJSONObject(root, to: agyHooksURL)
@@ -356,7 +365,7 @@ public struct HookConfigManager: Sendable {
                     "type": "command",
                     "command": "\(yogoctlPath) event --source codex --event \(event)",
                     "timeout": 5,
-                    "statusMessage": "Reporting status to YogoControl"
+                    "statusMessage": "Reporting status to YogoPulse"
                 ] as [String: Any]
             ]
         ]
@@ -368,7 +377,9 @@ public struct HookConfigManager: Sendable {
         guard let handlers = group["hooks"] as? [[String: Any]] else { return false }
         return handlers.contains { handler in
             guard let command = handler["command"] as? String else { return false }
-            return command.contains("yogoctl event") || command.contains("--source codex --event")
+            return command.contains("yogopulse-cli event")
+                || command.contains("yogoctl event")
+                || command.contains("--source codex --event")
         }
     }
 
@@ -376,7 +387,7 @@ public struct HookConfigManager: Sendable {
         guard let orcaRaw = root["orca-status"] else { return true }
         guard let orcaDict = orcaRaw as? [String: Any] else { return false }
         let commands = extractAGYCommands(from: orcaDict)
-        return !commands.contains(where: { $0.contains("yogoctl") })
+        return !commands.contains(where: { $0.contains("yogopulse-cli") || $0.contains("yogoctl") })
     }
 
     private func extractAGYCommands(from value: Any?) -> [String] {

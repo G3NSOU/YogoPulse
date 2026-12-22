@@ -11,6 +11,10 @@ struct OverviewView: View {
         ConsolePage {
             liveLayerStrip
 
+            if coordinator.availableTransports.isEmpty {
+                unsupportedDeviceBanner
+            }
+
             YogoKeyboardCanvasView(
                 mode: .liveMirror,
                 frame: coordinator.engineStatus.activeCompositeFrame,
@@ -294,6 +298,37 @@ struct OverviewView: View {
                 }
             }
         }
+    }
+
+    private var unsupportedDeviceBanner: some View {
+        let unsupported = coordinator.unsupportedATKDevices
+        let title: String
+        let detail: String
+        if !unsupported.isEmpty {
+            title = "检测到不兼容的 ATK 键盘（\(unsupported.joined(separator: "、"))）"
+            detail = "YogoPulse 仅支持带 6×6 点阵屏与旋钮/侧键的 ATK YOGO 75 PRO（有线 USB / 2.4G 模式），减配版与其他型号暂不支持。"
+        } else {
+            title = "未检测到可用的 ATK YOGO 75 PRO 键盘"
+            detail = "仅支持带 6×6 点阵屏与旋钮/侧键的 YOGO 75 PRO，请切至有线 USB 或 2.4G 模式（蓝牙、减配版与其他品牌键盘不兼容）。"
+        }
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: unsupported.isEmpty ? "keyboard.badge.ellipsis" : "exclamationmark.triangle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(unsupported.isEmpty ? Color.secondary : Color.orange)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .liquidGlassCard(cornerRadius: 13, tint: unsupported.isEmpty ? nil : .orange)
     }
 
     private func statusBanner(text: String, isError: Bool) -> some View {

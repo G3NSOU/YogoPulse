@@ -39,7 +39,37 @@ import YogoCore
     #expect(info.firmwareVersion == "1.26")
     #expect(info.protocolVersion == 3)
     #expect(info.productID == 0x119B)
+    #expect(info.dotMatrixRows == 6)
+    #expect(info.dotMatrixColumns == 6)
     #expect(info.hasDotDisplay)
+    #expect(info.matchesKeyboard(on: .wired))
+    #expect(info.matchesKeyboard(on: .wireless))
+}
+
+@Test func nonProAndLitePayloadsAreRejected() throws {
+    // 1. Same PID 0x119B but lacking enabled 6×6 dot-matrix capability (e.g. non-PRO / lite model).
+    var litePayload: [UInt8] = [0xaa,0xbb,0x3b,0x37,0x9b,0x11,0x26,0x01,0x03,0x01,0,0x02,0x80,0x04,0x01,0x15,0x5a,0x04,0x01,0,0x04,0x21,0x5a,0x04,0,0,0x04,0x0c,0x5a,0x04,0,0x01,0x0c,0x00,0x00,0x5a,0x04,0x00,0]
+    let liteInfo = try YogoDeviceInfo(payload: litePayload)
+    #expect(!liteInfo.hasDotDisplay)
+    #expect(!liteInfo.matchesKeyboard(on: .wired))
+    #expect(!liteInfo.matchesKeyboard(on: .wireless))
+
+    // 2. Rows/columns present as 6×6 but screen-enable flag (byte 37) disabled.
+    litePayload[33] = 6
+    litePayload[34] = 6
+    litePayload[37] = 0
+    let disabledScreen = try YogoDeviceInfo(payload: litePayload)
+    #expect(!disabledScreen.hasDotDisplay)
+    #expect(!disabledScreen.matchesKeyboard(on: .wired))
+
+    // 3. Different ATK product ID (0x119A) even with 6×6 flags set.
+    var otherPID = litePayload
+    otherPID[4] = 0x9A
+    otherPID[37] = 1
+    let otherModel = try YogoDeviceInfo(payload: otherPID)
+    #expect(!otherModel.hasDotDisplay)
+    #expect(!otherModel.matchesKeyboard(on: .wired))
+    #expect(!otherModel.matchesKeyboard(on: .wireless))
 }
 
 @Test func lightingFrameGeometry() throws {

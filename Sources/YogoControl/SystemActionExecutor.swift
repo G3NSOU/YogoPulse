@@ -17,7 +17,7 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .accessibilityPermissionRequired:
-            "执行快捷键需要辅助功能权限，请在系统设置 → 隐私与安全性 → 辅助功能中授权 YogoControl。"
+            "执行快捷键需要辅助功能权限，请在系统设置 → 隐私与安全性 → 辅助功能中授权 YogoPulse。"
         case .applicationNotFound(let bundleID):
             "未找到应用：\(bundleID)"
         case .shortcutCreationFailed:

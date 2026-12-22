@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>YogoControl</string>
-    <key>CFBundleDisplayName</key><string>YogoControl</string>
-    <key>CFBundleIdentifier</key><string>local.yogocontrol.dev</string>
-    <key>CFBundleExecutable</key><string>YogoControl</string>
+    <key>CFBundleName</key><string>YogoPulse</string>
+    <key>CFBundleDisplayName</key><string>YogoPulse</string>
+    <key>CFBundleIdentifier</key><string>local.yogopulse.app</string>
+    <key>CFBundleExecutable</key><string>YogoPulse</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>

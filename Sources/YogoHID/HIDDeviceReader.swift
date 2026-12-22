@@ -31,7 +31,7 @@ public enum YogoHIDError: Error, LocalizedError {
         case .sendFailed(let code): "HID 发送失败 (\(code))"
         case .timeout(let command): String(format: "HID 指令 0x%02X 未收到回包", command)
         case .mismatchedDevice: "设备返回的 VID/PID 与所选设备不匹配"
-        case .busy: "另一个 YogoControl 设备操作正在执行"
+        case .busy: "另一个 YogoPulse 设备操作正在执行"
         case .lockUnavailable: "无法创建设备操作锁"
         case .externalConfigurationChanged: "检测到其他配置变化，未覆盖当前键盘设置"
         case .restorationFailed: "未能验证原始灯效配置恢复"
@@ -209,7 +209,7 @@ final class HIDSession: HIDTransportSession, @unchecked Sendable {
     init(transport: YogoTransport) {
         self.transport = transport
         self.resources = Resources(transport: transport)
-        self.worker = HIDRunLoopThread(name: "local.yogocontrol.hid.\(transport.rawValue)")
+        self.worker = HIDRunLoopThread(name: "local.yogopulse.hid.\(transport.rawValue)")
     }
 
     deinit {

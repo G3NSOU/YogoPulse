@@ -437,7 +437,7 @@ struct SettingsAndDiagnosticsView: View {
     private var generalSystemCard: some View {
         SectionCard("系统与配置文件", systemImage: "gearshape") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("开机自动启动 YogoControl（SMAppService）", isOn: Binding(
+                Toggle("开机自动启动 YogoPulse（SMAppService）", isOn: Binding(
                     get: { coordinator.launchAtLogin },
                     set: { newValue in Task { await coordinator.setLaunchAtLogin(newValue) } }
                 ))
@@ -453,7 +453,7 @@ struct SettingsAndDiagnosticsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Text("~/Library/Application Support/YogoControl")
+                    Text("~/Library/Application Support/YogoPulse")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -563,7 +563,7 @@ struct SettingsAndDiagnosticsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
-        panel.nameFieldStringValue = "yogocontrol-diagnostics.json"
+        panel.nameFieldStringValue = "yogopulse-diagnostics.json"
         if panel.runModal() == .OK, let url = panel.url {
             Task { await coordinator.exportDiagnostics(to: url) }
         }

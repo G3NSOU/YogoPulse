@@ -187,7 +187,7 @@ public final class DeviceInputMonitor: DeviceInputMonitoring, @unchecked Sendabl
         }
     }
 
-    private let worker = HIDRunLoopThread(name: "local.yogocontrol.input-monitor")
+    private let worker = HIDRunLoopThread(name: "local.yogopulse.input-monitor")
     private let resources = Resources()
 
     public init() {}

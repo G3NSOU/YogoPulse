@@ -19,6 +19,10 @@ struct MenuBarControlCenterView: View {
     var body: some View {
         VStack(spacing: 8) {
             headerRow
+            if coordinator.availableTransports.isEmpty {
+                unsupportedKeyboardStrip
+            }
+
             controlTileGrid
             brightnessModule
 
@@ -92,7 +96,7 @@ struct MenuBarControlCenterView: View {
             .help("打开控制台概览")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("YOGO 75 PRO")
+                Text("YogoPulse")
                     .font(.system(size: 13, weight: .semibold))
                 HStack(spacing: 5) {
                     Circle()
@@ -472,6 +476,25 @@ struct MenuBarControlCenterView: View {
                 )
         }
         .buttonStyle(.plain)
+    }
+
+    private var unsupportedKeyboardStrip: some View {
+        let hasUnsupported = !coordinator.unsupportedATKDevices.isEmpty
+        return HStack(spacing: 6) {
+            Image(systemName: "keyboard.badge.ellipsis")
+                .font(.caption2)
+            Text(hasUnsupported ? "检测到不兼容 ATK 型号，仅支持 YOGO 75 PRO" : "未检测到 YOGO 75 PRO（仅支持有线 / 2.4G）")
+                .font(.caption2.weight(.medium))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(hasUnsupported ? Color.orange : Color.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(hasUnsupported ? Color.orange.opacity(0.14) : Color.primary.opacity(0.06))
+        )
     }
 
     private var pendingRecoveryBanner: some View {

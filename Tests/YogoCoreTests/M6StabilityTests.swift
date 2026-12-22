@@ -206,7 +206,7 @@ struct M6StabilityTests {
             agyHooksURL: agyURL,
             codexHooksURL: codexURL,
             backupDirectoryURL: backupDir,
-            yogoctlPath: "/Applications/YogoControl.app/Contents/MacOS/yogoctl"
+            yogoctlPath: "/Applications/YogoPulse.app/Contents/MacOS/yogopulse-cli"
         )
         try manager.enableAGY()
         try manager.enableCodex()
@@ -225,6 +225,7 @@ struct M6StabilityTests {
         #expect(finalStatus.codex.existingEntryCount == 1)
 
         let agyJSON = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: agyURL)) as? [String: Any])
+        #expect(agyJSON["yogo-pulse"] == nil)
         #expect(agyJSON["yogo-control"] == nil)
         let orca = try #require(agyJSON["orca-status"] as? [String: Any])
         #expect(orca["enabled"] as? Bool == true)

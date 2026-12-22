@@ -78,7 +78,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let window = NSWindow(contentViewController: hostingController)
         window.identifier = NSUserInterfaceItemIdentifier("console")
-        window.title = "YOGO 75 PRO"
+        window.title = "YogoPulse — YOGO 75 PRO"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -134,19 +134,19 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // App Menu
         let appMenuItem = NSMenuItem()
-        let appMenu = NSMenu(title: "YogoControl")
+        let appMenu = NSMenu(title: "YogoPulse")
         let openItem = NSMenuItem(title: "打开控制台…", action: #selector(openConsoleFromMenu(_:)), keyEquivalent: ",")
         openItem.target = self
         appMenu.addItem(openItem)
         appMenu.addItem(.separator())
-        let hideItem = NSMenuItem(title: "隐藏 YogoControl", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideItem = NSMenuItem(title: "隐藏 YogoPulse", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(hideItem)
         let hideOthersItem = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthersItem.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthersItem)
         appMenu.addItem(NSMenuItem(title: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""))
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "退出 YogoControl", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: "退出 YogoPulse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -204,7 +204,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 @main
 @MainActor
-enum YogoControlMain {
+enum YogoPulseMain {
     private static var retainedDelegate: YogoAppDelegate?
 
     static func main() {

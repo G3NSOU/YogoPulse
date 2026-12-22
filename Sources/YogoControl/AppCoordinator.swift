@@ -71,6 +71,7 @@ public final class AppCoordinator {
 
     public var selectedSection: ConsoleSection = .overview
     public private(set) var availableTransports: [YogoTransport] = []
+    public private(set) var unsupportedATKDevices: [String] = []
     public private(set) var selectedTransport: YogoTransport
     public private(set) var disturbancePolicy: LightingDisturbancePolicy
     public private(set) var backlightColorCalibration: BacklightColorCalibration
@@ -153,10 +154,10 @@ public final class AppCoordinator {
             appropriateFor: nil,
             create: true
         ) {
-            resolvedSupportDir = appSupport.appendingPathComponent("YogoControl", isDirectory: true)
+            resolvedSupportDir = appSupport.appendingPathComponent("YogoPulse", isDirectory: true)
         } else {
             resolvedSupportDir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/YogoControl", isDirectory: true)
+                .appendingPathComponent("Library/Application Support/YogoPulse", isDirectory: true)
         }
 
         self.supportDirectoryURL = resolvedSupportDir
@@ -363,7 +364,7 @@ public final class AppCoordinator {
         }
 
         await diagnosticsLog.log(
-            "YogoControl 已启动（接口：\(configuration.preferences.preferredTransport.label)，策略：\(configuration.preferences.disturbancePolicy.label)）",
+            "YogoPulse 已启动（接口：\(configuration.preferences.preferredTransport.label)，策略：\(configuration.preferences.disturbancePolicy.label)）",
             category: .app,
             level: .info
         )
@@ -682,18 +683,18 @@ public final class AppCoordinator {
 
     public func openInputMonitoringSettings() {
         if SystemPermissions.openInputMonitoringSettings() {
-            statusMessage = "已打开系统设置 → 输入监控。授权 YogoControl 后请点击刷新权限或重启应用。"
+            statusMessage = "已打开系统设置 → 输入监控。授权 YogoPulse 后请点击刷新权限或重启应用。"
         } else {
-            statusMessage = "请手动打开系统设置 → 隐私与安全性 → 输入监控并添加 YogoControl。"
+            statusMessage = "请手动打开系统设置 → 隐私与安全性 → 输入监控并添加 YogoPulse。"
         }
         refreshPermissions()
     }
 
     public func openAccessibilitySettings() {
         if SystemPermissions.openAccessibilitySettings() {
-            statusMessage = "已打开系统设置 → 辅助功能。授权 YogoControl 后即可执行快捷键动作。"
+            statusMessage = "已打开系统设置 → 辅助功能。授权 YogoPulse 后即可执行快捷键动作。"
         } else {
-            statusMessage = "请手动打开系统设置 → 隐私与安全性 → 辅助功能并添加 YogoControl。"
+            statusMessage = "请手动打开系统设置 → 隐私与安全性 → 辅助功能并添加 YogoPulse。"
         }
         refreshPermissions()
     }
@@ -1094,7 +1095,7 @@ public final class AppCoordinator {
             try hookConfigManager.enableCodex()
             refreshHookStatus()
             statusMessage = "已启用 Codex Hook（已备份并完整保留 Orca / Memmy 条目）。"
-            await diagnosticsLog.log("已启用 Codex yogoctl event Hook", category: .app, level: .info)
+            await diagnosticsLog.log("已启用 Codex yogopulse-cli event Hook", category: .app, level: .info)
         } catch {
             refreshHookStatus()
             statusMessage = "启用 Codex Hook 失败：\(error.localizedDescription)"
@@ -1107,8 +1108,8 @@ public final class AppCoordinator {
         do {
             try hookConfigManager.uninstallCodex()
             refreshHookStatus()
-            statusMessage = "已安全卸载 Codex yogoctl event Hook（Orca / Memmy 条目保持不变）。"
-            await diagnosticsLog.log("已安全卸载 Codex yogoctl event Hook", category: .app, level: .info)
+            statusMessage = "已安全卸载 Codex yogopulse-cli event Hook（Orca / Memmy 条目保持不变）。"
+            await diagnosticsLog.log("已安全卸载 Codex yogopulse-cli event Hook", category: .app, level: .info)
         } catch {
             refreshHookStatus()
             statusMessage = "卸载 Codex Hook 失败：\(error.localizedDescription)"
@@ -1354,7 +1355,7 @@ public final class AppCoordinator {
         await inputMethodService?.stop()
         await aiMonitorService?.stop()
         await lightingEngine.stop()
-        await diagnosticsLog.log("YogoControl 准备退出，已完成 HID 清理", category: .app, level: .info)
+        await diagnosticsLog.log("YogoPulse 准备退出，已完成 HID 清理", category: .app, level: .info)
         await refreshLogs()
     }
 
@@ -1895,6 +1896,11 @@ public final class AppCoordinator {
 
         engineStatus = status
         availableTransports = status.availableTransports
+        if status.availableTransports.isEmpty {
+            unsupportedATKDevices = DeviceTransportMonitor.detectedUnsupportedATKDevices()
+        } else if !unsupportedATKDevices.isEmpty {
+            unsupportedATKDevices = []
+        }
         selectedTransport = status.selectedTransport
         disturbancePolicy = status.policy
 

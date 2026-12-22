@@ -185,7 +185,7 @@ public final class DeviceTransportMonitor: DeviceTransportMonitoring, @unchecked
         }
     }
 
-    private let worker = HIDRunLoopThread(name: "local.yogocontrol.transport-monitor")
+    private let worker = HIDRunLoopThread(name: "local.yogopulse.transport-monitor")
     private let resources = Resources()
 
     public init() {}
@@ -219,5 +219,35 @@ public final class DeviceTransportMonitor: DeviceTransportMonitoring, @unchecked
 
     public func events() -> AsyncStream<TransportEvent> {
         resources.events()
+    }
+
+    /// Read-only snapshot of connected ATK (`0x373B`) vendor-HID keyboards whose PID
+    /// is not one of the supported YOGO 75 PRO endpoints (`0x119B` / `0x11FF`).
+    public static func detectedUnsupportedATKDevices() -> [String] {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey: YogoTransport.vendorID,
+            kIOHIDPrimaryUsagePageKey: YogoTransport.usagePage
+        ] as CFDictionary)
+        guard IOHIDManagerOpen(manager, 0) == kIOReturnSuccess else {
+            return []
+        }
+        defer { IOHIDManagerClose(manager, 0) }
+        let supportedPIDs = Set(YogoTransport.allCases.map(\.productID))
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        var names = Set<String>()
+        for device in devices {
+            guard let pid = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue,
+                  !supportedPIDs.contains(pid) else {
+                continue
+            }
+            if let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !product.isEmpty {
+                names.insert(product)
+            } else {
+                names.insert(String(format: "ATK (0x%04X)", pid))
+            }
+        }
+        return names.sorted()
     }
 }

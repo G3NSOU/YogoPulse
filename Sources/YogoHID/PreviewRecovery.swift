@@ -72,7 +72,7 @@ public final class FileRecoveryStore: RecoveryStore, @unchecked Sendable {
             self.fileURL = directory.appendingPathComponent("pending-lighting-recovery.json")
         } else {
             self.fileURL = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/YogoControl/pending-lighting-recovery.json")
+                .appendingPathComponent("Library/Application Support/YogoPulse/pending-lighting-recovery.json")
         }
     }
 

@@ -8,6 +8,8 @@ public struct YogoDeviceInfo: Codable, Equatable, Sendable {
     public let profile: UInt8
     public let hasKeyLight: Bool
     public let hasDotDisplay: Bool
+    public let dotMatrixRows: Int
+    public let dotMatrixColumns: Int
     public let raw: [UInt8]
 
     public init(payload: [UInt8]) throws {
@@ -19,13 +21,19 @@ public struct YogoDeviceInfo: Codable, Equatable, Sendable {
         protocolVersion = payload[8]
         profile = payload[9]
         hasKeyLight = payload[14] == 1
-        // Both known YOGO PRO product IDs belong to the model with a dot display.
+        dotMatrixRows = Int(payload[33])
+        dotMatrixColumns = Int(payload[34])
+        // Require both known YOGO 75 PRO IDs AND an enabled 6×6 dot-matrix capability in 0x12
+        // so non-PRO / lite models lacking the matrix screen are explicitly rejected.
         hasDotDisplay = [0x119B, 0x11FF].contains(productID)
+            && dotMatrixRows == 6
+            && dotMatrixColumns == 6
+            && payload[37] == 1
     }
     /// The dongle PID identifies the USB endpoint. Command 0x12 identifies the
-    /// actual keyboard, which returns its wired PID through either transport.
+    /// actual keyboard, which returns its wired PID and 6×6 matrix capability through either transport.
     public func matchesKeyboard(on transport: YogoTransport) -> Bool {
-        vendorID == YogoTransport.vendorID && productID == YogoTransport.wired.productID
+        vendorID == YogoTransport.vendorID && productID == YogoTransport.wired.productID && hasDotDisplay
     }
 
 }

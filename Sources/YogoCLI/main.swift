@@ -42,11 +42,11 @@ private func runHookProbe(arguments: [String]) {
         create: true
     ) {
         targetURL = appSupport
-            .appendingPathComponent("YogoControl", isDirectory: true)
+            .appendingPathComponent("YogoPulse", isDirectory: true)
             .appendingPathComponent("m3-cp1-agy-hook-probe.jsonl")
     } else {
         targetURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/YogoControl/m3-cp1-agy-hook-probe.jsonl")
+            .appendingPathComponent("Library/Application Support/YogoPulse/m3-cp1-agy-hook-probe.jsonl")
     }
 
     let parentDir = targetURL.deletingLastPathComponent()
@@ -98,7 +98,7 @@ private struct HookCLIOptions {
     var backupDirectoryURL: URL?
 }
 
-private let hooksUsage = "Usage: yogoctl hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>]"
+private let hooksUsage = "Usage: yogopulse-cli hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>]"
 
 private func parseHookCLIOptions(_ args: ArraySlice<String>, allowSource: Bool) -> HookCLIOptions? {
     var options = HookCLIOptions()
@@ -130,7 +130,7 @@ private func formatAGYState(_ state: HookInstallState) -> String {
     switch state {
     case .notInstalled: "未安装"
     case .probeInstalled: "探针模式 (hook-probe)"
-    case .enabled: "已启用 (yogoctl event)"
+    case .enabled: "已启用 (yogopulse-cli event)"
     case .disabled: "已停用"
     case .missingConfigFile: "配置文件不存在"
     }
@@ -139,7 +139,7 @@ private func formatAGYState(_ state: HookInstallState) -> String {
 private func formatCodexState(_ state: CodexHookInstallState) -> String {
     switch state {
     case .notInstalled: "未安装"
-    case .enabled: "已启用 (yogoctl event)"
+    case .enabled: "已启用 (yogopulse-cli event)"
     case .partial(let installed, let expected): "部分启用 (\(installed)/\(expected))"
     case .missingConfigFile: "配置文件不存在"
     }
@@ -218,7 +218,7 @@ do {
         let pending = LightingController.hasPendingRecovery()
         let supportDir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: false)
-            .appendingPathComponent("YogoControl", isDirectory: true)
+            .appendingPathComponent("YogoPulse", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: supportDir.path)) ?? []
         let data = try await YogoDiagnosticsLog.shared.exportJSON(
             availableTransports: transports,
@@ -256,7 +256,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogoctl event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogopulse-cli event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))

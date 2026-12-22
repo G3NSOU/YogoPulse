@@ -7,8 +7,8 @@ let package = Package(
     products: [
         .library(name: "YogoCore", targets: ["YogoCore"]),
         .library(name: "YogoHID", targets: ["YogoHID"]),
-        .executable(name: "yogoctl", targets: ["YogoCLI"]),
-        .executable(name: "YogoControl", targets: ["YogoControl"])
+        .executable(name: "yogopulse-cli", targets: ["YogoCLI"]),
+        .executable(name: "YogoPulse", targets: ["YogoControl"])
     ],
     targets: [
         .target(name: "YogoCore"),

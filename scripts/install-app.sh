@@ -15,17 +15,17 @@ for arg in "$@"; do
   esac
 done
 
-destination="/Applications/YogoControl.app"
-process_pattern='/YogoControl\.app/Contents/MacOS/YogoControl$'
-installed_pattern='^/Applications/YogoControl\.app/Contents/MacOS/YogoControl$'
+destination="/Applications/YogoPulse.app"
+process_pattern='/YogoPulse\.app/Contents/MacOS/YogoPulse$'
+installed_pattern='^/Applications/YogoPulse\.app/Contents/MacOS/YogoPulse$'
 
 if pgrep -f "$process_pattern" >/dev/null 2>&1; then
   if [[ "$restart" -ne 1 ]]; then
-    echo "Quit YogoControl before updating its installed application (or pass --restart)." >&2
+    echo "Quit YogoPulse before updating its installed application (or pass --restart)." >&2
     exit 1
   fi
-  echo "Gracefully quitting running YogoControl instances..."
-  osascript -e 'tell application id "local.yogocontrol.dev" to quit' >/dev/null 2>&1 || true
+  echo "Gracefully quitting running YogoPulse instances..."
+  osascript -e 'tell application id "local.yogopulse.app" to quit' >/dev/null 2>&1 || true
   for _ in $(seq 1 10); do
     if ! pgrep -f "$process_pattern" >/dev/null 2>&1; then
       break
@@ -33,7 +33,7 @@ if pgrep -f "$process_pattern" >/dev/null 2>&1; then
     sleep 0.5
   done
   if pgrep -f "$process_pattern" >/dev/null 2>&1; then
-    echo "Sending SIGTERM to remaining YogoControl instances..."
+    echo "Sending SIGTERM to remaining YogoPulse instances..."
     pkill -TERM -f "$process_pattern" || true
     for _ in $(seq 1 4); do
       if ! pgrep -f "$process_pattern" >/dev/null 2>&1; then
@@ -43,14 +43,14 @@ if pgrep -f "$process_pattern" >/dev/null 2>&1; then
     done
   fi
   if pgrep -f "$process_pattern" >/dev/null 2>&1; then
-    echo "YogoControl is still running; refusing forced kill or replacement." >&2
+    echo "YogoPulse is still running; refusing forced kill or replacement." >&2
     exit 1
   fi
 fi
 
 if [[ -e "$destination" ]]; then
   bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$destination/Contents/Info.plist")
-  if [[ "$bundle_id" != "local.yogocontrol.dev" ]]; then
+  if [[ "$bundle_id" != "local.yogopulse.app" ]]; then
     echo "Unexpected application at $destination; refusing replacement." >&2
     exit 1
   fi
@@ -58,13 +58,13 @@ fi
 
 scripts/build-app.sh "$configuration"
 rm -rf "$destination"
-ditto build/YogoControl.app "$destination"
+ditto build/YogoPulse.app "$destination"
 
-# Unregister the intermediate build/YogoControl.app from LaunchServices so macOS
+# Unregister the intermediate build/YogoPulse.app from LaunchServices so macOS
 # Privacy Center / System Settings always resolves the canonical /Applications bundle.
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 if [[ -x "$lsregister" ]]; then
-  "$lsregister" -u "$PWD/build/YogoControl.app" >/dev/null 2>&1 || true
+  "$lsregister" -u "$PWD/build/YogoPulse.app" >/dev/null 2>&1 || true
 fi
 
 # Force macOS LaunchServices & Finder/Dock/Privacy icon caches to pick up Assets.car & AppIcon.icns.
@@ -79,7 +79,7 @@ if [[ -x "$lsregister" ]]; then
 fi
 
 codesign --verify --strict "$destination"
-codesign --verify --strict "$destination/Contents/MacOS/yogoctl"
+codesign --verify --strict "$destination/Contents/MacOS/yogopulse-cli"
 printf 'Installed: %s\n' "$destination"
 codesign -dvv "$destination" 2>&1 | grep -E '^(Identifier|Authority|Signature)=' || true
 

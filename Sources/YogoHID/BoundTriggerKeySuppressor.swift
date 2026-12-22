@@ -182,7 +182,7 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
         }
     }
 
-    private let worker = HIDRunLoopThread(name: "local.yogocontrol.trigger-suppressor")
+    private let worker = HIDRunLoopThread(name: "local.yogopulse.trigger-suppressor")
     private let resources = Resources()
 
     public init() {}

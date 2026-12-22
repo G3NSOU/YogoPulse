@@ -59,7 +59,7 @@ public struct FileDeviceOperationLock: DeviceLocking, Sendable {
 struct DeviceOperationLock {
     static func directory() throws -> URL {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("YogoControl", isDirectory: true)
+            .appendingPathComponent("YogoPulse", isDirectory: true)
     }
 
     static func withLock<T>(_ operation: () throws -> T) throws -> T {

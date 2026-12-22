@@ -70,7 +70,7 @@ public struct HookEventIngestionResult: Equatable, Sendable {
     }
 }
 
-/// Fail-open local ingestion entry point (`yogoctl event`) for Antigravity,
+/// Fail-open local ingestion entry point (`yogopulse-cli event`) for Antigravity,
 /// Codex, and custom AI lifecycle hooks.
 public enum HookEventIngestion {
     public static let maxStdinBytes = 1_048_576
@@ -123,10 +123,10 @@ public enum HookEventIngestion {
             appropriateFor: nil,
             create: true
         ) {
-            return appSupport.appendingPathComponent("YogoControl", isDirectory: true)
+            return appSupport.appendingPathComponent("YogoPulse", isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/YogoControl", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/YogoPulse", isDirectory: true)
     }
 
     public static func defaultOutputURL() -> URL {
@@ -240,7 +240,7 @@ public enum HookEventIngestion {
         return buffer
     }
 
-    /// Runs `yogoctl event` end-to-end with mandatory stdin-before-stdout ordering
+    /// Runs `yogopulse-cli event` end-to-end with mandatory stdin-before-stdout ordering
     /// and fail-open behavior (never throws or fails).
     @discardableResult
     public static func runCLI(

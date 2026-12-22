@@ -77,17 +77,18 @@ private func makeHookTestTempDir() throws -> URL {
     let backupSnapshot = try Data(contentsOf: manager.agyBackupURL)
     #expect(backupSnapshot == initialData)
 
-    // Verify no escaped slashes (`\/`) in written JSON.
+    // Verify no escaped slashes (`\/`) in written JSON and legacy `yogo-control` migrated to `yogo-pulse`.
     let enabledText = String(decoding: try Data(contentsOf: agyURL), as: UTF8.self)
     #expect(!enabledText.contains(#"\/"#))
-    #expect(enabledText.contains("/Applications/YogoControl.app/Contents/MacOS/yogoctl event --source antigravity --event Stop"))
+    #expect(enabledText.contains("/Applications/YogoPulse.app/Contents/MacOS/yogopulse-cli event --source antigravity --event Stop"))
 
     // Verify PreToolUse / PostToolUse matcher structure.
     let enabledRoot = try #require(JSONSerialization.jsonObject(with: try Data(contentsOf: agyURL)) as? [String: Any])
     let origOrca = initialAGY["orca-status"] as? NSDictionary
     let nextOrca = enabledRoot["orca-status"] as? NSDictionary
     #expect(origOrca == nextOrca)
-    let yogo = try #require(enabledRoot["yogo-control"] as? [String: Any])
+    #expect(enabledRoot["yogo-control"] == nil)
+    let yogo = try #require(enabledRoot["yogo-pulse"] as? [String: Any])
     let preTool = try #require((yogo["PreToolUse"] as? [[String: Any]])?.first)
     #expect(preTool["matcher"] as? String == "*")
 
@@ -99,6 +100,7 @@ private func makeHookTestTempDir() throws -> URL {
     #expect(manager.status().agy.state == .notInstalled)
     #expect(manager.status().agy.orcaUntouched == true)
     let finalRoot = try #require(JSONSerialization.jsonObject(with: try Data(contentsOf: agyURL)) as? [String: Any])
+    #expect(finalRoot["yogo-pulse"] == nil)
     #expect(finalRoot["yogo-control"] == nil)
     #expect((finalRoot["orca-status"] as? NSDictionary) == origOrca)
 }
