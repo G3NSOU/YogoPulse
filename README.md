@@ -2,12 +2,14 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、AI Agent 桌面信号灯与灯效工作室。**
 
+![Version](https://img.shields.io/badge/Release-v1.1.0-0A84FF)
 ![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Hardware](https://img.shields.io/badge/Hardware-ATK%20YOGO%2075%20PRO%20(FW%201.26)-7A5AF8)
 
+> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.1.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.0.0`）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
@@ -23,8 +25,19 @@
 
 ---
 
+## v1.1.0 核心更新
+
+- **三层正交实景键盘 & 共享 Metal 24 棱乳白长虹玻璃**：概览页与按键与场景页固定采用实景键盘（CNC 银色外壳层 + 键井硬裁剪的实时 RGB 键缝发光层 + 透明缝隙 PBT 键帽层，外轮廓阴影严格限定至静态外壳单层杜绝移动黑影），右上角点阵屏内嵌共享原生 Metal (`MTKView`) 24 棱乳白磨砂长虹玻璃折射着色器（静态开窗 `~0%` CPU、30 FPS 动态 `~6%` CPU、深浅色外观切换自动释放另一套贴图缓存）。
+- **V3 比例 2D 画板与单图 `YOGO 75` 标志**：对齐官方 V3 建模几何重绘右侧控件列（同心旋钮环、放大固定 `22pt` 的 `↺ / ↻` 按钮、黑白双侧键与四角螺丝 6×6 点阵），右下角导出纯白透明底单图 `yogo75-badge.png`（`512×84`），任意窗口缩放零文字漂移。
+- **单点阵「AI 与小组件」工作台**：将原有 3 个分散的点阵窗合为唯一 **`176×176`「点阵屏预览」**，主导航 **`实时 / AI 样式 / 输入法`** 提至卡片右上角强调色胶囊，状态胶囊与 **`画板 / 实景`** 下沉至点阵下方，9 个配色块对称排布为 `3×3` 语义分组；仅 `AI 样式` 开启 30 FPS 预览。
+- **全应用统一液态玻璃胶囊滑块**：新增纯 SwiftUI 三档 `CapsuleSegmentedControl`（`.primaryNav` / `.regular` / `.compact`，带 `matchedGeometryEffect` 弹性滑块），全应用 12 处旧分段控件清零；两页「点阵屏预览」与点阵悬停图标统一固定为九宫格 `square.grid.3x3`。
+- **灯效工作室零跳动切换 & 全黑起止背光**：顶部整机画布锁死 `2000/760` 固定宽高比与常驻 `24pt` 状态栏+滑块，下方点阵内框锁死 `196×196`，切换 `画板 ↔ 实景` 零像素位移；全部背光动画统一全黑起止平滑淡入淡出（单测覆盖，**`162/162` 全绿**）。
+
+---
+
 ## 目录
 
+- [v1.1.0 核心更新](#v110-核心更新)
 - [项目定位与硬件边界](#项目定位与硬件边界)
 - [完整功能矩阵](#完整功能矩阵)
 - [系统架构与模块划分](#系统架构与模块划分)
@@ -39,7 +52,7 @@
 
 ## 项目定位与硬件边界
 
-YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit HID + Carbon HIToolbox + CoreGraphics）编写的 macOS 驱动与桌面状态伴侣。无需打开网页驱动，即可精细协同 ATK YOGO 75 PRO 的 **右上角 6×6 点阵屏、84 键全键背光、旋转编码器（旋钮）与黑白双侧键**。
+YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + Metal + IOKit HID + Carbon HIToolbox + CoreGraphics）编写的 macOS 驱动与桌面状态伴侣。无需打开网页驱动，即可精细协同 ATK YOGO 75 PRO 的 **右上角 6×6 点阵屏、84 键全键背光、旋转编码器（旋钮）与黑白双侧键**。
 
 ### 目标硬件与三层设备隔离机制
 
@@ -83,8 +96,8 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 
 1. **概览（Overview）**：固定采用**三层正交实景键盘画布**（CNC 银色外壳层 + 键井硬遮罩裁剪的实时 84 键缝 RGB 叠加发光层 + 透明缝隙 PBT 键帽层，配共享 Metal 乳白磨砂 24 棱长虹玻璃点阵屏、独立旋转旋钮与 2.5D 按压反馈的黑白双侧键）。
 2. **按键与场景（Controls & Scenes）**：固定在实景键盘画布上点选控件配置单击/双击/长按动作、学习触发键、管理前台 App 自动场景切换，以及与概览页等高对齐的输入监控/辅助功能双权限状态条。
-3. **灯效工作室（Lighting Studio）**：顶部全宽无框整机画布（默认**画板**，右下角支持 `画板 / 实景` 切换），第二行并排 6×6 **「点阵屏预览」**（默认**画板**，支持切换 `画板 / 实景` 乳白磨砂长虹玻璃）与通道/画笔工具卡，底部配备关键帧时间轴、多作品素材库 CRUD 与导入导出、84 键扫灯校对及与实体键盘实时同步的预览模式。
-4. **AI 与小组件（AI & Widgets）**：Codex / Antigravity 任务列表、Hook 一键启用/停用/安全卸载与完整性校验、6×6 多任务看板与动效配色自定义、旋钮 AI 联动规则（长按确认默认关闭，仅前台已是目标 AI 窗口时生效）、输入法「中/A」角标模式配置。
+3. **灯效工作室（Lighting Studio）**：顶部全宽无框整机画布（默认**画板**，固定 `2000/760` 宽高比与常驻 `24pt` 状态栏，右下角 `画板 / 实景` 胶囊切换零跳动），第二行并排固定 `196×196` **「点阵屏预览」**（固定九宫格图标 `square.grid.3x3`，默认**画板**，支持切换乳白磨砂长虹玻璃**实景**）与通道/画笔工具卡，底部配备关键帧时间轴、多作品素材库 CRUD 与导入导出、84 键扫灯校对及与实体键盘实时同步的预览模式。
+4. **AI 与小组件（AI & Widgets）**：合并为顶部唯一 **`176×176`「点阵屏预览」工作台**，右上角强调色胶囊主导航 **`实时 / AI 样式 / 输入法`**，点阵下方显示状态胶囊与 `画板 / 实景` 切换（默认**画板**）；下方配备对称 `3×3` 来源与状态配色网格、折叠式自定义动画绑定，以及等高对齐的「旋钮 AI 联动规则」与「双源 Hook 安全管理」。
 5. **设置与诊断（Settings）**：默认打扰策略（Plan A / 双通道 / 纯点阵）、点阵屏亮度与全局快捷键绑定、粉孤岛轴背光 RGB 白平衡校色、开机启动（`SMAppService`）、结构化日志筛选与诊断 JSON 导出、以及「关于 YogoPulse」与重开引导入口。
 
 **首次打开引导（`OnboardingView.swift`）**：全新安装或首次升级到含 `hasCompletedOnboarding` 字段的版本时自动弹出 6 页图文并茂教程（欢迎、四大核心硬件能力、AI 信号灯实时预览、工作室/输入法角标与优先级阶梯、交互式双权限授权、菜单栏常驻与开源署名），支持点击步骤点跳转、随时「跳过引导」，完成后自动落盘不再打扰。
@@ -100,7 +113,7 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 <p align="center">
   <img src="docs/screenshots/04-overview.png" alt="YogoPulse 概览页实机截图" width="88%" />
   <br />
-  <sub>概览页：官方 VIA 1:1 等比键盘画布（纯内存镜像，不抢 HID 锁）、点阵亮度快捷条与通道/固件/运行状态三列卡片</sub>
+  <sub>概览页：三层正交 V3 实景键盘（键井硬裁剪背光发光 + 共享 Metal 24 棱乳白长虹玻璃点阵）、点阵亮度快捷条与三列状态卡片</sub>
 </p>
 
 ### 3. 双源 AI Agent 状态联动（Codex & Antigravity）
@@ -118,9 +131,11 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
   - 同样支持 **多任务按行看板（6 任务）** 与 **3×3 九宫格角标（9 任务）** 布局。
 
 <p align="center">
-  <img src="docs/screenshots/07-ai-widgets.png" alt="AI 与小组件页面实机截图" width="88%" />
+  <img src="docs/screenshots/07-ai-widgets.png" alt="AI 与小组件页面实机截图（实时通道）" width="49%" />
+  &nbsp;
+  <img src="docs/screenshots/07b-ai-style-fluted.png" alt="AI 与小组件页面实机截图（AI 样式 + 实景长虹玻璃）" width="49%" />
   <br />
-  <sub>AI 与小组件：双源 AI 事件中心、6×6「中/A」输入法角标、动效与配色实时预览及多任务看板自定义</sub>
+  <sub>左：统一单点阵工作台（实时通道 + 3×3 语义配色网格 + 等高工具卡） · 右：AI 样式通道开启「实景」共享 Metal 乳白长虹玻璃预览</sub>
 </p>
 
 ### 4. 旋钮与双侧键多手势引擎
@@ -132,7 +147,7 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 <p align="center">
   <img src="docs/screenshots/05-controls-scenes.png" alt="按键与场景页面实机截图" width="88%" />
   <br />
-  <sub>按键与场景：在交互式物理键盘上点选旋钮或双侧键配置单击/双击/长按动作、学习触发键并按前台 App 自动切场景</sub>
+  <sub>按键与场景：实景 V3 键盘画布、放大固定 22pt 的 ↺/↻ 旋钮按钮、对齐权限条与统一胶囊滑块</sub>
 </p>
 
 ### 5. 灯效工作室与多动画素材库
@@ -145,7 +160,7 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 <p align="center">
   <img src="docs/screenshots/06-lighting-studio.png" alt="灯效工作室页面实机截图" width="88%" />
   <br />
-  <sub>灯效工作室：左侧悬浮素材库（AI 模板 + 内置氛围 + 我的作品）、6×6 点阵画板、84 键实时预览与关键帧时间轴</sub>
+  <sub>灯效工作室：V3 比例 2D 画板（单图 YOGO 75 标志）、零跳动画板/实景切换、固定九宫格「点阵屏预览」与胶囊画笔工具</sub>
 </p>
 
 ### 6. 6×6 输入法状态指示小组件
@@ -167,7 +182,7 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + IOKit
 <p align="center">
   <img src="docs/screenshots/08-settings.png" alt="设置与诊断页面实机截图" width="88%" />
   <br />
-  <sub>设置与诊断：Plan A 打扰策略、点阵亮度与快捷键映射、粉孤岛轴 RGB 白平衡校色（1.00 / 0.27 / 0.27）与开机自启</sub>
+  <sub>设置与诊断：Plan A 打扰策略、点阵亮度与快捷键映射、统一胶囊预设的粉孤岛轴 RGB 白平衡校色（1.00 / 0.27 / 0.27）</sub>
 </p>
 
 ### 8. 防板载 Flash 磨损长生命周期会话与跨通道恢复
@@ -261,20 +276,22 @@ Yogo75Driver/
 ├── LICENSE                       # MIT License
 ├── README.md                     # 本开发者文档
 ├── Resources/
-│   ├── Info.plist                # Bundle 元信息与版权署名
+│   ├── Info.plist                # Bundle 元信息与版权署名（v1.1.0 Build 11）
 │   ├── AppIcon.xcassets / .icns  # G1 液态玻璃应用图标
+│   └── KeyboardAssets/           # V3 正交分层贴图、closeup-bezel 与单图 yogo75-badge.png
 ├── scripts/
 │   ├── build-app.sh              # 编译、组装与代码签名 YogoPulse.app
 │   ├── install-app.sh            # 优雅退出旧实例、覆盖安装并刷新 LaunchServices
-│   └── uninstall-app.sh          # --dry-run / --keep-config / --purge-data 安全卸载
+│   ├── uninstall-app.sh          # --dry-run / --keep-config / --purge-data 安全卸载
+│   └── export-keyboard-assets.py # 从 V3 Blender 只读导出分层贴图、银框特写与单图标志
 ├── Sources/
 │   ├── YogoCore/                 # 协议、状态机、合成器、素材库、渲染器、适配器、配置模型
 │   ├── YogoHID/                  # IOKit HID 会话、输入监听、Carbon TIS、AI 监控服务
 │   ├── YogoCLI/                  # yogopulse-cli（因 APFS 大小写不敏感，与 GUI YogoPulse 区分）
-│   └── YogoControl/              # YogoPulse.app 原生 SwiftUI + AppKit 界面与引导
+│   └── YogoControl/              # YogoPulse.app（含 RealisticKeyboardCanvasView、FlutedGlassDotMatrixView、CapsuleSegmentedControl）
 └── Tests/
-    ├── YogoCoreTests/            # 协议、配置、迁移、素材库、渲染器、输入法、轮转等单测
-    └── YogoHIDTests/             # 会话状态机、恢复、隔离、稳定性回归测试
+    ├── YogoCoreTests/            # 协议、配置、迁移、素材库、渲染器、全黑起止、轮转等单测
+    └── YogoHIDTests/             # 会话状态机、恢复、隔离、稳定性回归测试（共 162/162 全绿）
 ```
 
 ---
