@@ -106,9 +106,14 @@ public struct CoreAudioVolumeReader: SystemLevelReading {
 
 public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivating, AIConfirmationSending, @unchecked Sendable {
     private let sceneSwitchHandler: @Sendable (String) async -> Void
+    private let brightnessAdjustHandler: @Sendable (Double) async -> Void
 
-    public init(sceneSwitchHandler: @escaping @Sendable (String) async -> Void) {
+    public init(
+        sceneSwitchHandler: @escaping @Sendable (String) async -> Void,
+        brightnessAdjustHandler: @escaping @Sendable (Double) async -> Void = { _ in }
+    ) {
         self.sceneSwitchHandler = sceneSwitchHandler
+        self.brightnessAdjustHandler = brightnessAdjustHandler
     }
 
     public func execute(_ action: KeyboardAction) async throws {
@@ -119,6 +124,8 @@ public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivatin
             try performShortcut(keyCode: keyCode, modifiers: modifiers)
         case .switchScene(let identifier):
             await sceneSwitchHandler(identifier)
+        case .adjustDotMatrixBrightness(let delta):
+            await brightnessAdjustHandler(delta)
         }
     }
 

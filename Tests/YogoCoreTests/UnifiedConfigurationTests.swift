@@ -265,3 +265,106 @@ import YogoCore
     #expect(outcome.configuration.preferences.aiLightingStyle.customAwaitingAnimationID == nil)
     #expect(outcome.configuration.preferences.aiLightingStyle.customCompletionAnimationID == nil)
 }
+
+@Test func dotMatrixBrightnessAndShortcutModesMatchAndDecodeLegacyDefaults() throws {
+    // 1. Clamping & scaling apply exclusively to 6×6 pixels (`0x3C`), never keys (`0x2E`).
+    #expect(DotMatrixBrightness.clamp(-0.5) == 0.0)
+    #expect(DotMatrixBrightness.clamp(2.5) == 1.0)
+    #expect(DotMatrixBrightness.clamp(.nan) == 1.0)
+
+    let pixelColor = RGBColor(red: 200, green: 100, blue: 50)
+    let keyColor = RGBColor(red: 255, green: 80, blue: 20)
+    let frame = try LightingFrame(
+        pixels: Array(repeating: pixelColor, count: 36),
+        keys: Array(repeating: keyColor, count: 84)
+    )
+    let dimmed = DotMatrixBrightness.apply(0.5, to: frame)
+    #expect(dimmed.keys == frame.keys)
+    #expect(dimmed.pixels?.first == RGBColor(red: 100, green: 50, blue: 25))
+
+    let zeroed = DotMatrixBrightness.apply(0.0, to: frame)
+    #expect(zeroed.keys == frame.keys)
+    #expect(zeroed.pixels?.first == RGBColor(red: 0, green: 0, blue: 0))
+
+    // 2. All 5 shortcut modes match expected inputs.
+    let disabled = DotMatrixBrightnessShortcutConfig(mode: .disabled)
+    #expect(disabled.match(.systemMediaKey(code: 21, isKeyDown: true)) == .ignore)
+    #expect(disabled.match(.keyEvent(keyCode: 120, modifiers: [], isKeyDown: true)) == .ignore)
+
+    let kbOnly = DotMatrixBrightnessShortcutConfig(mode: .systemKeyboardBrightness, step: 0.15)
+    #expect(kbOnly.match(.systemMediaKey(code: 21, isKeyDown: true)) == .adjust(delta: 0.15))
+    #expect(kbOnly.match(.systemMediaKey(code: 22, isKeyDown: true)) == .adjust(delta: -0.15))
+    #expect(kbOnly.match(.systemMediaKey(code: 21, isKeyDown: false)) == .consumeOnly)
+    #expect(kbOnly.match(.systemMediaKey(code: 2, isKeyDown: true)) == .ignore)
+    #expect(kbOnly.match(.keyEvent(keyCode: 120, modifiers: [], isKeyDown: true)) == .ignore)
+
+    let f1f2 = DotMatrixBrightnessShortcutConfig(mode: .displayBrightnessF1F2, step: 0.10)
+    #expect(f1f2.match(.systemMediaKey(code: 2, isKeyDown: true)) == .adjust(delta: 0.10))
+    #expect(f1f2.match(.systemMediaKey(code: 3, isKeyDown: true)) == .adjust(delta: -0.10))
+    #expect(f1f2.match(.keyEvent(keyCode: 122, modifiers: [], isKeyDown: true)) == .adjust(delta: -0.10))
+    #expect(f1f2.match(.keyEvent(keyCode: 120, modifiers: [], isKeyDown: true)) == .adjust(delta: 0.10))
+    #expect(f1f2.match(.keyEvent(keyCode: 120, modifiers: [.command], isKeyDown: true)) == .ignore)
+    #expect(f1f2.match(.systemMediaKey(code: 21, isKeyDown: true)) == .ignore)
+
+    let both = DotMatrixBrightnessShortcutConfig(mode: .bothSystemBrightnessKeys, step: 0.10)
+    #expect(both.match(.systemMediaKey(code: 21, isKeyDown: true)) == .adjust(delta: 0.10))
+    #expect(both.match(.systemMediaKey(code: 3, isKeyDown: true)) == .adjust(delta: -0.10))
+    #expect(both.match(.keyEvent(keyCode: 122, modifiers: [], isKeyDown: true)) == .adjust(delta: -0.10))
+
+    let custom = DotMatrixBrightnessShortcutConfig(
+        mode: .customShortcut,
+        decreaseKeyCode: 33,
+        increaseKeyCode: 30,
+        modifiers: [.option, .shift],
+        step: 0.20
+    )
+    #expect(custom.match(.keyEvent(keyCode: 33, modifiers: [.option, .shift], isKeyDown: true)) == .adjust(delta: -0.20))
+    #expect(custom.match(.keyEvent(keyCode: 30, modifiers: [.option, .shift], isKeyDown: true)) == .adjust(delta: 0.20))
+    #expect(custom.match(.keyEvent(keyCode: 30, modifiers: [.option, .shift], isKeyDown: false)) == .consumeOnly)
+    #expect(custom.match(.keyEvent(keyCode: 30, modifiers: [.option], isKeyDown: true)) == .ignore)
+
+    // 3. Round-trip centeredRippleCustomColor, dotMatrixBrightness, dotMatrixBrightnessShortcut, and action rule.
+    var style = AILightingStyleConfig.default
+    style.centeredRippleCustomColor = RGBColor(red: 255, green: 120, blue: 40)
+    let prefs = AppPreferences(
+        aiLightingStyle: style,
+        dotMatrixBrightness: 0.45,
+        dotMatrixBrightnessShortcut: custom
+    )
+    let brightnessRule = GestureActionRule(
+        control: .rotaryClockwise,
+        gesture: .singlePress,
+        action: .adjustDotMatrixBrightness(delta: 0.10)
+    )
+    let config = try YogoConfiguration(
+        preferences: prefs,
+        scenes: [SceneProfile(id: "default", name: "默认场景", actionRules: [brightnessRule])]
+    )
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let decoded = try decoder.decode(YogoConfiguration.self, from: encoder.encode(config))
+    #expect(decoded.preferences.dotMatrixBrightness == 0.45)
+    #expect(decoded.preferences.dotMatrixBrightnessShortcut == custom)
+    #expect(decoded.preferences.aiLightingStyle.centeredRippleCustomColor == RGBColor(red: 255, green: 120, blue: 40))
+    #expect(decoded.scenes.first?.actionRules.first?.action == .adjustDotMatrixBrightness(delta: 0.10))
+
+    // 4. Legacy config lacking new brightness fields decodes cleanly to safe defaults.
+    let legacyJSON = """
+    {
+      "animations": [],
+      "defaultSceneID": "default",
+      "preferences": { "preferredTransport": "wired" },
+      "scenes": [
+        { "actionRules": [], "appBundleIdentifiers": [], "id": "default", "name": "默认场景" }
+      ],
+      "triggers": [],
+      "version": 1
+    }
+    """
+    let legacy = try decoder.decode(YogoConfiguration.self, from: Data(legacyJSON.utf8))
+    #expect(legacy.preferences.dotMatrixBrightness == 1.0)
+    #expect(legacy.preferences.dotMatrixBrightnessShortcut == .default)
+    #expect(legacy.preferences.aiLightingStyle.centeredRippleCustomColor == nil)
+}

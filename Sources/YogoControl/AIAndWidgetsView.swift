@@ -316,6 +316,52 @@ struct AIAndWidgetsView: View {
                             .controlSize(.small)
                         }
 
+                        if style.matrixLayout == .centeredIcon {
+                            VStack(alignment: .leading, spacing: 6) {
+                                stylePickerRow(title: "波纹配色") {
+                                    Picker("居中赛博波纹配色", selection: Binding<Bool>(
+                                        get: { style.centeredRippleCustomColor != nil },
+                                        set: { useCustom in
+                                            var updated = coordinator.aiLightingStyle
+                                            updated.centeredRippleCustomColor = useCustom
+                                                ? (updated.centeredRippleCustomColor ?? YogoCore.RGBColor(red: 0, green: 190, blue: 255))
+                                                : nil
+                                            Task { await coordinator.setAILightingStyle(updated) }
+                                        }
+                                    )) {
+                                        Text("跟随 Agent").tag(false)
+                                        Text("自定义+白").tag(true)
+                                    }
+                                    .labelsHidden()
+                                    .pickerStyle(.segmented)
+                                    .controlSize(.mini)
+                                }
+
+                                if let customRGB = style.centeredRippleCustomColor {
+                                    HStack(spacing: 8) {
+                                        Text("波纹主色（自动混合纯白高光）")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        Spacer(minLength: 4)
+                                        ColorPicker("", selection: Binding<Color>(
+                                            get: { customRGB.swiftUIColor },
+                                            set: { newColor in
+                                                guard let rgb = rgbColor(from: newColor) else { return }
+                                                var updated = coordinator.aiLightingStyle
+                                                updated.centeredRippleCustomColor = rgb
+                                                Task { await coordinator.setAILightingStyle(updated) }
+                                            }
+                                        ), supportsOpacity: false)
+                                        .labelsHidden()
+                                        .fixedSize()
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .liquidGlassTile(isActive: false, cornerRadius: 8)
+                                }
+                            }
+                        }
+
                         stylePickerRow(title: "等待 / 失败动效") {
                             Picker("等待 / 失败动效", selection: styleBinding(\.alertAnimation)) {
                                 ForEach(AIAlertAnimationStyle.allCases, id: \.self) { mode in

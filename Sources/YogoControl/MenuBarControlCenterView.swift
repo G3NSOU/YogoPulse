@@ -13,10 +13,14 @@ struct MenuBarControlCenterView: View {
     private static let outerPadding: CGFloat = 10
     private static let innerCornerRadius: CGFloat = 16
 
+    @State private var draftBrightness: Double = 1.0
+    @State private var isDraggingBrightness = false
+
     var body: some View {
         VStack(spacing: 8) {
             headerRow
             controlTileGrid
+            brightnessModule
 
             if showsWirelessBacklightWarning {
                 HStack(spacing: 6) {
@@ -52,6 +56,14 @@ struct MenuBarControlCenterView: View {
         }
         .padding(Self.outerPadding)
         .frame(width: 332)
+        .onAppear {
+            draftBrightness = coordinator.dotMatrixBrightness
+        }
+        .onChange(of: coordinator.dotMatrixBrightness) { _, latest in
+            if !isDraggingBrightness {
+                draftBrightness = latest
+            }
+        }
     }
 
     // MARK: - Layer 1: Compact Header
@@ -277,6 +289,73 @@ struct MenuBarControlCenterView: View {
             .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: Self.innerCornerRadius)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Layer 2.5: Dot-Matrix Brightness Slider Module
+
+    private var brightnessModule: some View {
+        let percent = Int((draftBrightness * 100.0).rounded())
+        let shortcut = coordinator.dotMatrixBrightnessShortcut
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("点阵屏亮度")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+                if shortcut.mode != .disabled {
+                    Text(shortcut.summaryLabel)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(coordinator.isBrightnessShortcutActive ? Color.accentColor : Color.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule().fill(
+                                (coordinator.isBrightnessShortcutActive ? Color.accentColor : Color.orange).opacity(0.14)
+                            )
+                        )
+                }
+                Spacer(minLength: 4)
+                Text("\(percent)%")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await coordinator.toggleDotMatrixBrightnessMute() }
+                } label: {
+                    Image(systemName: draftBrightness <= 0.01 ? "sun.min" : "sun.max.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(draftBrightness <= 0.01 ? Color.secondary : Color.accentColor)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help(draftBrightness <= 0.01 ? "恢复点阵屏亮度" : "一键关闭点阵屏亮度")
+
+                Slider(
+                    value: Binding(
+                        get: { draftBrightness },
+                        set: { value in
+                            let snapped = (value * 100.0).rounded() / 100.0
+                            draftBrightness = snapped
+                            Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                        }
+                    ),
+                    in: 0.0...1.0,
+                    onEditingChanged: { editing in
+                        isDraggingBrightness = editing
+                        if !editing {
+                            let committed = draftBrightness
+                            Task { await coordinator.setDotMatrixBrightness(committed, showFeedback: false) }
+                        }
+                    }
+                )
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .liquidGlassTile(isActive: false, cornerRadius: Self.innerCornerRadius)
     }
 
     // MARK: - Layer 3: Dynamic Context Strip

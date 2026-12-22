@@ -4,6 +4,8 @@ import YogoHID
 
 struct OverviewView: View {
     let coordinator: AppCoordinator
+    @State private var draftBrightness: Double = 1.0
+    @State private var isDraggingBrightness = false
 
     var body: some View {
         ConsolePage {
@@ -16,6 +18,8 @@ struct OverviewView: View {
                 triggers: coordinator.configuration.triggers
             )
 
+            dotMatrixBrightnessStrip
+
             AdaptiveColumnsLayout(minColumnWidth: 210, maxColumns: 3, spacing: 14) {
                 channelsCard
                 hardwareCard
@@ -26,6 +30,14 @@ struct OverviewView: View {
                 statusBanner(text: error, isError: true)
             } else if coordinator.engineStatus.hasPendingRecovery {
                 statusBanner(text: "检测到待恢复的板载灯效状态，点击右上角或「清除图层并恢复原厂」即可复原。", isError: false)
+            }
+        }
+        .onAppear {
+            draftBrightness = coordinator.dotMatrixBrightness
+        }
+        .onChange(of: coordinator.dotMatrixBrightness) { _, latest in
+            if !isDraggingBrightness {
+                draftBrightness = latest
             }
         }
     }
@@ -57,12 +69,155 @@ struct OverviewView: View {
         }
     }
 
+    // MARK: - Dot-Matrix Brightness Quick Strip
+
+    private var dotMatrixBrightnessStrip: some View {
+        let percent = Int((draftBrightness * 100.0).rounded())
+        let shortcut = coordinator.dotMatrixBrightnessShortcut
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                brightnessLabelAndToggle
+                brightnessSliderControls(percent: percent)
+                brightnessShortcutMenu(shortcut: shortcut)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    brightnessLabelAndToggle
+                    Spacer(minLength: 8)
+                    brightnessShortcutMenu(shortcut: shortcut)
+                }
+                brightnessSliderControls(percent: percent)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .liquidGlassCard(cornerRadius: 13)
+    }
+
+    private var brightnessLabelAndToggle: some View {
+        Button {
+            Task { await coordinator.toggleDotMatrixBrightnessMute() }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: draftBrightness <= 0.01 ? "sun.min" : "sun.max.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(draftBrightness <= 0.01 ? Color.secondary : Color.accentColor)
+                Text("点阵屏亮度")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(draftBrightness <= 0.01 ? "点击恢复点阵屏亮度" : "点击关闭点阵屏亮度")
+    }
+
+    private func brightnessSliderControls(percent: Int) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await coordinator.adjustDotMatrixBrightness(delta: -0.10, showFeedback: true) }
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(draftBrightness <= 0.001)
+            .help("降低 10%")
+
+            Slider(
+                value: Binding(
+                    get: { draftBrightness },
+                    set: { value in
+                        let snapped = (value * 100.0).rounded() / 100.0
+                        draftBrightness = snapped
+                        Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                    }
+                ),
+                in: 0.0...1.0,
+                onEditingChanged: { editing in
+                    isDraggingBrightness = editing
+                    if !editing {
+                        let committed = draftBrightness
+                        Task { await coordinator.setDotMatrixBrightness(committed, showFeedback: false) }
+                    }
+                }
+            )
+            .frame(minWidth: 120, maxWidth: .infinity)
+
+            Button {
+                Task { await coordinator.adjustDotMatrixBrightness(delta: 0.10, showFeedback: true) }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(draftBrightness >= 0.999)
+            .help("提高 10%")
+
+            Text("\(percent)%")
+                .font(.callout.monospacedDigit().weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 42, alignment: .trailing)
+        }
+    }
+
+    private func brightnessShortcutMenu(shortcut: DotMatrixBrightnessShortcutConfig) -> some View {
+        Menu {
+            ForEach(DotMatrixBrightnessShortcutMode.allCases, id: \.self) { mode in
+                Button {
+                    var updated = shortcut
+                    updated.mode = mode
+                    Task { await coordinator.setDotMatrixBrightnessShortcut(updated) }
+                } label: {
+                    HStack {
+                        Text(mode.label)
+                        if shortcut.mode == mode {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("前往详细快捷键设置…") {
+                coordinator.selectedSection = .settings
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "keyboard")
+                    .font(.caption2)
+                Text(shortcut.summaryLabel)
+                    .font(.caption.weight(.medium))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .background(
+            Capsule().fill(
+                shortcut.mode == .disabled
+                    ? Color.primary.opacity(0.06)
+                    : (coordinator.isBrightnessShortcutActive ? Color.accentColor.opacity(0.14) : Color.orange.opacity(0.14))
+            )
+        )
+        .foregroundStyle(
+            shortcut.mode == .disabled
+                ? Color.secondary
+                : (coordinator.isBrightnessShortcutActive ? Color.accentColor : Color.orange)
+        )
+        .help("绑定 F1 / F2 或系统键盘亮度键快速调节 6×6 点阵屏亮度")
+    }
+
     // MARK: - Three Equal-Height Summary Cards
 
     private var channelsCard: some View {
         SectionCard("通道与打扰策略", systemImage: "square.3.layers.3d") {
             VStack(alignment: .leading, spacing: 8) {
                 InfoRow(label: "打扰策略", value: policyShortName)
+                InfoRow(label: "点阵亮度", value: "\(Int((coordinator.dotMatrixBrightness * 100.0).rounded()))%")
                 InfoRow(label: "活动图层", value: "\(coordinator.engineStatus.layerCount) 层")
                 InfoRow(
                     label: "HID 会话",

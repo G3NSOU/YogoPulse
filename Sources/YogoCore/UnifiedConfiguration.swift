@@ -226,7 +226,7 @@ public enum AIMatrixLayoutStyle: String, CaseIterable, Codable, Hashable, Sendab
     public var summary: String {
         switch self {
         case .multiTaskRows: "最多 6 行任务：左列来源色、其余 5 列完整动效，焦点白点叠加在最后一列"
-        case .centeredIcon: "上方居中展示焦点任务图标，底行完整显示多任务序列（紫/白/蓝）随旋钮切换"
+        case .centeredIcon: "前 5 行（6×5）展示焦点任务赛博波纹 / 状态图标，底行完整显示多任务序列（紫/白/蓝）随旋钮切换"
         case .cornerBadge: "9 个 2×2 像素矩阵同屏最多 9 任务：左上焦点白灯、左下等待/失败状态灯"
         }
     }
@@ -336,6 +336,7 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
     public var customAwaitingAnimationID: UUID?
     public var customFailedAnimationID: UUID?
     public var customCompletionAnimationID: UUID?
+    public var centeredRippleCustomColor: RGBColor?
 
     public static let `default` = AILightingStyleConfig()
 
@@ -357,6 +358,7 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         case customAwaitingAnimationID
         case customFailedAnimationID
         case customCompletionAnimationID
+        case centeredRippleCustomColor
     }
 
     public init(
@@ -376,7 +378,8 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         customWorkingAnimationID: UUID? = nil,
         customAwaitingAnimationID: UUID? = nil,
         customFailedAnimationID: UUID? = nil,
-        customCompletionAnimationID: UUID? = nil
+        customCompletionAnimationID: UUID? = nil,
+        centeredRippleCustomColor: RGBColor? = nil
     ) {
         self.codexColor = codexColor
         self.antigravityColor = antigravityColor
@@ -395,6 +398,7 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         self.customAwaitingAnimationID = customAwaitingAnimationID
         self.customFailedAnimationID = customFailedAnimationID
         self.customCompletionAnimationID = customCompletionAnimationID
+        self.centeredRippleCustomColor = centeredRippleCustomColor
     }
 
     public init(from decoder: Decoder) throws {
@@ -417,6 +421,7 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         self.customAwaitingAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customAwaitingAnimationID)
         self.customFailedAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customFailedAnimationID)
         self.customCompletionAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customCompletionAnimationID)
+        self.centeredRippleCustomColor = try c.decodeIfPresent(RGBColor.self, forKey: .centeredRippleCustomColor)
     }
 
     public func color(for source: AIEventSource) -> RGBColor {
@@ -425,6 +430,10 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         case .antigravity: antigravityColor
         case .custom: customColor
         }
+    }
+
+    public func resolvedCenteredRippleColor(for source: AIEventSource) -> RGBColor {
+        centeredRippleCustomColor ?? color(for: source)
     }
 
     @discardableResult
@@ -479,6 +488,187 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum DotMatrixBrightness {
+    public static let minLevel: Double = 0.0
+    public static let maxLevel: Double = 1.0
+    public static let defaultStep: Double = 0.10
+
+    public static func clamp(_ value: Double) -> Double {
+        guard value.isFinite else { return maxLevel }
+        return min(maxLevel, max(minLevel, value))
+    }
+
+    public static func apply(_ brightness: Double, to color: RGBColor) -> RGBColor {
+        let clamped = clamp(brightness)
+        if clamped >= 0.999 { return color }
+        if clamped <= 0.001 { return RGBColor(red: 0, green: 0, blue: 0) }
+        return RGBColor(
+            red: UInt8(min(255.0, max(0.0, (Double(color.red) * clamped).rounded()))),
+            green: UInt8(min(255.0, max(0.0, (Double(color.green) * clamped).rounded()))),
+            blue: UInt8(min(255.0, max(0.0, (Double(color.blue) * clamped).rounded())))
+        )
+    }
+
+    /// Scales only the 6×6 dot-matrix (`0x3C`) pixels; never mutates per-key backlight (`0x2E`).
+    public static func apply(_ brightness: Double, to frame: LightingFrame) -> LightingFrame {
+        let clamped = clamp(brightness)
+        guard clamped < 0.999, let pixels = frame.pixels else { return frame }
+        let scaledPixels = pixels.map { apply(clamped, to: $0) }
+        return (try? LightingFrame(pixels: scaledPixels, keys: frame.keys)) ?? frame
+    }
+}
+
+public enum DotMatrixBrightnessShortcutMode: String, CaseIterable, Codable, Hashable, Sendable {
+    case disabled
+    case systemKeyboardBrightness
+    case displayBrightnessF1F2
+    case bothSystemBrightnessKeys
+    case customShortcut
+
+    public var label: String {
+        switch self {
+        case .disabled: "关闭"
+        case .systemKeyboardBrightness: "系统键盘亮度键（推荐）"
+        case .displayBrightnessF1F2: "屏幕亮度键（F1 / F2）"
+        case .bothSystemBrightnessKeys: "系统键盘亮度 + F1 / F2"
+        case .customShortcut: "自定义快捷键"
+        }
+    }
+}
+
+public enum DotMatrixBrightnessKeyInput: Equatable, Sendable {
+    case systemMediaKey(code: Int, isKeyDown: Bool)
+    case keyEvent(keyCode: UInt16, modifiers: Set<ActionModifier>, isKeyDown: Bool)
+}
+
+public enum DotMatrixBrightnessMatch: Equatable, Sendable {
+    case ignore
+    case consumeOnly
+    case adjust(delta: Double)
+}
+
+public struct DotMatrixBrightnessShortcutConfig: Codable, Equatable, Sendable {
+    public static let mediaBrightnessUp = 2
+    public static let mediaBrightnessDown = 3
+    public static let mediaIlluminationUp = 21
+    public static let mediaIlluminationDown = 22
+    public static let f1KeyCode: UInt16 = 122
+    public static let f2KeyCode: UInt16 = 120
+
+    public var mode: DotMatrixBrightnessShortcutMode
+    public var decreaseKeyCode: UInt16
+    public var increaseKeyCode: UInt16
+    public var modifiers: Set<ActionModifier>
+    public var step: Double
+
+    public static let `default` = DotMatrixBrightnessShortcutConfig()
+
+    private enum CodingKeys: String, CodingKey {
+        case mode, decreaseKeyCode, increaseKeyCode, modifiers, step
+    }
+
+    public init(
+        mode: DotMatrixBrightnessShortcutMode = .disabled,
+        decreaseKeyCode: UInt16 = Self.f1KeyCode,
+        increaseKeyCode: UInt16 = Self.f2KeyCode,
+        modifiers: Set<ActionModifier> = [.option],
+        step: Double = DotMatrixBrightness.defaultStep
+    ) {
+        self.mode = mode
+        self.decreaseKeyCode = decreaseKeyCode
+        self.increaseKeyCode = increaseKeyCode
+        self.modifiers = modifiers
+        self.step = step.isFinite ? min(0.25, max(0.05, step)) : DotMatrixBrightness.defaultStep
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self.default
+        self.init(
+            mode: try c.decodeIfPresent(DotMatrixBrightnessShortcutMode.self, forKey: .mode) ?? d.mode,
+            decreaseKeyCode: try c.decodeIfPresent(UInt16.self, forKey: .decreaseKeyCode) ?? d.decreaseKeyCode,
+            increaseKeyCode: try c.decodeIfPresent(UInt16.self, forKey: .increaseKeyCode) ?? d.increaseKeyCode,
+            modifiers: try c.decodeIfPresent(Set<ActionModifier>.self, forKey: .modifiers) ?? d.modifiers,
+            step: try c.decodeIfPresent(Double.self, forKey: .step) ?? d.step
+        )
+    }
+
+    public var handlesDisplayBrightnessKeys: Bool {
+        mode == .displayBrightnessF1F2 || mode == .bothSystemBrightnessKeys
+    }
+
+    public var summaryLabel: String {
+        switch mode {
+        case .disabled: "未绑键"
+        case .systemKeyboardBrightness: "键盘亮度键"
+        case .displayBrightnessF1F2: "F1 / F2"
+        case .bothSystemBrightnessKeys: "亮度键全映射"
+        case .customShortcut: "自定义"
+        }
+    }
+
+    public func match(_ input: DotMatrixBrightnessKeyInput) -> DotMatrixBrightnessMatch {
+        func outcome(delta: Double, isKeyDown: Bool) -> DotMatrixBrightnessMatch {
+            isKeyDown ? .adjust(delta: delta) : .consumeOnly
+        }
+
+        switch mode {
+        case .disabled:
+            return .ignore
+
+        case .systemKeyboardBrightness:
+            guard case .systemMediaKey(let code, let isKeyDown) = input else { return .ignore }
+            switch code {
+            case Self.mediaIlluminationDown: return outcome(delta: -step, isKeyDown: isKeyDown)
+            case Self.mediaIlluminationUp: return outcome(delta: step, isKeyDown: isKeyDown)
+            default: return .ignore
+            }
+
+        case .displayBrightnessF1F2:
+            switch input {
+            case .systemMediaKey(let code, let isKeyDown):
+                switch code {
+                case Self.mediaBrightnessDown: return outcome(delta: -step, isKeyDown: isKeyDown)
+                case Self.mediaBrightnessUp: return outcome(delta: step, isKeyDown: isKeyDown)
+                default: return .ignore
+                }
+            case .keyEvent(let keyCode, let mods, let isKeyDown):
+                guard mods.isEmpty else { return .ignore }
+                if keyCode == Self.f1KeyCode { return outcome(delta: -step, isKeyDown: isKeyDown) }
+                if keyCode == Self.f2KeyCode { return outcome(delta: step, isKeyDown: isKeyDown) }
+                return .ignore
+            }
+
+        case .bothSystemBrightnessKeys:
+            switch input {
+            case .systemMediaKey(let code, let isKeyDown):
+                switch code {
+                case Self.mediaIlluminationDown, Self.mediaBrightnessDown:
+                    return outcome(delta: -step, isKeyDown: isKeyDown)
+                case Self.mediaIlluminationUp, Self.mediaBrightnessUp:
+                    return outcome(delta: step, isKeyDown: isKeyDown)
+                default:
+                    return .ignore
+                }
+            case .keyEvent(let keyCode, let mods, let isKeyDown):
+                guard mods.isEmpty else { return .ignore }
+                if keyCode == Self.f1KeyCode { return outcome(delta: -step, isKeyDown: isKeyDown) }
+                if keyCode == Self.f2KeyCode { return outcome(delta: step, isKeyDown: isKeyDown) }
+                return .ignore
+            }
+
+        case .customShortcut:
+            guard case .keyEvent(let keyCode, let mods, let isKeyDown) = input,
+                  mods == modifiers else {
+                return .ignore
+            }
+            if keyCode == decreaseKeyCode { return outcome(delta: -step, isKeyDown: isKeyDown) }
+            if keyCode == increaseKeyCode { return outcome(delta: step, isKeyDown: isKeyDown) }
+            return .ignore
+        }
+    }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     public var preferredTransport: YogoTransport
     public var disturbancePolicy: LightingDisturbancePolicy
@@ -494,6 +684,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var knobConfirmationModifiers: Set<ActionModifier>
     public var backlightColorCalibration: BacklightColorCalibration
     public var aiLightingStyle: AILightingStyleConfig
+    public var dotMatrixBrightness: Double
+    public var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
 
     private enum CodingKeys: String, CodingKey {
         case preferredTransport
@@ -510,6 +702,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case knobConfirmationModifiers
         case backlightColorCalibration
         case aiLightingStyle
+        case dotMatrixBrightness
+        case dotMatrixBrightnessShortcut
     }
 
     public init(
@@ -526,7 +720,9 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         knobConfirmationKeyCode: UInt16 = 36,
         knobConfirmationModifiers: Set<ActionModifier> = [],
         backlightColorCalibration: BacklightColorCalibration = .neutral,
-        aiLightingStyle: AILightingStyleConfig = .default
+        aiLightingStyle: AILightingStyleConfig = .default,
+        dotMatrixBrightness: Double = 1.0,
+        dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig = .default
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -542,6 +738,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.knobConfirmationModifiers = knobConfirmationModifiers
         self.backlightColorCalibration = backlightColorCalibration
         self.aiLightingStyle = aiLightingStyle
+        self.dotMatrixBrightness = DotMatrixBrightness.clamp(dotMatrixBrightness)
+        self.dotMatrixBrightnessShortcut = dotMatrixBrightnessShortcut
     }
 
     public init(from decoder: Decoder) throws {
@@ -560,6 +758,13 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.knobConfirmationModifiers = try container.decodeIfPresent(Set<ActionModifier>.self, forKey: .knobConfirmationModifiers) ?? []
         self.backlightColorCalibration = try container.decodeIfPresent(BacklightColorCalibration.self, forKey: .backlightColorCalibration) ?? .neutral
         self.aiLightingStyle = try container.decodeIfPresent(AILightingStyleConfig.self, forKey: .aiLightingStyle) ?? .default
+        self.dotMatrixBrightness = DotMatrixBrightness.clamp(
+            try container.decodeIfPresent(Double.self, forKey: .dotMatrixBrightness) ?? 1.0
+        )
+        self.dotMatrixBrightnessShortcut = try container.decodeIfPresent(
+            DotMatrixBrightnessShortcutConfig.self,
+            forKey: .dotMatrixBrightnessShortcut
+        ) ?? .default
     }
 }
 
@@ -659,7 +864,7 @@ public struct YogoConfiguration: Codable, Equatable, Sendable {
                 switch rule.action {
                 case .openApplication(let bundleID): try Self.validateIdentifier(bundleID)
                 case .switchScene(let identifier): try Self.validateIdentifier(identifier)
-                case .shortcut: break
+                case .shortcut, .adjustDotMatrixBrightness: break
                 }
             }
         }

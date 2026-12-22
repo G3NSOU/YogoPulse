@@ -131,6 +131,7 @@ public actor LightingEngine {
     private var activeKeyLayerID: String?
     private var activeCompositeFrame: LightingFrame?
     private var backlightCalibration: BacklightColorCalibration = .neutral
+    private var dotMatrixBrightness: Double = 1.0
     private var hasPendingRecovery = false
     private var pendingRecoveryTransport: YogoTransport?
     private var lastErrorMessage: String?
@@ -403,6 +404,13 @@ public actor LightingEngine {
     public func setBacklightCalibration(_ calibration: BacklightColorCalibration) async {
         guard backlightCalibration != calibration else { return }
         backlightCalibration = calibration
+        await reconcile(forceRefresh: true)
+    }
+
+    public func setDotMatrixBrightness(_ brightness: Double) async {
+        let clamped = DotMatrixBrightness.clamp(brightness)
+        guard abs(dotMatrixBrightness - clamped) >= 0.001 else { return }
+        dotMatrixBrightness = clamped
         await reconcile(forceRefresh: true)
     }
 
@@ -1116,7 +1124,8 @@ public actor LightingEngine {
                 activeTransport = selectedTransport
                 lastKeepaliveUptime = uptime
             }
-            let outputFrame = backlightCalibration.apply(to: frame)
+            let calibratedFrame = backlightCalibration.apply(to: frame)
+            let outputFrame = DotMatrixBrightness.apply(dotMatrixBrightness, to: calibratedFrame)
             let restartedFullSession = (lastAppliedHasPixels && outputFrame.pixels == nil)
             _ = try activeMachine?.apply(
                 frame: outputFrame,

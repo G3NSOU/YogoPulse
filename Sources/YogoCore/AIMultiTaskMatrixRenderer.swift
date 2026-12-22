@@ -288,48 +288,59 @@ public enum AIMultiTaskMatrixRenderer {
             pixels[row * columns + col] = color
         }
 
-        // Upper 4×6 stage (rows 0...3) renders the focused task's icon, leaving row 4 clean
-        // as a visual separator above the bottom task-sequence strip (row 5).
+        // Upper 6×5 stage (rows 0...4, cols 0...5) renders the focused task's cyber ripple
+        // or status glyph directly above the bottom task-sequence strip (row 5) with no empty gap.
         switch primary.state {
         case .working:
-            let ring: [(Int, Int)] = [
-                (0, 1), (0, 2), (0, 3), (0, 4),
-                (1, 4), (2, 4), (3, 4), (3, 3),
-                (3, 2), (3, 1), (2, 1), (1, 1)
-            ]
-            let head = Int(floor((wrappedPhase / animationDuration) * Double(ring.count) + 1e-9)) % ring.count
+            let baseColor = style.resolvedCenteredRippleColor(for: primary.task.source)
+            let phaseAngle = (wrappedPhase / animationDuration) * 2.0 * .pi
+            let rowCenter = 2.0
+            let colCenter = 2.5
             switch style.workingAnimation {
             case .scanRunner:
-                let dim = scaled(srcColor, by: 0.22)
-                for (idx, coord) in ring.enumerated() {
-                    let bright = (idx == head || idx == (head + 1) % ring.count)
-                    setPixel(row: coord.0, col: coord.1, color: bright ? srcColor : dim)
+                let waveCenter = 1.60 + 1.30 * sin(phaseAngle)
+                for row in 0..<5 {
+                    for col in 0..<columns {
+                        let dist = hypot(Double(row) - rowCenter, Double(col) - colCenter)
+                        let ring = exp(-pow(dist - waveCenter, 2.0) / 0.68)
+                        let shimmer = 0.5 + 0.5 * cos(phaseAngle - dist * 1.15)
+                        let whiteMix = min(0.76, pow(ring, 2.6) * 0.62 + shimmer * ring * 0.18)
+                        let tinted = blended(baseColor, to: white, fraction: whiteMix)
+                        setPixel(row: row, col: col, color: scaled(tinted, by: 0.14 + 0.86 * ring))
+                    }
                 }
             case .cometTrail:
-                for (idx, coord) in ring.enumerated() {
-                    let dist = (head - idx + ring.count) % ring.count
-                    let gain: Double = switch dist {
-                    case 0: 1.0
-                    case 1: 0.72
-                    case 2: 0.45
-                    case 3: 0.25
-                    default: 0.10
+                for row in 0..<5 {
+                    for col in 0..<columns {
+                        let dist = hypot(Double(row) - rowCenter, Double(col) - colCenter)
+                        let wave = 0.5 + 0.5 * cos(dist * 1.9 - phaseAngle)
+                        let ring = pow(wave, 1.8)
+                        let whiteMix = pow(wave, 3.0) * 0.78
+                        let tinted = blended(baseColor, to: white, fraction: whiteMix)
+                        setPixel(row: row, col: col, color: scaled(tinted, by: 0.12 + 0.88 * ring))
                     }
-                    setPixel(row: coord.0, col: coord.1, color: scaled(srcColor, by: gain))
                 }
             case .breathe:
-                let color = scaled(srcColor, by: 0.24 + 0.76 * pulse)
-                for coord in ring {
-                    setPixel(row: coord.0, col: coord.1, color: color)
+                for row in 0..<5 {
+                    for col in 0..<columns {
+                        let dist = hypot(Double(row) - rowCenter, Double(col) - colCenter)
+                        let radial = exp(-pow(dist, 2.0) / 5.5)
+                        let whiteMix = radial * pulse * 0.72
+                        let tinted = blended(baseColor, to: white, fraction: whiteMix)
+                        setPixel(row: row, col: col, color: scaled(tinted, by: (0.18 + 0.82 * pulse) * (0.35 + 0.65 * radial)))
+                    }
                 }
             case .steady:
-                let color = scaled(srcColor, by: 0.85)
-                for coord in ring {
-                    setPixel(row: coord.0, col: coord.1, color: color)
+                let waveCenter = 1.60
+                for row in 0..<5 {
+                    for col in 0..<columns {
+                        let dist = hypot(Double(row) - rowCenter, Double(col) - colCenter)
+                        let ring = exp(-pow(dist - waveCenter, 2.0) / 0.68)
+                        let whiteMix = pow(ring, 2.6) * 0.68
+                        let tinted = blended(baseColor, to: white, fraction: whiteMix)
+                        setPixel(row: row, col: col, color: scaled(tinted, by: 0.14 + 0.86 * ring))
+                    }
                 }
-            }
-            for core in [(1, 2), (1, 3), (2, 2), (2, 3)] {
-                setPixel(row: core.0, col: core.1, color: scaled(srcColor, by: 0.32))
             }
 
         case .awaitingUser:
@@ -343,7 +354,7 @@ public enum AIMultiTaskMatrixRenderer {
                 style: style
             )
             let color = scaled(style.awaitingMatrixColor, by: factor)
-            for coord in [(0, 2), (0, 3), (1, 2), (1, 3), (3, 2), (3, 3)] {
+            for coord in [(0, 2), (0, 3), (1, 2), (1, 3), (2, 2), (2, 3), (4, 2), (4, 3)] {
                 setPixel(row: coord.0, col: coord.1, color: color)
             }
             setPixel(row: 0, col: 0, color: srcColor)
@@ -359,20 +370,19 @@ public enum AIMultiTaskMatrixRenderer {
                 style: style
             )
             let color = scaled(style.failedColor, by: factor)
-            for coord in [(0, 1), (0, 4), (1, 2), (1, 3), (2, 2), (2, 3), (3, 1), (3, 4)] {
+            for coord in [(0, 1), (0, 5), (1, 2), (1, 4), (2, 3), (3, 2), (3, 4), (4, 1), (4, 5)] {
                 setPixel(row: coord.0, col: coord.1, color: color)
             }
             setPixel(row: 0, col: 0, color: srcColor)
 
         case .completed:
-            for coord in [(2, 1), (3, 2), (2, 3), (1, 4), (0, 5)] {
+            for coord in [(2, 0), (3, 1), (4, 2), (3, 3), (2, 4), (1, 5)] {
                 setPixel(row: coord.0, col: coord.1, color: style.completedMatrixColor)
             }
             setPixel(row: 0, col: 0, color: srcColor)
 
         case .cancelled:
             for col in 1...4 {
-                setPixel(row: 1, col: col, color: style.cancelledColor)
                 setPixel(row: 2, col: col, color: style.cancelledColor)
             }
             setPixel(row: 0, col: 0, color: srcColor)
@@ -545,7 +555,7 @@ public enum AIMultiTaskMatrixRenderer {
         let stepCount: Int
         switch style.matrixLayout {
         case .centeredIcon:
-            stepCount = 12
+            stepCount = 16
         case .multiTaskRows:
             stepCount = (style.workingAnimation == .breathe) ? 12 : 10
         case .cornerBadge:

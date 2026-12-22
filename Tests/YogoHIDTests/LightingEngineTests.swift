@@ -986,4 +986,37 @@ struct LightingEngineTests {
 
         await h.engine.stop()
     }
+
+    @Test func dotMatrixBrightnessScalesOnlyPixelsChannelAndPreservesKeysChannel() async throws {
+        let h = TestHarness(initialTransport: .wired, initialTransports: [.wired])
+        try await h.startAndDrainInitial()
+
+        let pixelColor = RGBColor(red: 200, green: 100, blue: 50)
+        let keyColor = RGBColor(red: 255, green: 80, blue: 20)
+        let frame = try LightingFrame(
+            pixels: Array(repeating: pixelColor, count: 36),
+            keys: Array(repeating: keyColor, count: 84)
+        )
+
+        await h.engine.upsertLayer(EngineLayerSpec(
+            id: "manual.brightnessTest",
+            priority: .manualPreview,
+            content: .staticFrame(frame),
+            startedAt: h.clock.now
+        ))
+        await h.engine.setDotMatrixBrightness(0.5)
+
+        // UI mirror continues exposing unscaled logical composite frame.
+        #expect(await h.engine.status().activeCompositeFrame == frame)
+
+        let expectedPixel = DotMatrixBrightness.apply(0.5, to: pixelColor)
+        let pixelWrite = try #require(h.registry.wired.records.last { $0.kind == .request && $0.command == 0x3C && $0.offset == 0 })
+        #expect(Array(pixelWrite.payload.prefix(2)) == expectedPixel.rgb565)
+
+        let keyWrite = try #require(h.registry.wired.records.last { $0.kind == .request && $0.command == 0x2E && $0.offset == 0 })
+        #expect(Array(keyWrite.payload.prefix(2)) == keyColor.rgb565)
+
+        await h.engine.clearLayersAndRestore()
+        await h.engine.stop()
+    }
 }

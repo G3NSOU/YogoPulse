@@ -23,6 +23,7 @@ public enum KeyboardAction: Codable, Equatable, Sendable {
     case openApplication(bundleIdentifier: String)
     case shortcut(keyCode: UInt16, modifiers: Set<ActionModifier>)
     case switchScene(identifier: String)
+    case adjustDotMatrixBrightness(delta: Double)
 }
 
 public struct ActionRule: Codable, Equatable, Identifiable, Sendable {
@@ -84,7 +85,7 @@ public struct ActionMapping: Codable, Equatable, Sendable {
             switch rule.action {
             case .openApplication(let bundleIdentifier): try Self.validateIdentifier(bundleIdentifier)
             case .switchScene(let identifier): try Self.validateIdentifier(identifier)
-            case .shortcut: break
+            case .shortcut, .adjustDotMatrixBrightness: break
             }
         }
         version = Self.currentVersion

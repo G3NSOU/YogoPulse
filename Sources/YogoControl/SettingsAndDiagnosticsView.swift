@@ -13,6 +13,15 @@ struct SettingsAndDiagnosticsView: View {
     // Local slider draft so dragging stays 60fps and persists only on drag end.
     @State private var draftCalibration: BacklightColorCalibration = .neutral
     @State private var isDraggingSlider = false
+    @State private var draftDotMatrixBrightness: Double = 1.0
+    @State private var isDraggingBrightnessSlider = false
+
+    private let brightnessShortcutKeys: [(label: String, keyCode: UInt16)] = [
+        ("F1", 122), ("F2", 120), ("F3", 99), ("F4", 118),
+        ("F5", 96), ("F6", 97), ("F7", 98), ("F8", 100),
+        ("F9", 101), ("F10", 109), ("F11", 103), ("F12", 111),
+        ("[", 33), ("]", 30), ("-", 27), ("=", 24)
+    ]
 
     private let testSwatches: [(label: String, color: YogoCore.RGBColor)] = [
         ("暖琥珀", YogoCore.RGBColor(red: 255, green: 168, blue: 0)),
@@ -24,16 +33,23 @@ struct SettingsAndDiagnosticsView: View {
     var body: some View {
         ConsolePage {
             disturbancePolicyCard
+            dotMatrixBrightnessCard
             backlightCalibrationCard
             generalSystemCard
             diagnosticsCard
         }
         .onAppear {
             draftCalibration = coordinator.backlightColorCalibration
+            draftDotMatrixBrightness = coordinator.dotMatrixBrightness
         }
         .onChange(of: coordinator.backlightColorCalibration) { _, latest in
             if !isDraggingSlider {
                 draftCalibration = latest
+            }
+        }
+        .onChange(of: coordinator.dotMatrixBrightness) { _, latest in
+            if !isDraggingBrightnessSlider {
+                draftDotMatrixBrightness = latest
             }
         }
     }
@@ -116,6 +132,191 @@ struct SettingsAndDiagnosticsView: View {
             .liquidGlassTile(isActive: selected, cornerRadius: 11)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 1.5 Dot-Matrix Brightness & Global Shortcut Mapping
+
+    private var dotMatrixBrightnessCard: some View {
+        let percent = Int((draftDotMatrixBrightness * 100.0).rounded())
+        let shortcut = coordinator.dotMatrixBrightnessShortcut
+        return SectionCard("点阵屏亮度与快捷键", systemImage: "sun.max") {
+            StatusChip(text: "仅作用于 6×6 点阵 0x3C", color: .secondary)
+        } content: {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(spacing: 12) {
+                    Text("当前亮度")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 60, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { draftDotMatrixBrightness },
+                            set: { value in
+                                let snapped = (value * 100.0).rounded() / 100.0
+                                draftDotMatrixBrightness = snapped
+                                Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                            }
+                        ),
+                        in: 0.0...1.0,
+                        onEditingChanged: { editing in
+                            isDraggingBrightnessSlider = editing
+                            if !editing {
+                                let committed = draftDotMatrixBrightness
+                                Task { await coordinator.setDotMatrixBrightness(committed, showFeedback: false) }
+                            }
+                        }
+                    )
+
+                    Text("\(percent)%")
+                        .font(.callout.monospacedDigit().weight(.medium))
+                        .frame(width: 44, alignment: .trailing)
+                }
+
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach([(label: "关闭 0%", value: 0.0), (label: "柔和 30%", value: 0.3), (label: "均衡 60%", value: 0.6), (label: "全亮 100%", value: 1.0)], id: \.label) { preset in
+                        let isActive = abs(draftDotMatrixBrightness - preset.value) < 0.015
+                        Button(preset.label) {
+                            draftDotMatrixBrightness = preset.value
+                            Task { await coordinator.setDotMatrixBrightness(preset.value, showFeedback: true) }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(isActive ? .accentColor : .primary)
+                        .controlSize(.small)
+                    }
+                }
+
+                Divider().opacity(0.35)
+
+                HStack(spacing: 10) {
+                    Text("全局调节快捷键")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Picker("快捷键模式", selection: Binding(
+                        get: { shortcut.mode },
+                        set: { newMode in
+                            var updated = shortcut
+                            updated.mode = newMode
+                            Task { await coordinator.setDotMatrixBrightnessShortcut(updated) }
+                        }
+                    )) {
+                        ForEach(DotMatrixBrightnessShortcutMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 220)
+                }
+
+                if shortcut.mode == .customShortcut {
+                    VStack(alignment: .leading, spacing: 8) {
+                        FlowLayout(spacing: 10, lineSpacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("变暗")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Picker("变暗按键", selection: Binding(
+                                    get: { shortcut.decreaseKeyCode },
+                                    set: { code in
+                                        var updated = shortcut
+                                        updated.decreaseKeyCode = code
+                                        Task { await coordinator.setDotMatrixBrightnessShortcut(updated) }
+                                    }
+                                )) {
+                                    ForEach(brightnessShortcutKeys, id: \.keyCode) { item in
+                                        Text(item.label).tag(item.keyCode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .frame(width: 78)
+                            }
+
+                            HStack(spacing: 6) {
+                                Text("变亮")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Picker("变亮按键", selection: Binding(
+                                    get: { shortcut.increaseKeyCode },
+                                    set: { code in
+                                        var updated = shortcut
+                                        updated.increaseKeyCode = code
+                                        Task { await coordinator.setDotMatrixBrightnessShortcut(updated) }
+                                    }
+                                )) {
+                                    ForEach(brightnessShortcutKeys, id: \.keyCode) { item in
+                                        Text(item.label).tag(item.keyCode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .frame(width: 78)
+                            }
+
+                            HStack(spacing: 5) {
+                                Text("修饰键")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                ForEach([
+                                    (label: "⌘", mod: ActionModifier.command),
+                                    (label: "⌃", mod: ActionModifier.control),
+                                    (label: "⌥", mod: ActionModifier.option),
+                                    (label: "⇧", mod: ActionModifier.shift)
+                                ], id: \.label) { item in
+                                    let on = shortcut.modifiers.contains(item.mod)
+                                    Toggle(item.label, isOn: Binding(
+                                        get: { on },
+                                        set: { enabled in
+                                            var updated = shortcut
+                                            if enabled {
+                                                updated.modifiers.insert(item.mod)
+                                            } else {
+                                                updated.modifiers.remove(item.mod)
+                                            }
+                                            Task { await coordinator.setDotMatrixBrightnessShortcut(updated) }
+                                        }
+                                    ))
+                                    .toggleStyle(.button)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .liquidGlassTile(isActive: false, cornerRadius: 10)
+                }
+
+                if shortcut.mode != .disabled {
+                    HStack(spacing: 8) {
+                        if coordinator.isBrightnessShortcutActive {
+                            StatusChip(text: "快捷键已生效", systemImage: "checkmark.circle.fill", color: .green, filled: true)
+                        } else if !coordinator.isAccessibilityAuthorized {
+                            StatusChip(text: "需要辅助功能权限", systemImage: "exclamationmark.triangle.fill", color: .orange, filled: true)
+                            Button("前往授权") {
+                                coordinator.openAccessibilitySettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            Button("刷新") {
+                                coordinator.refreshPermissions()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        } else {
+                            StatusChip(text: "事件监听待就绪", color: .orange, filled: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                Text("支持将 Mac 系统键盘背光亮度键或 F1 / F2 屏幕亮度键映射为 6×6 点阵屏亮度（适合无内建屏幕的 Mac mini）；该亮度仅缩放所有软件驱动的 6×6 点阵帧，不影响全键背光通道。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - 2. Backlight RGB White-Balance Calibration

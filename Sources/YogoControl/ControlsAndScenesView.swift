@@ -7,6 +7,7 @@ struct ControlsAndScenesView: View {
         case openApplication
         case shortcut
         case switchScene
+        case dotMatrixBrightness
 
         var id: String { rawValue }
         var label: String {
@@ -14,6 +15,7 @@ struct ControlsAndScenesView: View {
             case .openApplication: "打开应用"
             case .shortcut: "快捷键"
             case .switchScene: "切换场景"
+            case .dotMatrixBrightness: "点阵亮度"
             }
         }
     }
@@ -44,6 +46,7 @@ struct ControlsAndScenesView: View {
     @State private var useOption = false
     @State private var useShift = true
     @State private var targetSceneID = YogoConfiguration.defaultSceneID
+    @State private var brightnessDeltaStep: Double = 0.10
     @State private var selectedSceneID = YogoConfiguration.defaultSceneID
     @State private var newSceneName = ""
     @State private var newBundleIDDraft = ""
@@ -435,6 +438,15 @@ struct ControlsAndScenesView: View {
                 }
             }
             .controlSize(.small)
+
+        case .dotMatrixBrightness:
+            Picker("亮度调节方向", selection: $brightnessDeltaStep) {
+                Text("点阵亮度 +10%").tag(0.10)
+                Text("点阵亮度 -10%").tag(-0.10)
+                Text("点阵亮度 +20%").tag(0.20)
+                Text("点阵亮度 -20%").tag(-0.20)
+            }
+            .controlSize(.small)
         }
     }
 
@@ -662,6 +674,9 @@ struct ControlsAndScenesView: View {
         case .switchScene(let sceneID):
             actionKind = .switchScene
             targetSceneID = sceneID
+        case .adjustDotMatrixBrightness(let delta):
+            actionKind = .dotMatrixBrightness
+            brightnessDeltaStep = delta >= 0 ? (delta >= 0.15 ? 0.20 : 0.10) : (delta <= -0.15 ? -0.20 : -0.10)
         }
     }
 
@@ -681,6 +696,8 @@ struct ControlsAndScenesView: View {
                 ? targetSceneID
                 : coordinator.configuration.defaultSceneID
             return .switchScene(identifier: validID)
+        case .dotMatrixBrightness:
+            return .adjustDotMatrixBrightness(delta: brightnessDeltaStep)
         }
     }
 

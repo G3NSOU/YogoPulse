@@ -429,12 +429,10 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(pixels1[31] == white)
         #expect(pixels1[32] == agyColor)
         #expect(pixels1[33] == black)
-        // Row 4 stays clean gap
-        for col in 0..<6 {
-            #expect(pixels1[24 + col] == black)
-        }
+        // Row 4 is now part of the active 6×5 icon stage (no empty gap row above row 5).
+        #expect((0..<6).contains { col in pixels1[24 + col] != black })
 
-        // Shift focus to a1 (index 2) -> bottom row 5 becomes [purple, purple, white] and upper icon changes
+        // Shift focus to a1 (index 2) -> bottom row 5 becomes [purple, purple, white] and upper 6×5 stage updates
         let frameFocus2 = try #require(AIMultiTaskMatrixRenderer.frame(
             tasks: tasks,
             focusedTaskID: a1.task,
@@ -445,7 +443,53 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(pixels2[30] == codexColor)
         #expect(pixels2[31] == codexColor)
         #expect(pixels2[32] == white)
-        #expect(Array(pixels1[0..<24]) != Array(pixels2[0..<24]))
+        #expect(Array(pixels1[0..<30]) != Array(pixels2[0..<30]))
+    }
+
+    @Test func centeredIconWorkingRendersAgentTintedAndCustom6x5CyberRipple() throws {
+        let agy = makeEvent(id: "a1", source: .antigravity, identifier: "agy-ripple", state: .working)
+        let codex = makeEvent(id: "c1", source: .codex, identifier: "codex-ripple", state: .working)
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+
+        var style = AILightingStyleConfig.default
+        style.matrixLayout = .centeredIcon
+
+        let agyFrame0 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: [agy], focusedTaskID: agy.task, phase: 0.0, style: style))
+        let agyPixels = try #require(agyFrame0.pixels)
+        let agyStage = Array(agyPixels[0..<30])
+        // All 6×5 stage pixels participate in the cyber ripple (no dead row 4 separator).
+        #expect((0..<6).contains { col in agyStage[24 + col] != black })
+        #expect(agyStage.allSatisfy { $0 != black })
+        // Blue+white ripple stays strongly blue-dominant (blue >= red).
+        #expect(agyStage.allSatisfy { $0.blue >= $0.red })
+
+        let codexFrame0 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: [codex], focusedTaskID: codex.task, phase: 0.0, style: style))
+        let codexPixels = try #require(codexFrame0.pixels)
+        let codexStage = Array(codexPixels[0..<30])
+        // Purple+white ripple stays purple/magenta-dominant (red >= green, blue >= green) and differs from AGY.
+        #expect(codexStage != agyStage)
+        #expect(codexStage.allSatisfy { $0.red >= $0.green && $0.blue >= $0.green })
+
+        // Custom color + white override tints both agents identically in the 6×5 ripple stage.
+        style.centeredRippleCustomColor = RGBColor(red: 0, green: 235, blue: 120)
+        let customAgy = try #require(AIMultiTaskMatrixRenderer.frame(tasks: [agy], focusedTaskID: agy.task, phase: 0.0, style: style)?.pixels)
+        let customCodex = try #require(AIMultiTaskMatrixRenderer.frame(tasks: [codex], focusedTaskID: codex.task, phase: 0.0, style: style)?.pixels)
+        #expect(Array(customAgy[0..<30]) == Array(customCodex[0..<30]))
+        #expect(Array(customAgy[0..<30]).allSatisfy { $0.green >= $0.red })
+
+        // Animation builder produces a closed-loop 6×5 ripple across all 4 working motion styles.
+        for motion in AIWorkingAnimationStyle.allCases {
+            var mStyle = style
+            mStyle.workingAnimation = motion
+            let anim = try #require(try AIMultiTaskMatrixRenderer.animation(tasks: [agy], focusedTaskID: agy.task, style: mStyle))
+            if motion != .steady {
+                #expect(anim.loops == true)
+                #expect(anim.keyframes.first?.frame == anim.keyframes.last?.frame)
+            } else {
+                #expect(anim.loops == false)
+                #expect(anim.keyframes.count == 1)
+            }
+        }
     }
 
     @Test func nineGridLayoutRendersNineIndependent2x2TasksWithFocusAndAlertOverlays() throws {

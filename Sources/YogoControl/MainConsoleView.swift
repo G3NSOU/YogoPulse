@@ -6,22 +6,22 @@ import YogoHID
 struct MainConsoleView: View {
     @Bindable var coordinator: AppCoordinator
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredSection: ConsoleSection?
 
     var body: some View {
         NavigationSplitView {
-            List(ConsoleSection.allCases, selection: $coordinator.selectedSection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.vertical, 3)
-                    .tag(section)
-            }
-            .listStyle(.sidebar)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(ConsoleSection.allCases) { section in
+                    sidebarItem(section)
+                }
+                Spacer(minLength: 0)
                 sidebarFooter
-                    .padding(.horizontal, 10)
-                    .padding(.top, 4)
-                    .padding(.bottom, 10)
+                    .padding(.top, 8)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .navigationSplitViewColumnWidth(min: 186, ideal: 204, max: 232)
         } detail: {
             Group {
@@ -116,6 +116,45 @@ struct MainConsoleView: View {
             }
         }
         .help("切换目标连接通道")
+    }
+
+    private func sidebarItem(_ section: ConsoleSection) -> some View {
+        let isSelected = (coordinator.selectedSection == section)
+        let isHovered = (hoveredSection == section)
+        let selectionFill: Color = colorScheme == .dark
+            ? Color.white.opacity(0.13)
+            : Color.black.opacity(0.085)
+        let hoverFill: Color = colorScheme == .dark
+            ? Color.white.opacity(0.06)
+            : Color.black.opacity(0.04)
+
+        return Button {
+            coordinator.selectedSection = section
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, alignment: .center)
+                Text(section.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.86))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? selectionFill : (isHovered ? hoverFill : Color.clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
+        }
     }
 
     private var sidebarFooter: some View {

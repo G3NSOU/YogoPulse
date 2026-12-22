@@ -82,6 +82,7 @@ public actor InputActionPipeline {
     private var recognizer: GestureRecognizer
     private var learningControl: KeyboardControl?
     private var enableKnobFeedback: Bool
+    private var suppressDisplayBrightnessConsumerFeedback = false
     private var callbacks: InputPipelineCallbacks
     private var gestureInterceptor: (@Sendable (RecognizedGesture) async -> Bool)?
 
@@ -147,6 +148,10 @@ public actor InputActionPipeline {
 
     public func setKnobFeedbackEnabled(_ enabled: Bool) {
         self.enableKnobFeedback = enabled
+    }
+
+    public func setSuppressDisplayBrightnessConsumerFeedback(_ suppress: Bool) {
+        self.suppressDisplayBrightnessConsumerFeedback = suppress
     }
 
     public func beginLearning(for control: KeyboardControl) {
@@ -267,9 +272,11 @@ public actor InputActionPipeline {
                 await emitKnobFeedback(.step(clockwise: usage == 0xE9))
             }
         case 0x6F: // Brightness Increment
+            guard !suppressDisplayBrightnessConsumerFeedback else { break }
             estimatedBrightness = min(1.0, estimatedBrightness + 0.08)
             await emitKnobFeedback(.brightness(level: estimatedBrightness))
         case 0x70: // Brightness Decrement
+            guard !suppressDisplayBrightnessConsumerFeedback else { break }
             estimatedBrightness = max(0.0, estimatedBrightness - 0.08)
             await emitKnobFeedback(.brightness(level: estimatedBrightness))
         default:

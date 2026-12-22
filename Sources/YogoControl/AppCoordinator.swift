@@ -61,6 +61,7 @@ public final class AppCoordinator {
     public static let sceneAmbientLayerID = "scene.ambient"
     public static let libraryPreviewLayerID = "preview.library"
     public static let keyScannerLayerID = "preview.keyScanner"
+    public static let brightnessFeedbackLayerID = "widget.dotMatrixBrightness"
 
     public let configurationStore: YogoConfigurationStore
     public private(set) var configuration: YogoConfiguration
@@ -74,6 +75,8 @@ public final class AppCoordinator {
     public private(set) var disturbancePolicy: LightingDisturbancePolicy
     public private(set) var backlightColorCalibration: BacklightColorCalibration
     public private(set) var aiLightingStyle: AILightingStyleConfig
+    public private(set) var dotMatrixBrightness: Double
+    public private(set) var dotMatrixBrightnessShortcut: DotMatrixBrightnessShortcutConfig
     public private(set) var launchAtLogin: Bool
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
@@ -91,6 +94,7 @@ public final class AppCoordinator {
     public private(set) var isAccessibilityAuthorized = false
     public private(set) var isInputListenerRunning = false
     public private(set) var isTriggerKeySuppressionActive = false
+    public private(set) var isBrightnessShortcutActive = false
     public private(set) var learningControl: KeyboardControl?
     public private(set) var latestInputEventSummary: String?
     public private(set) var latestRecognizedGestureSummary: String?
@@ -129,6 +133,7 @@ public final class AppCoordinator {
     private var activeSceneAmbientAnimationID: UUID?
     private var activeSceneAmbientTransport: YogoTransport?
     private var triggerHighlightClearTask: Task<Void, Never>?
+    private var lastNonZeroDotMatrixBrightness: Double = 1.0
 
     public init(
         supportDirectoryURL: URL? = nil,
@@ -180,6 +185,11 @@ public final class AppCoordinator {
         self.disturbancePolicy = defaultConfig.preferences.disturbancePolicy
         self.backlightColorCalibration = defaultConfig.preferences.backlightColorCalibration
         self.aiLightingStyle = defaultConfig.preferences.aiLightingStyle
+        self.dotMatrixBrightness = defaultConfig.preferences.dotMatrixBrightness
+        self.dotMatrixBrightnessShortcut = defaultConfig.preferences.dotMatrixBrightnessShortcut
+        self.lastNonZeroDotMatrixBrightness = defaultConfig.preferences.dotMatrixBrightness > 0.01
+            ? defaultConfig.preferences.dotMatrixBrightness
+            : 1.0
         self.launchAtLogin = defaultConfig.preferences.launchAtLogin
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
@@ -261,6 +271,9 @@ public final class AppCoordinator {
         disturbancePolicy = configuration.preferences.disturbancePolicy
         backlightColorCalibration = configuration.preferences.backlightColorCalibration
         aiLightingStyle = configuration.preferences.aiLightingStyle
+        dotMatrixBrightness = configuration.preferences.dotMatrixBrightness
+        dotMatrixBrightnessShortcut = configuration.preferences.dotMatrixBrightnessShortcut
+        lastNonZeroDotMatrixBrightness = dotMatrixBrightness > 0.01 ? dotMatrixBrightness : 1.0
         launchAtLogin = configuration.preferences.launchAtLogin
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
@@ -274,6 +287,7 @@ public final class AppCoordinator {
         await lightingEngine.setSelectedTransport(configuration.preferences.preferredTransport)
         await lightingEngine.setPolicy(configuration.preferences.disturbancePolicy)
         await lightingEngine.setBacklightCalibration(configuration.preferences.backlightColorCalibration)
+        await lightingEngine.setDotMatrixBrightness(configuration.preferences.dotMatrixBrightness)
         await lightingEngine.start()
 
         let imService = InputMethodIndicatorService(
@@ -312,6 +326,9 @@ public final class AppCoordinator {
         self.aiMonitorService = monitorService
 
         setupInputPipeline(aiMonitorService: monitorService)
+        await inputPipeline?.setSuppressDisplayBrightnessConsumerFeedback(
+            dotMatrixBrightnessShortcut.handlesDisplayBrightnessKeys
+        )
         let initialBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         await inputPipeline?.updateForegroundBundleID(initialBundleID)
         refreshPermissions()
@@ -382,6 +399,86 @@ public final class AppCoordinator {
     public func applyBacklightCalibrationLive(_ calibration: BacklightColorCalibration) async {
         backlightColorCalibration = calibration
         await lightingEngine.setBacklightCalibration(calibration)
+    }
+
+    public func applyDotMatrixBrightnessLive(_ brightness: Double) async {
+        let clamped = DotMatrixBrightness.clamp(brightness)
+        dotMatrixBrightness = clamped
+        if clamped > 0.01 {
+            lastNonZeroDotMatrixBrightness = clamped
+        }
+        await lightingEngine.setDotMatrixBrightness(clamped)
+    }
+
+    public func setDotMatrixBrightness(_ brightness: Double, showFeedback: Bool = false) async {
+        let clamped = DotMatrixBrightness.clamp(brightness)
+        configuration.preferences.dotMatrixBrightness = clamped
+        dotMatrixBrightness = clamped
+        if clamped > 0.01 {
+            lastNonZeroDotMatrixBrightness = clamped
+        }
+        persistConfiguration(context: "保存点阵屏亮度")
+        await lightingEngine.setDotMatrixBrightness(clamped)
+        if showFeedback {
+            await emitDotMatrixBrightnessFeedback(level: clamped)
+        }
+        await diagnosticsLog.log(
+            "更新点阵屏亮度：\(Int((clamped * 100).rounded()))%",
+            category: .config,
+            level: .info
+        )
+        await refreshLogs()
+    }
+
+    public func adjustDotMatrixBrightness(delta: Double, showFeedback: Bool = true) async {
+        let raw = dotMatrixBrightness + delta
+        let roundedPercent = (raw * 100.0).rounded()
+        let clamped = DotMatrixBrightness.clamp(roundedPercent / 100.0)
+        await setDotMatrixBrightness(clamped, showFeedback: showFeedback)
+    }
+
+    public func toggleDotMatrixBrightnessMute() async {
+        if dotMatrixBrightness > 0.01 {
+            lastNonZeroDotMatrixBrightness = dotMatrixBrightness
+            await setDotMatrixBrightness(0.0, showFeedback: true)
+        } else {
+            let target = lastNonZeroDotMatrixBrightness > 0.01 ? lastNonZeroDotMatrixBrightness : 1.0
+            await setDotMatrixBrightness(target, showFeedback: true)
+        }
+    }
+
+    public func setDotMatrixBrightnessShortcut(_ config: DotMatrixBrightnessShortcutConfig) async {
+        configuration.preferences.dotMatrixBrightnessShortcut = config
+        dotMatrixBrightnessShortcut = config
+        persistConfiguration(context: "保存点阵亮度快捷键")
+        await inputPipeline?.setSuppressDisplayBrightnessConsumerFeedback(
+            config.handlesDisplayBrightnessKeys
+        )
+        syncTriggerKeySuppression()
+        statusMessage = config.mode == .disabled
+            ? "已关闭点阵屏亮度全局快捷键。"
+            : "已设置点阵屏亮度快捷键：\(config.mode.label)"
+        await diagnosticsLog.log(
+            "更新点阵亮度快捷键模式：\(config.mode.rawValue)",
+            category: .config,
+            level: .info
+        )
+        await refreshLogs()
+    }
+
+    private func emitDotMatrixBrightnessFeedback(level: Double) async {
+        guard let frame = try? KnobFeedbackRenderer.frame(for: .brightness(level: level)) else { return }
+        let now = Date()
+        await lightingEngine.upsertLayer(
+            EngineLayerSpec(
+                id: Self.brightnessFeedbackLayerID,
+                priority: .transientFeedback,
+                content: .staticFrame(frame),
+                expiresAt: now.addingTimeInterval(0.8),
+                startedAt: now
+            ),
+            forceRefresh: true
+        )
     }
 
     public func revealConfigDirectoryInFinder() {
@@ -852,6 +949,9 @@ public final class AppCoordinator {
             return "快捷键 \(prefix)keyCode:\(keyCode)"
         case .switchScene(let id):
             return "切换场景：\(id)"
+        case .adjustDotMatrixBrightness(let delta):
+            let percent = Int((delta * 100.0).rounded())
+            return percent >= 0 ? "点阵亮度 +\(percent)%" : "点阵亮度 \(percent)%"
         }
     }
 
@@ -1032,9 +1132,14 @@ public final class AppCoordinator {
             statusMessage = "自定义任务无绑定应用窗口，已完成消警。"
             return
         }
-        let executor = MacOSSystemActionExecutor { [weak self] sceneID in
-            await self?.activateManualScene(identifier: sceneID)
-        }
+        let executor = MacOSSystemActionExecutor(
+            sceneSwitchHandler: { [weak self] sceneID in
+                await self?.activateManualScene(identifier: sceneID)
+            },
+            brightnessAdjustHandler: { [weak self] delta in
+                await self?.adjustDotMatrixBrightness(delta: delta, showFeedback: true)
+            }
+        )
         do {
             try await executor.activateAIApplication(for: target.task.source)
             statusMessage = "已消警并切换至 \(Self.aiSourceLabel(target.task.source))。"
@@ -1233,6 +1338,7 @@ public final class AppCoordinator {
         isInputListenerRunning = false
         triggerKeySuppressor.stop()
         isTriggerKeySuppressionActive = false
+        isBrightnessShortcutActive = false
 
         await inputMethodService?.stop()
         await aiMonitorService?.stop()
@@ -1957,9 +2063,14 @@ public final class AppCoordinator {
     }
 
     private func setupInputPipeline(aiMonitorService: AIMonitorService) {
-        let executor = MacOSSystemActionExecutor { [weak self] sceneID in
-            await self?.activateManualScene(identifier: sceneID)
-        }
+        let executor = MacOSSystemActionExecutor(
+            sceneSwitchHandler: { [weak self] sceneID in
+                await self?.activateManualScene(identifier: sceneID)
+            },
+            brightnessAdjustHandler: { [weak self] delta in
+                await self?.adjustDotMatrixBrightness(delta: delta, showFeedback: true)
+            }
+        )
         let configLock = self.knobAIConfigLock
         let router = KnobAIRouter(
             aiMonitor: aiMonitorService,
@@ -2146,6 +2257,17 @@ public final class AppCoordinator {
         } else {
             keyCodes = []
         }
-        isTriggerKeySuppressionActive = triggerKeySuppressor.updateSuppressedKeyCodes(keyCodes)
+        let shortcutConfig = isAccessibilityAuthorized ? dotMatrixBrightnessShortcut : .default
+        let tapActive = triggerKeySuppressor.update(
+            suppressedKeyCodes: keyCodes,
+            brightnessShortcut: shortcutConfig,
+            onBrightnessDelta: { [weak self] delta in
+                Task { @MainActor [weak self] in
+                    await self?.adjustDotMatrixBrightness(delta: delta, showFeedback: true)
+                }
+            }
+        )
+        isTriggerKeySuppressionActive = tapActive && !keyCodes.isEmpty
+        isBrightnessShortcutActive = tapActive && shortcutConfig.mode != .disabled
     }
 }
