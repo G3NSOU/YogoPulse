@@ -2,9 +2,40 @@ import AppKit
 import Foundation
 import Observation
 import os
+import ServiceManagement
 import UniformTypeIdentifiers
 import YogoCore
 import YogoHID
+
+public enum ConsoleSection: String, CaseIterable, Identifiable, Sendable {
+    case overview
+    case controlsAndScenes
+    case lightingStudio
+    case aiAndWidgets
+    case settings
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview: "概览"
+        case .controlsAndScenes: "按键与场景"
+        case .lightingStudio: "灯效工作室"
+        case .aiAndWidgets: "AI 与小组件"
+        case .settings: "设置与诊断"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .overview: "square.grid.3x3.topleft.filled"
+        case .controlsAndScenes: "command.square"
+        case .lightingStudio: "sparkles.rectangle.stack"
+        case .aiAndWidgets: "cpu"
+        case .settings: "slider.horizontal.3"
+        }
+    }
+}
 
 public enum VerificationLayerPreset: String, CaseIterable, Identifiable, Sendable {
     case aiWorking
@@ -37,9 +68,13 @@ public final class AppCoordinator {
     public let lightingEngine: LightingEngine
     public let diagnosticsLog: YogoDiagnosticsLog
 
+    public var selectedSection: ConsoleSection = .overview
     public private(set) var availableTransports: [YogoTransport] = []
     public private(set) var selectedTransport: YogoTransport
     public private(set) var disturbancePolicy: LightingDisturbancePolicy
+    public private(set) var backlightColorCalibration: BacklightColorCalibration
+    public private(set) var launchAtLogin: Bool
+    public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
     public private(set) var deviceSnapshot: YogoDeviceSnapshot?
     public private(set) var isBusy = false
@@ -92,6 +127,7 @@ public final class AppCoordinator {
     private var workspaceObserver: (any NSObjectProtocol)?
     private var activeSceneAmbientAnimationID: UUID?
     private var activeSceneAmbientTransport: YogoTransport?
+    private var triggerHighlightClearTask: Task<Void, Never>?
 
     public init(
         supportDirectoryURL: URL? = nil,
@@ -141,6 +177,8 @@ public final class AppCoordinator {
 
         self.selectedTransport = defaultConfig.preferences.preferredTransport
         self.disturbancePolicy = defaultConfig.preferences.disturbancePolicy
+        self.backlightColorCalibration = defaultConfig.preferences.backlightColorCalibration
+        self.launchAtLogin = defaultConfig.preferences.launchAtLogin
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
         self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
@@ -219,6 +257,8 @@ public final class AppCoordinator {
 
         selectedTransport = configuration.preferences.preferredTransport
         disturbancePolicy = configuration.preferences.disturbancePolicy
+        backlightColorCalibration = configuration.preferences.backlightColorCalibration
+        launchAtLogin = configuration.preferences.launchAtLogin
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
         enableAIMonitoring = configuration.preferences.enableAIMonitoring
@@ -230,6 +270,7 @@ public final class AppCoordinator {
 
         await lightingEngine.setSelectedTransport(configuration.preferences.preferredTransport)
         await lightingEngine.setPolicy(configuration.preferences.disturbancePolicy)
+        await lightingEngine.setBacklightCalibration(configuration.preferences.backlightColorCalibration)
         await lightingEngine.start()
 
         let imService = InputMethodIndicatorService(
@@ -323,6 +364,79 @@ public final class AppCoordinator {
             await lightingEngine.setPolicy(policy)
         }
         await diagnosticsLog.log("切换打扰策略为：\(policy.label)", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func cycleDisturbancePolicy() async {
+        let all = LightingDisturbancePolicy.allCases
+        let currentIndex = all.firstIndex(of: disturbancePolicy) ?? 0
+        let next = all[(currentIndex + 1) % all.count]
+        await setDisturbancePolicy(next)
+    }
+
+    public func setBacklightColorCalibration(_ calibration: BacklightColorCalibration) async {
+        configuration.preferences.backlightColorCalibration = calibration
+        backlightColorCalibration = calibration
+        persistConfiguration(context: "保存背光 RGB 白平衡校准")
+        await lightingEngine.setBacklightCalibration(calibration)
+        await diagnosticsLog.log(
+            String(
+                format: "更新背光白平衡校准：%@ (R%.2f G%.2f B%.2f)",
+                calibration.preset.label,
+                calibration.redGain,
+                calibration.greenGain,
+                calibration.blueGain
+            ),
+            category: .config,
+            level: .info
+        )
+        await refreshLogs()
+    }
+
+    public func previewBacklightCalibrationSwatch(_ color: YogoCore.RGBColor, label: String) async {
+        do {
+            let frame = try LightingFrame(pixels: nil, keys: Array(repeating: color, count: YogoKeyLayout.keyCount))
+            let now = Date()
+            await lightingEngine.upsertLayer(
+                EngineLayerSpec(
+                    id: Self.libraryPreviewLayerID,
+                    priority: .manualPreview,
+                    content: .staticFrame(frame),
+                    expiresAt: now.addingTimeInterval(3.0),
+                    startedAt: now
+                ),
+                forceRefresh: true
+            )
+            let calibrated = backlightColorCalibration.apply(to: color)
+            var note = "已预览背光测色「\(label)」：逻辑 (\(color.red),\(color.green),\(color.blue)) → 下发 (\(calibrated.red),\(calibrated.green),\(calibrated.blue))，3s 自动恢复。"
+            if disturbancePolicy == .pixelsOnly {
+                note += "（当前为「仅点阵」策略，背光不会接管）"
+            }
+            statusMessage = note
+            await diagnosticsLog.log(note, category: .lighting, level: .info, timestamp: now)
+        } catch {
+            statusMessage = "背光测色失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) async {
+        configuration.preferences.launchAtLogin = enabled
+        launchAtLogin = enabled
+        persistConfiguration(context: "保存开机启动偏好")
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+                statusMessage = "已注册开机自动启动（需在系统设置 → 登录项中保持允许）。"
+            } else {
+                try await SMAppService.mainApp.unregister()
+                statusMessage = "已取消开机自动启动。"
+            }
+            await diagnosticsLog.log(statusMessage ?? "更新开机启动", category: .app, level: .info)
+        } catch {
+            statusMessage = "开机启动设置未生效：\(error.localizedDescription)"
+            await diagnosticsLog.log(statusMessage ?? "开机启动异常", category: .app, level: .notice)
+        }
         await refreshLogs()
     }
 
@@ -848,6 +962,34 @@ public final class AppCoordinator {
         statusMessage = "已将 AI 看板焦点切换至：\(taskID.identifier)"
     }
 
+    public func cycleAIFocus(clockwise: Bool) async {
+        guard let aiMonitorService else { return }
+        let snapshot = await aiMonitorService.cycleFocus(clockwise: clockwise)
+        await applyAISnapshot(snapshot)
+        if let focused = snapshot.focusedTask {
+            statusMessage = "当前 AI 焦点：\(Self.aiTaskSummary(focused))"
+        }
+    }
+
+    public func activateFocusedAIWindow() async {
+        guard let target = aiSnapshot.focusedTask ?? aiSnapshot.prominentTask else { return }
+        await acknowledgeAITask(target.task)
+        guard target.task.source != .custom else {
+            statusMessage = "自定义任务无绑定应用窗口，已完成消警。"
+            return
+        }
+        let executor = MacOSSystemActionExecutor { [weak self] sceneID in
+            await self?.activateManualScene(identifier: sceneID)
+        }
+        do {
+            try await executor.activateAIApplication(for: target.task.source)
+            statusMessage = "已消警并切换至 \(Self.aiSourceLabel(target.task.source))。"
+        } catch {
+            statusMessage = "跳转 AI 窗口失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
     public func acknowledgeAITask(_ taskID: AITaskID) async {
         guard let aiMonitorService else { return }
         if let acked = await aiMonitorService.acknowledge(taskID: taskID) {
@@ -1024,6 +1166,8 @@ public final class AppCoordinator {
             workspaceObserver = nil
         }
 
+        triggerHighlightClearTask?.cancel()
+        triggerHighlightClearTask = nil
         statusObservationTask?.cancel()
         statusObservationTask = nil
         aiSnapshotObservationTask?.cancel()
@@ -1140,6 +1284,110 @@ public final class AppCoordinator {
             await diagnosticsLog.log("重命名动画作品：\(updatedItem.animation.name)", category: .lighting, level: .info)
         } catch {
             statusMessage = "重命名失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func updateLibraryAnimation(id: UUID, animation: LightingAnimation) async {
+        do {
+            var library = try LightingLibrary(configuration: configuration)
+            let updatedItem = try library.update(id: id, animation: animation)
+            let validated = try library.applying(to: configuration)
+            configuration = validated
+            persistConfiguration(context: "保存动画编辑")
+            await inputPipeline?.updateConfiguration(validated)
+            if activeSceneAmbientAnimationID == id {
+                await syncActiveSceneAmbientLayer(force: true)
+            }
+            statusMessage = "已保存「\(updatedItem.animation.name)」的时间轴与画布改动。"
+            await diagnosticsLog.log("保存动画作品编辑：\(updatedItem.animation.name)", category: .lighting, level: .info)
+        } catch {
+            statusMessage = "保存动画改动失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func createScene(name: String, appBundleIdentifiers: [String]) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            statusMessage = "场景名称不能为空。"
+            return
+        }
+        let slug = "scene-\(Int(Date().timeIntervalSince1970))"
+        var updated = configuration
+        updated.scenes.append(SceneProfile(id: slug, name: trimmed, appBundleIdentifiers: appBundleIdentifiers))
+        do {
+            let validated = try YogoConfiguration(
+                preferences: updated.preferences,
+                triggers: updated.triggers,
+                animations: updated.animations,
+                scenes: updated.scenes,
+                defaultSceneID: updated.defaultSceneID
+            )
+            configuration = validated
+            persistConfiguration(context: "创建场景")
+            await inputPipeline?.updateConfiguration(validated)
+            updateActiveSceneName()
+            statusMessage = "已创建场景「\(trimmed)」。"
+        } catch {
+            statusMessage = "创建场景失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func updateSceneAppBundles(sceneID: String, bundleIdentifiers: [String]) async {
+        guard let idx = configuration.scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        let cleaned = bundleIdentifiers
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var updated = configuration
+        updated.scenes[idx].appBundleIdentifiers = cleaned
+        do {
+            let validated = try YogoConfiguration(
+                preferences: updated.preferences,
+                triggers: updated.triggers,
+                animations: updated.animations,
+                scenes: updated.scenes,
+                defaultSceneID: updated.defaultSceneID
+            )
+            configuration = validated
+            persistConfiguration(context: "更新场景匹配应用")
+            await inputPipeline?.updateConfiguration(validated)
+            updateActiveSceneName()
+            statusMessage = "已更新场景「\(updated.scenes[idx].name)」的前台应用规则。"
+        } catch {
+            statusMessage = "更新场景匹配失败：\(error.localizedDescription)"
+        }
+        await refreshLogs()
+    }
+
+    public func deleteScene(id: String) async {
+        guard id != configuration.defaultSceneID else {
+            statusMessage = "默认场景不能删除。"
+            return
+        }
+        guard let removed = configuration.scenes.first(where: { $0.id == id }) else { return }
+        var updated = configuration
+        updated.scenes.removeAll { $0.id == id }
+        do {
+            let validated = try YogoConfiguration(
+                preferences: updated.preferences,
+                triggers: updated.triggers,
+                animations: updated.animations,
+                scenes: updated.scenes,
+                defaultSceneID: updated.defaultSceneID
+            )
+            configuration = validated
+            if manualSceneID == id {
+                manualSceneID = nil
+            }
+            persistConfiguration(context: "删除场景")
+            await inputPipeline?.updateConfiguration(validated)
+            updateActiveSceneName()
+            await syncActiveSceneAmbientLayer(force: true)
+            statusMessage = "已删除场景「\(removed.name)」。"
+        } catch {
+            statusMessage = "删除场景失败：\(error.localizedDescription)"
         }
         await refreshLogs()
     }
@@ -1644,6 +1892,13 @@ public final class AppCoordinator {
                     guard let self else { return }
                     self.recognizedGestureCount += 1
                     self.latestRecognizedGestureSummary = "\(AppCoordinator.controlLabel(recognized.control)) · \(recognized.gesture.label)（第 \(self.recognizedGestureCount) 次）"
+                    self.recentTriggeredControl = recognized.control
+                    self.triggerHighlightClearTask?.cancel()
+                    self.triggerHighlightClearTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(1.2))
+                        guard !Task.isCancelled else { return }
+                        self?.recentTriggeredControl = nil
+                    }
                 }
             },
             onExecutedRule: { [weak self] rule in

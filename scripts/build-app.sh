@@ -11,10 +11,13 @@ swift build --configuration "$configuration" --product YogoControl
 swift build --configuration "$configuration" --product yogoctl
 binary_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 app="$PWD/build/YogoControl.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary_dir/YogoControl" "$app/Contents/MacOS/YogoControl"
 install -m 755 "$binary_dir/yogoctl" "$app/Contents/MacOS/yogoctl"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
+if [[ -f Resources/AppIcon.icns ]]; then
+  install -m 644 Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+fi
 plutil -lint "$app/Contents/Info.plist"
 sign_identity="${YOGO_SIGN_IDENTITY:-}"
 sign_label=""

@@ -43,6 +43,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
     public var policy: LightingDisturbancePolicy
     public var activePixelLayerID: String?
     public var activeKeyLayerID: String?
+    public var activeCompositeFrame: LightingFrame?
     public var layerCount: Int
     public var activeLayerIDs: [String]
     public var hasPendingRecovery: Bool
@@ -58,6 +59,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         policy: LightingDisturbancePolicy,
         activePixelLayerID: String? = nil,
         activeKeyLayerID: String? = nil,
+        activeCompositeFrame: LightingFrame? = nil,
         layerCount: Int = 0,
         activeLayerIDs: [String] = [],
         hasPendingRecovery: Bool = false,
@@ -72,6 +74,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         self.policy = policy
         self.activePixelLayerID = activePixelLayerID
         self.activeKeyLayerID = activeKeyLayerID
+        self.activeCompositeFrame = activeCompositeFrame
         self.layerCount = layerCount
         self.activeLayerIDs = activeLayerIDs
         self.hasPendingRecovery = hasPendingRecovery
@@ -126,6 +129,8 @@ public actor LightingEngine {
     private var phase: LightingEnginePhase = .idle
     private var activePixelLayerID: String?
     private var activeKeyLayerID: String?
+    private var activeCompositeFrame: LightingFrame?
+    private var backlightCalibration: BacklightColorCalibration = .neutral
     private var hasPendingRecovery = false
     private var pendingRecoveryTransport: YogoTransport?
     private var lastErrorMessage: String?
@@ -393,6 +398,12 @@ public actor LightingEngine {
         guard currentPolicy != policy else { return }
         currentPolicy = policy
         await reconcile()
+    }
+
+    public func setBacklightCalibration(_ calibration: BacklightColorCalibration) async {
+        guard backlightCalibration != calibration else { return }
+        backlightCalibration = calibration
+        await reconcile(forceRefresh: true)
     }
 
     public func setSelectedTransport(_ transport: YogoTransport) async {
@@ -945,6 +956,7 @@ public actor LightingEngine {
         let composite = stack.composite(at: now)
         activePixelLayerID = composite.activePixelLayerID
         activeKeyLayerID = composite.activeKeyLayerID
+        activeCompositeFrame = composite.frame
 
         switch inspectRecoveryStore() {
         case .corrupt(let error):
@@ -1104,9 +1116,10 @@ public actor LightingEngine {
                 activeTransport = selectedTransport
                 lastKeepaliveUptime = uptime
             }
-            let restartedFullSession = (lastAppliedHasPixels && frame.pixels == nil)
+            let outputFrame = backlightCalibration.apply(to: frame)
+            let restartedFullSession = (lastAppliedHasPixels && outputFrame.pixels == nil)
             _ = try activeMachine?.apply(
-                frame: frame,
+                frame: outputFrame,
                 now: uptime,
                 refreshInterval: refreshInterval,
                 forceRefresh: forceRefresh
@@ -1114,8 +1127,8 @@ public actor LightingEngine {
             if restartedFullSession {
                 lastKeepaliveUptime = uptime
             }
-            lastAppliedHasPixels = frame.pixels != nil
-            lastAppliedHasKeys = frame.keys != nil
+            lastAppliedHasPixels = outputFrame.pixels != nil
+            lastAppliedHasKeys = outputFrame.keys != nil
             hasPendingRecovery = false
             pendingRecoveryTransport = nil
             lastErrorMessage = nil
@@ -1256,6 +1269,7 @@ public actor LightingEngine {
     private func resetActiveSessionState() {
         activeMachine = nil
         activeTransport = nil
+        activeCompositeFrame = nil
         lastKeepaliveUptime = nil
         lastAppliedHasPixels = false
         lastAppliedHasKeys = false
@@ -1353,6 +1367,7 @@ public actor LightingEngine {
             policy: currentPolicy,
             activePixelLayerID: activePixelLayerID,
             activeKeyLayerID: activeKeyLayerID,
+            activeCompositeFrame: activeCompositeFrame,
             layerCount: layerEntries.count,
             activeLayerIDs: activeLayerIDs,
             hasPendingRecovery: hasPendingRecovery,

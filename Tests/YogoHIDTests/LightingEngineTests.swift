@@ -947,4 +947,43 @@ struct LightingEngineTests {
 
         await engine.stop()
     }
+
+    @Test func activeCompositeFrameMirrorsLogicalFrameAndCalibrationAppliesOnlyToKeysChannel() async throws {
+        let h = TestHarness(initialTransport: .wired, initialTransports: [.wired])
+        try await h.startAndDrainInitial()
+
+        #expect(await h.engine.status().activeCompositeFrame == nil)
+
+        let pixelColor = RGBColor(red: 255, green: 168, blue: 0)
+        let logicalKeyColor = RGBColor(red: 255, green: 178, blue: 100)
+        let frame = try LightingFrame(
+            pixels: Array(repeating: pixelColor, count: 36),
+            keys: Array(repeating: logicalKeyColor, count: 84)
+        )
+
+        await h.engine.setBacklightCalibration(.blueTranslucentSwitch)
+        await h.engine.upsertLayer(EngineLayerSpec(
+            id: "manual.calibrationTest",
+            priority: .manualPreview,
+            content: .staticFrame(frame),
+            startedAt: h.clock.now
+        ))
+
+        let status = await h.engine.status()
+        #expect(status.activeCompositeFrame == frame) // UI mirror always sees uncalibrated logical colors
+
+        let expectedKey = BacklightColorCalibration.blueTranslucentSwitch.apply(to: logicalKeyColor)
+        let keyWrite = try #require(h.registry.wired.records.last { $0.kind == .request && $0.command == 0x2E && $0.offset == 0 })
+        #expect(Array(keyWrite.payload.prefix(2)) == expectedKey.rgb565)
+
+        let pixelWrite = try #require(h.registry.wired.records.last { $0.kind == .request && $0.command == 0x3C && $0.offset == 0 })
+        #expect(Array(pixelWrite.payload.prefix(2)) == pixelColor.rgb565)
+
+        await h.engine.clearLayersAndRestore()
+        let idleStatus = await h.engine.status()
+        #expect(idleStatus.phase == .idle)
+        #expect(idleStatus.activeCompositeFrame == nil)
+
+        await h.engine.stop()
+    }
 }

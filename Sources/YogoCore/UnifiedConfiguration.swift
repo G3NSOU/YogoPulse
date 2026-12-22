@@ -91,6 +91,110 @@ public enum InputMethodIndicatorMode: String, CaseIterable, Codable, Hashable, S
     }
 }
 
+public enum BacklightCalibrationPreset: String, CaseIterable, Codable, Hashable, Sendable {
+    case neutral
+    case blueTranslucentSwitch
+    case warmTintedKeycap
+    case custom
+
+    public var label: String {
+        switch self {
+        case .neutral: "标准直出"
+        case .blueTranslucentSwitch: "蓝色半透轴"
+        case .warmTintedKeycap: "茶灰/深色键帽"
+        case .custom: "自定义"
+        }
+    }
+
+    public var defaultGains: (red: Double, green: Double, blue: Double) {
+        switch self {
+        case .neutral: (1.00, 1.00, 1.00)
+        case .blueTranslucentSwitch: (1.00, 0.45, 0.85)
+        case .warmTintedKeycap: (1.00, 0.72, 0.65)
+        case .custom: (1.00, 1.00, 1.00)
+        }
+    }
+}
+
+/// Optional per-channel white-balance compensation applied exclusively to
+/// per-key backlight (`0x2E`) frames. Never mutates the unobstructed 6×6 dot matrix (`0x3C`).
+public struct BacklightColorCalibration: Codable, Equatable, Sendable {
+    public static let minGain: Double = 0.20
+    public static let maxGain: Double = 1.00
+
+    public var preset: BacklightCalibrationPreset
+    public var redGain: Double
+    public var greenGain: Double
+    public var blueGain: Double
+
+    public static let neutral = BacklightColorCalibration(
+        preset: .neutral, redGain: 1.00, greenGain: 1.00, blueGain: 1.00
+    )
+    public static let blueTranslucentSwitch = BacklightColorCalibration(
+        preset: .blueTranslucentSwitch, redGain: 1.00, greenGain: 0.45, blueGain: 0.85
+    )
+    public static let warmTintedKeycap = BacklightColorCalibration(
+        preset: .warmTintedKeycap, redGain: 1.00, greenGain: 0.72, blueGain: 0.65
+    )
+
+    public init(
+        preset: BacklightCalibrationPreset = .neutral,
+        redGain: Double = 1.00,
+        greenGain: Double = 1.00,
+        blueGain: Double = 1.00
+    ) {
+        self.preset = preset
+        self.redGain = Self.clamp(redGain)
+        self.greenGain = Self.clamp(greenGain)
+        self.blueGain = Self.clamp(blueGain)
+    }
+
+    public init(preset: BacklightCalibrationPreset) {
+        let g = preset.defaultGains
+        self.init(preset: preset, redGain: g.red, greenGain: g.green, blueGain: g.blue)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case preset, redGain, greenGain, blueGain
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let preset = try container.decodeIfPresent(BacklightCalibrationPreset.self, forKey: .preset) ?? .neutral
+        let defaults = preset.defaultGains
+        self.init(
+            preset: preset,
+            redGain: try container.decodeIfPresent(Double.self, forKey: .redGain) ?? defaults.red,
+            greenGain: try container.decodeIfPresent(Double.self, forKey: .greenGain) ?? defaults.green,
+            blueGain: try container.decodeIfPresent(Double.self, forKey: .blueGain) ?? defaults.blue
+        )
+    }
+
+    public var isIdentity: Bool {
+        abs(redGain - 1.0) < 0.001 && abs(greenGain - 1.0) < 0.001 && abs(blueGain - 1.0) < 0.001
+    }
+
+    public func apply(to color: RGBColor) -> RGBColor {
+        guard !isIdentity else { return color }
+        return RGBColor(
+            red: UInt8(min(255.0, max(0.0, (Double(color.red) * redGain).rounded()))),
+            green: UInt8(min(255.0, max(0.0, (Double(color.green) * greenGain).rounded()))),
+            blue: UInt8(min(255.0, max(0.0, (Double(color.blue) * blueGain).rounded())))
+        )
+    }
+
+    public func apply(to frame: LightingFrame) -> LightingFrame {
+        guard !isIdentity, let keys = frame.keys else { return frame }
+        let calibratedKeys = keys.map { apply(to: $0) }
+        return (try? LightingFrame(pixels: frame.pixels, keys: calibratedKeys)) ?? frame
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        guard value.isFinite else { return 1.0 }
+        return min(maxGain, max(minGain, value))
+    }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     public var preferredTransport: YogoTransport
     public var disturbancePolicy: LightingDisturbancePolicy
@@ -104,6 +208,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var allowKnobLongPressConfirmation: Bool
     public var knobConfirmationKeyCode: UInt16
     public var knobConfirmationModifiers: Set<ActionModifier>
+    public var backlightColorCalibration: BacklightColorCalibration
 
     private enum CodingKeys: String, CodingKey {
         case preferredTransport
@@ -118,6 +223,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case allowKnobLongPressConfirmation
         case knobConfirmationKeyCode
         case knobConfirmationModifiers
+        case backlightColorCalibration
     }
 
     public init(
@@ -132,7 +238,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         launchAtLogin: Bool = false,
         allowKnobLongPressConfirmation: Bool = false,
         knobConfirmationKeyCode: UInt16 = 36,
-        knobConfirmationModifiers: Set<ActionModifier> = []
+        knobConfirmationModifiers: Set<ActionModifier> = [],
+        backlightColorCalibration: BacklightColorCalibration = .neutral
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -146,6 +253,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.allowKnobLongPressConfirmation = allowKnobLongPressConfirmation
         self.knobConfirmationKeyCode = knobConfirmationKeyCode
         self.knobConfirmationModifiers = knobConfirmationModifiers
+        self.backlightColorCalibration = backlightColorCalibration
     }
 
     public init(from decoder: Decoder) throws {
@@ -162,6 +270,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.allowKnobLongPressConfirmation = try container.decodeIfPresent(Bool.self, forKey: .allowKnobLongPressConfirmation) ?? false
         self.knobConfirmationKeyCode = try container.decodeIfPresent(UInt16.self, forKey: .knobConfirmationKeyCode) ?? 36
         self.knobConfirmationModifiers = try container.decodeIfPresent(Set<ActionModifier>.self, forKey: .knobConfirmationModifiers) ?? []
+        self.backlightColorCalibration = try container.decodeIfPresent(BacklightColorCalibration.self, forKey: .backlightColorCalibration) ?? .neutral
     }
 }
 

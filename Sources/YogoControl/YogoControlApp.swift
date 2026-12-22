@@ -51,22 +51,41 @@ struct YogoControlApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("YOGO 75 PRO", systemImage: menuBarSymbolName) {
-            MenuBarView(coordinator: coordinator)
+        MenuBarExtra {
+            MenuBarControlCenterView(coordinator: coordinator)
+        } label: {
+            MenuBarExtraLabelView(state: menuBarIconState)
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
 
-        Window("YOGO 75 PRO 开发验证", id: "verification") {
-            VerificationWindowView(coordinator: coordinator)
-                .frame(minWidth: 680, minHeight: 540)
+        Window("YOGO 75 PRO", id: "console") {
+            MainConsoleView(coordinator: coordinator)
+                .frame(minWidth: 960, minHeight: 640)
         }
-        .defaultSize(width: 780, height: 640)
+        .defaultSize(width: 1080, height: 720)
+        .windowToolbarStyle(.unified)
     }
 
-    private var menuBarSymbolName: String {
-        if coordinator.engineStatus.hasPendingRecovery || coordinator.engineStatus.phase == .error {
-            return "exclamationmark.triangle"
+    private var menuBarIconState: MenuBarIconState {
+        if coordinator.engineStatus.phase == .error || coordinator.engineStatus.phase == .recoveryPending {
+            return .error
         }
-        return "keyboard"
+        if coordinator.aiSnapshot.hasUnacknowledgedAlert {
+            return .awaitingUser
+        }
+        if coordinator.engineStatus.phase == .active || !coordinator.aiSnapshot.visibleTasks.isEmpty {
+            return .active
+        }
+        return .idle
+    }
+}
+
+private struct MenuBarExtraLabelView: View {
+    let state: MenuBarIconState
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Image(nsImage: MenuBarTemplateIconRenderer.image(for: state, isDarkMode: colorScheme == .dark))
+            .accessibilityLabel("YOGO 75 PRO")
     }
 }

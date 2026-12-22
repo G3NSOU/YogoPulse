@@ -185,3 +185,46 @@ import YogoCore
     let minimal = try decoder.decode(YogoConfiguration.self, from: Data(minimalJSON.utf8))
     #expect(minimal.preferences == AppPreferences())
 }
+
+@Test func backlightColorCalibrationClampsAppliesOnlyToKeysAndDecodesLegacyDefaults() throws {
+    #expect(BacklightColorCalibration.neutral.isIdentity)
+    #expect(!BacklightColorCalibration.blueTranslucentSwitch.isIdentity)
+
+    // Gains clamp strictly to [0.20, 1.00].
+    let extreme = BacklightColorCalibration(preset: .custom, redGain: 5.0, greenGain: 0.01, blueGain: .nan)
+    #expect(extreme.redGain == 1.00)
+    #expect(extreme.greenGain == 0.20)
+    #expect(extreme.blueGain == 1.00)
+
+    // Calibration affects keys (`0x2E`) exclusively; pixels (`0x3C`) stay untouched.
+    let pixelColor = RGBColor(red: 255, green: 168, blue: 0)
+    let keyColor = RGBColor(red: 255, green: 178, blue: 100)
+    let frame = try LightingFrame(
+        pixels: Array(repeating: pixelColor, count: 36),
+        keys: Array(repeating: keyColor, count: 84)
+    )
+    let calibrated = BacklightColorCalibration.blueTranslucentSwitch.apply(to: frame)
+    #expect(calibrated.pixels == frame.pixels)
+    let calibratedKey = try #require(calibrated.keys?.first)
+    #expect(calibratedKey.red == 255)
+    #expect(calibratedKey.green == 80) // 178 * 0.45 = 80.1 -> 80
+    #expect(calibratedKey.blue == 85)  // 100 * 0.85 = 85
+
+    // Legacy config lacking backlightColorCalibration decodes to `.neutral`.
+    let legacyJSON = """
+    {
+      "animations": [],
+      "defaultSceneID": "default",
+      "preferences": { "preferredTransport": "wired" },
+      "scenes": [
+        { "actionRules": [], "appBundleIdentifiers": [], "id": "default", "name": "默认场景" }
+      ],
+      "triggers": [],
+      "version": 1
+    }
+    """
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let decoded = try decoder.decode(YogoConfiguration.self, from: Data(legacyJSON.utf8))
+    #expect(decoded.preferences.backlightColorCalibration == .neutral)
+}
