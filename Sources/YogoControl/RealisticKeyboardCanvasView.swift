@@ -62,6 +62,7 @@ final class KeyboardAssetStore {
     private var lightTextures: KeyboardTextureSet?
     private var darkCloseUpBezel: NSImage?
     private var lightCloseUpBezel: NSImage?
+    private var cachedYogo75Badge: NSImage?
 
     private init() {}
 
@@ -108,6 +109,16 @@ final class KeyboardAssetStore {
             lightCloseUpBezel = img
             darkCloseUpBezel = nil
         }
+        return img
+    }
+
+    func yogo75Badge() -> NSImage? {
+        if let cachedYogo75Badge { return cachedYogo75Badge }
+        guard let dir = Self.assetsDirectoryURL() else { return nil }
+        guard let img = NSImage(contentsOf: dir.appendingPathComponent("yogo75-badge.png")) else {
+            return nil
+        }
+        cachedYogo75Badge = img
         return img
     }
 

@@ -110,9 +110,10 @@ struct YogoKeyboardCanvasView: View {
     nonisolated static var aspectRatio: CGFloat { CGFloat(totalWidthUnits / totalHeightUnits) }
 
     var body: some View {
+        let badgeImage = KeyboardAssetStore.shared.yogo75Badge()
         VStack(spacing: 8) {
             Canvas(rendersAsynchronously: false) { context, size in
-                draw(in: &context, size: size)
+                draw(in: &context, size: size, badgeImage: badgeImage)
             }
             .aspectRatio(Self.aspectRatio, contentMode: .fit)
             .frame(maxWidth: maxBoardWidth)
@@ -299,7 +300,7 @@ struct YogoKeyboardCanvasView: View {
         selectedControl == control || highlightedControl == control
     }
 
-    private func draw(in ctx: inout GraphicsContext, size: CGSize) {
+    private func draw(in ctx: inout GraphicsContext, size: CGSize, badgeImage: NSImage?) {
         let m = Metrics(size: size)
         let u = m.unit
 
@@ -368,7 +369,7 @@ struct YogoKeyboardCanvasView: View {
         drawKnob(in: &ctx, metrics: m)
         drawSideKey(.sideUpper, frame: YogoKeyLayout.sideUpperKeyFrame, in: &ctx, metrics: m)
         drawSideKey(.sideLower, frame: YogoKeyLayout.sideLowerKeyFrame, in: &ctx, metrics: m)
-        drawBranding(in: &ctx, metrics: m)
+        drawBranding(in: &ctx, metrics: m, badgeImage: badgeImage)
     }
 
     private func drawScreen(in ctx: inout GraphicsContext, metrics m: Metrics) {
@@ -529,189 +530,24 @@ struct YogoKeyboardCanvasView: View {
         }
     }
 
-    // MARK: - V3 Right-Column Engraving & Bottom-Right YOGO 75 Vector Stencil Logo
+    // MARK: - V3 Bottom-Right YOGO 75 Badge (Single Unified Image — Scales Strictly With Board)
 
-    private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics) {
-        let u = m.unit
-        guard u >= 12 else { return }
+    /// Exact V3 physical badge footprint (18.80 mm × 7.05 mm at 18.95 mm/u ≈ 0.992u × 0.372u,
+    /// exact 512:192 aspect ratio, centered on the right column midX = 17.05 and aligned with row 5 bottom).
+    private static let yogo75BadgeFrame = YogoKeyLayout.PhysicalFrame(
+        x: 16.554,
+        y: 5.62,
+        width: 0.992,
+        height: 0.372
+    )
 
-        // 1) Vertical credit running strictly alongside the left edge of M1/M2 (x = 16.46, y = 3.46...5.18).
-        let creditX = m.origin.x + 16.46 * u
-        let creditMidY = m.origin.y + (3.46 + 5.18) * 0.5 * u
-        let creditSize = max(3.6, u * 0.082)
-        let creditText = ctx.resolve(
-            Text("YOGO  |  DESIGNED BY ATK GEAR")
-                .font(.system(size: creditSize, weight: .regular, design: .default))
-                .tracking(max(0.12, u * 0.008))
-                .foregroundStyle(Color.white.opacity(0.32))
-        )
+    private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics, badgeImage: NSImage?) {
+        guard let badgeImage else { return }
+        let badgeRect = m.rect(Self.yogo75BadgeFrame)
         ctx.drawLayer { layerCtx in
-            layerCtx.translateBy(x: creditX, y: creditMidY)
-            layerCtx.rotate(by: .degrees(90))
-            layerCtx.draw(creditText, at: .zero, anchor: .center)
+            layerCtx.opacity = 0.52
+            layerCtx.draw(Image(nsImage: badgeImage), in: badgeRect)
         }
-
-        // 2) Bottom-right YOGO 75 vector stencil logo + "75% MECHANICAL / SWITCH KEYBOARD".
-        let centerX = m.origin.x + 17.05 * u
-        let logoTop = m.origin.y + 5.47 * u
-        let totalW = 1.50 * u
-        let logoLeft = centerX - totalW / 2
-        let row1H = 0.240 * u
-        let strokeW = max(0.80, u * 0.036)
-        let wordmarkInk = Color.white.opacity(0.56)
-
-        drawYogo75StencilWordmark(
-            in: &ctx,
-            origin: CGPoint(x: logoLeft, y: logoTop),
-            width: totalW,
-            height: row1H,
-            lineWidth: strokeW,
-            color: wordmarkInk
-        )
-
-        // Sub-caption row ("75%" + stacked "MECHANICAL / SWITCH KEYBOARD") spanning the same width.
-        let subTop = m.origin.y + 5.79 * u
-        let subH = 0.240 * u
-        let subMidY = subTop + subH * 0.5
-        let subInk = Color.white.opacity(0.42)
-
-        let pctText = ctx.resolve(
-            Text("75%")
-                .font(.system(size: max(5.8, u * 0.245), weight: .light, design: .rounded))
-                .foregroundStyle(subInk)
-        )
-        ctx.draw(pctText, at: CGPoint(x: logoLeft, y: subMidY), anchor: .leading)
-
-        let specSize = max(3.4, u * 0.088)
-        let lineOffset = specSize * 0.62
-        let mechLine = ctx.resolve(
-            Text("MECHANICAL")
-                .font(.system(size: specSize, weight: .regular, design: .default))
-                .tracking(max(0.12, u * 0.008))
-                .foregroundStyle(subInk)
-        )
-        let switchLine = ctx.resolve(
-            Text("SWITCH KEYBOARD")
-                .font(.system(size: specSize, weight: .regular, design: .default))
-                .tracking(max(0.08, u * 0.005))
-                .foregroundStyle(subInk)
-        )
-        let specX = logoLeft + totalW * 0.365
-        ctx.draw(mechLine, at: CGPoint(x: specX, y: subMidY - lineOffset), anchor: .leading)
-        ctx.draw(switchLine, at: CGPoint(x: specX, y: subMidY + lineOffset), anchor: .leading)
-    }
-
-    private func drawYogo75StencilWordmark(
-        in ctx: inout GraphicsContext,
-        origin: CGPoint,
-        width: CGFloat,
-        height: CGFloat,
-        lineWidth: CGFloat,
-        color: Color
-    ) {
-        // Horizontal layout units summing to 6.70 total normalized units across `width`.
-        // Y(0.95) + gap(0.20) + O(0.95) + gap(0.20) + G(0.95) + gap(0.20) + O(0.95) + sp(0.58) + 7(0.76) + gap(0.16) + 5(0.80) = 6.70
-        let unitW = width / 6.70
-        let h = height
-        let ox = origin.x
-        let oy = origin.y
-
-        func pt(_ gx: CGFloat, _ gy: CGFloat, xOffset: CGFloat) -> CGPoint {
-            CGPoint(x: ox + xOffset + gx * unitW, y: oy + gy * h)
-        }
-
-        var path = Path()
-
-        // --- Y (rounded geometric split-stencil lowercase 'y') ---
-        do {
-            let x = 0.0 * unitW
-            let r = 0.24
-            // Left hook: (0, 0) -> down -> rounded corner -> across mid-line y=0.52 stopping at gap x=0.76
-            path.move(to: pt(0.03, 0.02, xOffset: x))
-            path.addLine(to: pt(0.03, 0.52 - r, xOffset: x))
-            path.addQuadCurve(to: pt(0.03 + r, 0.52, xOffset: x), control: pt(0.03, 0.52, xOffset: x))
-            path.addLine(to: pt(0.72, 0.52, xOffset: x))
-
-            // Right stem + bottom tail: (0.94, 0.02) -> down -> rounded bottom-right -> left to (0.04, 0.98)
-            path.move(to: pt(0.94, 0.02, xOffset: x))
-            path.addLine(to: pt(0.94, 0.98 - r * 1.1, xOffset: x))
-            path.addQuadCurve(to: pt(0.94 - r * 1.1, 0.98, xOffset: x), control: pt(0.94, 0.98, xOffset: x))
-            path.addLine(to: pt(0.08, 0.98, xOffset: x))
-        }
-
-        // --- O (split vertically into left '(' and right ')' halves at x=0.475) ---
-        func appendSplitO(at xUnits: CGFloat) {
-            let x = xUnits * unitW
-            let r = 0.28
-            // Left half
-            path.move(to: pt(0.38, 0.02, xOffset: x))
-            path.addLine(to: pt(0.02 + r, 0.02, xOffset: x))
-            path.addQuadCurve(to: pt(0.02, 0.02 + r, xOffset: x), control: pt(0.02, 0.02, xOffset: x))
-            path.addLine(to: pt(0.02, 0.98 - r, xOffset: x))
-            path.addQuadCurve(to: pt(0.02 + r, 0.98, xOffset: x), control: pt(0.02, 0.98, xOffset: x))
-            path.addLine(to: pt(0.38, 0.98, xOffset: x))
-
-            // Right half
-            path.move(to: pt(0.57, 0.02, xOffset: x))
-            path.addLine(to: pt(0.93 - r, 0.02, xOffset: x))
-            path.addQuadCurve(to: pt(0.93, 0.02 + r, xOffset: x), control: pt(0.93, 0.02, xOffset: x))
-            path.addLine(to: pt(0.93, 0.98 - r, xOffset: x))
-            path.addQuadCurve(to: pt(0.93 - r, 0.98, xOffset: x), control: pt(0.93, 0.98, xOffset: x))
-            path.addLine(to: pt(0.57, 0.98, xOffset: x))
-        }
-        appendSplitO(at: 1.15)
-
-        // --- G (split top cap + lower-right inward crossbar) ---
-        do {
-            let x = 2.30 * unitW
-            let r = 0.28
-            // Left/bottom/inner-bar body
-            path.move(to: pt(0.38, 0.02, xOffset: x))
-            path.addLine(to: pt(0.02 + r, 0.02, xOffset: x))
-            path.addQuadCurve(to: pt(0.02, 0.02 + r, xOffset: x), control: pt(0.02, 0.02, xOffset: x))
-            path.addLine(to: pt(0.02, 0.98 - r, xOffset: x))
-            path.addQuadCurve(to: pt(0.02 + r, 0.98, xOffset: x), control: pt(0.02, 0.98, xOffset: x))
-            path.addLine(to: pt(0.93 - r, 0.98, xOffset: x))
-            path.addQuadCurve(to: pt(0.93, 0.98 - r, xOffset: x), control: pt(0.93, 0.98, xOffset: x))
-            path.addLine(to: pt(0.93, 0.50, xOffset: x))
-            path.addLine(to: pt(0.49, 0.50, xOffset: x))
-
-            // Separate upper-right cap segment
-            path.move(to: pt(0.57, 0.02, xOffset: x))
-            path.addLine(to: pt(0.93 - r, 0.02, xOffset: x))
-            path.addQuadCurve(to: pt(0.93, 0.02 + r, xOffset: x), control: pt(0.93, 0.02, xOffset: x))
-            path.addLine(to: pt(0.93, 0.30, xOffset: x))
-        }
-
-        appendSplitO(at: 3.45)
-
-        // --- 7 (clean geometric angled numeral) ---
-        do {
-            let x = 4.98 * unitW
-            path.move(to: pt(0.02, 0.02, xOffset: x))
-            path.addLine(to: pt(0.74, 0.02, xOffset: x))
-            path.addLine(to: pt(0.24, 0.98, xOffset: x))
-        }
-
-        // --- 5 (clean geometric rounded numeral) ---
-        do {
-            let x = 5.90 * unitW
-            let r = 0.25
-            path.move(to: pt(0.76, 0.02, xOffset: x))
-            path.addLine(to: pt(0.06, 0.02, xOffset: x))
-            path.addLine(to: pt(0.06, 0.44, xOffset: x))
-            path.addLine(to: pt(0.53, 0.44, xOffset: x))
-            path.addQuadCurve(to: pt(0.78, 0.44 + r, xOffset: x), control: pt(0.78, 0.44, xOffset: x))
-            path.addLine(to: pt(0.78, 0.98 - r, xOffset: x))
-            path.addQuadCurve(to: pt(0.53, 0.98, xOffset: x), control: pt(0.78, 0.98, xOffset: x))
-            path.addLine(to: pt(0.04, 0.98, xOffset: x))
-        }
-
-        ctx.stroke(
-            path,
-            with: .color(color),
-            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-        )
     }
 
     private static func v3Legend(for label: String) -> String {

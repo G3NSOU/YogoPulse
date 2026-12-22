@@ -418,9 +418,83 @@ def export_closeup_bezel(out_dir):
     return glass_rect, cavity_rect
 
 
+BADGE_RES_X = 512
+BADGE_RES_Y = 192
+
+
+def export_yogo75_badge(out_dir):
+    """Render a crisp pure-white-on-transparent PNG of the bottom-right V3 logo
+    union ({YOGO 75, Line 1, Line 2}) using a top-down orthographic camera.
+    Read-only with respect to the source .blend file.
+    """
+    bpy.ops.wm.open_mainfile(filepath=SOURCE_BLEND)
+    scene = bpy.context.scene
+    setup_cycles(scene, samples=32)
+    scene.render.resolution_x = BADGE_RES_X
+    scene.render.resolution_y = BADGE_RES_Y
+    scene.render.use_border = False
+    scene.render.use_crop_to_border = False
+    scene.render.film_transparent = True
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+
+    badge_names = ["YOGO 75", "Line 1", "Line 2"]
+    badge_objs = [bpy.data.objects[name] for name in badge_names if name in bpy.data.objects]
+    if len(badge_objs) != len(badge_names):
+        missing = [name for name in badge_names if name not in bpy.data.objects]
+        raise RuntimeError(f"Missing badge objects in blend: {missing}")
+
+    boxes = [world_bbox(o) for o in badge_objs]
+    min_x = min(b[0] for b in boxes)
+    max_x = max(b[1] for b in boxes)
+    min_y = min(b[2] for b in boxes)
+    max_y = max(b[3] for b in boxes)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+    span_x = max_x - min_x
+    span_y = max_y - min_y
+    ortho_scale = max(span_x + 0.36, (span_y + 0.21) * (BADGE_RES_X / BADGE_RES_Y))
+
+    cam_data = bpy.data.cameras.new("BadgeOrthoCam")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = ortho_scale
+    cam_data.clip_start = 1.0
+    cam_data.clip_end = 1000.0
+    cam_obj = bpy.data.objects.new("BadgeOrthoCam", cam_data)
+    cam_obj.location = (cx, cy, 400.0)
+    cam_obj.rotation_euler = (0.0, 0.0, 0.0)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    white_mat = bpy.data.materials.new("Yogo75BadgePureWhite")
+    white_mat.use_nodes = True
+    nt = white_mat.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit_node = nt.nodes.new("ShaderNodeEmission")
+    emit_node.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    emit_node.inputs["Strength"].default_value = 1.0
+    nt.links.new(emit_node.outputs["Emission"], out_node.inputs["Surface"])
+
+    for obj in badge_objs:
+        obj.data.materials.clear()
+        obj.data.materials.append(white_mat)
+
+    set_render_visibility(set(badge_names))
+    out_path = os.path.join(out_dir, "yogo75-badge.png")
+    render_to(scene, out_path)
+    print(f"BADGE_BBOX_X={min_x:.3f}..{max_x:.3f} Y={min_y:.3f}..{max_y:.3f} ORTHO={ortho_scale:.3f}")
+
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     manifest_path = os.path.join(OUT_DIR, "layout-manifest.json")
+
+    if "--badge-only" in sys.argv:
+        export_yogo75_badge(OUT_DIR)
+        print("BADGE_ONLY_EXPORTED")
+        return
 
     if "--closeup-only" in sys.argv:
         glass_rect, cavity_rect = export_closeup_bezel(OUT_DIR)
@@ -475,6 +549,7 @@ def main():
 
     # Fixed orthographic close-up CNC bezel + 4 bolts PNGs (dark & light)
     glass_rect, cavity_rect = export_closeup_bezel(OUT_DIR)
+    export_yogo75_badge(OUT_DIR)
     manifest["closeUpGlassRect"] = glass_rect
     manifest["closeUpCavityRect"] = cavity_rect
     with open(manifest_path, "w", encoding="utf-8") as f:
