@@ -9,20 +9,18 @@ struct MainConsoleView: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(spacing: 0) {
-                List(ConsoleSection.allCases, selection: $coordinator.selectedSection) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .font(.system(size: 13, weight: .medium))
-                        .padding(.vertical, 3)
-                        .tag(section)
-                }
-                .listStyle(.sidebar)
-
-                Divider()
-                    .opacity(0.35)
-
+            List(ConsoleSection.allCases, selection: $coordinator.selectedSection) { section in
+                Label(section.title, systemImage: section.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.vertical, 3)
+                    .tag(section)
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 sidebarFooter
-                    .padding(12)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
             }
             .navigationSplitViewColumnWidth(min: 186, ideal: 204, max: 232)
         } detail: {

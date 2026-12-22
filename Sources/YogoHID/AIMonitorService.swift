@@ -5,15 +5,21 @@ public struct AIMonitorPreferences: Equatable, Sendable {
     public var enableAIMonitoring: Bool
     public var enableMultiTaskDashboard: Bool
     public var disturbancePolicy: LightingDisturbancePolicy
+    public var aiLightingStyle: AILightingStyleConfig
+    public var customAnimations: [UUID: LightingAnimation]
 
     public init(
         enableAIMonitoring: Bool = true,
         enableMultiTaskDashboard: Bool = true,
-        disturbancePolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight
+        disturbancePolicy: LightingDisturbancePolicy = .dotMatrixWithUrgentBacklight,
+        aiLightingStyle: AILightingStyleConfig = .default,
+        customAnimations: [UUID: LightingAnimation] = [:]
     ) {
         self.enableAIMonitoring = enableAIMonitoring
         self.enableMultiTaskDashboard = enableMultiTaskDashboard
         self.disturbancePolicy = disturbancePolicy
+        self.aiLightingStyle = aiLightingStyle
+        self.customAnimations = customAnimations
     }
 }
 
@@ -35,19 +41,25 @@ public struct DashboardVisualSignature: Equatable, Sendable {
     public let rows: [TaskRow]
     public let focusedTaskID: AITaskID?
     public let urgentAlertState: AITaskState?
+    public let style: AILightingStyleConfig
+    public let customAnimationRevision: Int
 
     public init(
         enableAIMonitoring: Bool,
         enableMultiTaskDashboard: Bool,
         rows: [TaskRow],
         focusedTaskID: AITaskID?,
-        urgentAlertState: AITaskState?
+        urgentAlertState: AITaskState?,
+        style: AILightingStyleConfig = .default,
+        customAnimationRevision: Int = 0
     ) {
         self.enableAIMonitoring = enableAIMonitoring
         self.enableMultiTaskDashboard = enableMultiTaskDashboard
         self.rows = rows
         self.focusedTaskID = focusedTaskID
         self.urgentAlertState = urgentAlertState
+        self.style = style
+        self.customAnimationRevision = customAnimationRevision
     }
 }
 
@@ -116,9 +128,17 @@ public actor AIMonitorService {
     private let sleepClock: @Sendable (TimeInterval) async throws -> Void
     private let diagnosticsLog: YogoDiagnosticsLog
 
+    private struct PendingApprovalEscalation: Equatable, Sendable {
+        let task: AITaskID
+        let triggerEventID: String
+        let escalateAt: Date
+    }
+
     private var aggregator: AITaskAggregator
     private var preferences: AIMonitorPreferences
+    private var customAnimationRevision = 0
     private var acknowledgedEventIDs: [AITaskID: String] = [:]
+    private var pendingApprovalEscalations: [AITaskID: PendingApprovalEscalation] = [:]
     private var syntheticTaskIDs: Set<AITaskID> = []
     private var focusedTaskID: AITaskID?
 
@@ -221,8 +241,11 @@ public actor AIMonitorService {
     public func updatePreferences(
         enableAIMonitoring: Bool? = nil,
         enableMultiTaskDashboard: Bool? = nil,
-        disturbancePolicy: LightingDisturbancePolicy? = nil
+        disturbancePolicy: LightingDisturbancePolicy? = nil,
+        aiLightingStyle: AILightingStyleConfig? = nil,
+        customAnimations: [UUID: LightingAnimation]? = nil
     ) async -> AIMonitorSnapshot {
+        var styleChanged = false
         if let enableAIMonitoring {
             preferences.enableAIMonitoring = enableAIMonitoring
         }
@@ -233,7 +256,16 @@ public actor AIMonitorService {
             preferences.disturbancePolicy = disturbancePolicy
             await lightingEngine.setPolicy(disturbancePolicy)
         }
-        return await reconcileStateAndLighting(at: nowProvider(), forceRefresh: false)
+        if let aiLightingStyle, preferences.aiLightingStyle != aiLightingStyle {
+            preferences.aiLightingStyle = aiLightingStyle
+            styleChanged = true
+        }
+        if let customAnimations, preferences.customAnimations != customAnimations {
+            preferences.customAnimations = customAnimations
+            customAnimationRevision &+= 1
+            styleChanged = true
+        }
+        return await reconcileStateAndLighting(at: nowProvider(), forceRefresh: styleChanged)
     }
 
     public func snapshot() -> AIMonitorSnapshot {
@@ -354,6 +386,7 @@ public actor AIMonitorService {
         for taskID in targets {
             aggregator.removeTask(taskID)
             acknowledgedEventIDs.removeValue(forKey: taskID)
+            pendingApprovalEscalations.removeValue(forKey: taskID)
             if focusedTaskID == taskID {
                 focusedTaskID = nil
             }
@@ -390,8 +423,14 @@ public actor AIMonitorService {
     }
 
     private func currentPollInterval() -> TimeInterval {
-        let visible = aggregator.visibleTasks(now: nowProvider())
-        return visible.isEmpty ? idlePollInterval : activePollInterval
+        let now = nowProvider()
+        let visible = aggregator.visibleTasks(now: now)
+        let baseInterval = visible.isEmpty ? idlePollInterval : activePollInterval
+        if let earliestEscalation = pendingApprovalEscalations.values.map(\.escalateAt).min() {
+            let remaining = earliestEscalation.timeIntervalSince(now)
+            return min(baseInterval, max(0.05, remaining))
+        }
+        return baseInterval
     }
 
     private func pollIfStarted() async -> Bool {
@@ -404,7 +443,8 @@ public actor AIMonitorService {
 
     private func ingestEventWithCorrelation(_ rawEvent: AIEvent, now: Date) {
         guard rawEvent.task.source == .codex else {
-            aggregator.ingest(rawEvent, now: now)
+            let accepted = aggregator.ingest(rawEvent, now: now)
+            updatePendingApprovalEscalation(for: rawEvent, accepted: accepted)
             return
         }
 
@@ -553,15 +593,65 @@ public actor AIMonitorService {
         return false
     }
 
+    private func updatePendingApprovalEscalation(for event: AIEvent, accepted: Bool) {
+        guard accepted else { return }
+        if event.state == .working,
+           let delay = event.awaitingApprovalAfter,
+           delay > 0,
+           delay.isFinite {
+            pendingApprovalEscalations[event.task] = PendingApprovalEscalation(
+                task: event.task,
+                triggerEventID: event.id,
+                escalateAt: event.occurredAt.addingTimeInterval(delay)
+            )
+        } else {
+            pendingApprovalEscalations.removeValue(forKey: event.task)
+        }
+    }
+
+    private func promotePendingApprovalEscalations(at now: Date) {
+        guard !pendingApprovalEscalations.isEmpty else { return }
+        let visibleByTask = Dictionary(
+            uniqueKeysWithValues: aggregator.visibleTasks(now: now).map { ($0.task, $0) }
+        )
+        let startupCutoff = startedAt?.addingTimeInterval(-30) ?? .distantPast
+
+        for (taskID, pending) in pendingApprovalEscalations {
+            guard let current = visibleByTask[taskID],
+                  current.id == pending.triggerEventID,
+                  current.state == .working else {
+                pendingApprovalEscalations.removeValue(forKey: taskID)
+                continue
+            }
+            guard now >= pending.escalateAt else { continue }
+            pendingApprovalEscalations.removeValue(forKey: taskID)
+
+            // Guard against ancient pre-launch historical NDJSON entries triggering stale alerts on startup.
+            let isSynthetic = taskID.identifier.hasPrefix("sim-")
+            guard isSynthetic || pending.escalateAt >= startupCutoff else { continue }
+
+            let escalated = AIEvent(
+                id: "\(pending.triggerEventID)#approval-timeout",
+                task: taskID,
+                state: .awaitingUser,
+                occurredAt: pending.escalateAt,
+                title: current.title
+            )
+            _ = aggregator.ingest(escalated, now: now)
+        }
+    }
+
     // MARK: - State Reconciliation & LightingEngine Sync
 
     private func reconcileStateAndLighting(at now: Date, forceRefresh: Bool) async -> AIMonitorSnapshot {
         aggregator.prune(now: now)
+        promotePendingApprovalEscalations(at: now)
         let visible = aggregator.visibleTasks(now: now)
 
         // Prune stale acknowledgements and expired session turn references.
         let visibleTaskSet = Set(visible.map(\.task))
         acknowledgedEventIDs = acknowledgedEventIDs.filter { visibleTaskSet.contains($0.key) }
+        pendingApprovalEscalations = pendingApprovalEscalations.filter { visibleTaskSet.contains($0.key) }
         activeCodexTurnBySession = activeCodexTurnBySession.filter { visibleTaskSet.contains($0.value) }
         recentTerminalCodexTurnBySession = recentTerminalCodexTurnBySession.filter { visibleTaskSet.contains($0.value) }
 
@@ -578,13 +668,16 @@ public actor AIMonitorService {
     }
 
     private func syncLightingLayers(visible: [AIEvent], at now: Date, forceRefresh: Bool) async {
+        let style = preferences.aiLightingStyle
         guard preferences.enableAIMonitoring, !visible.isEmpty else {
             let idleSignature = DashboardVisualSignature(
                 enableAIMonitoring: preferences.enableAIMonitoring,
                 enableMultiTaskDashboard: preferences.enableMultiTaskDashboard,
                 rows: [],
                 focusedTaskID: nil,
-                urgentAlertState: nil
+                urgentAlertState: nil,
+                style: style,
+                customAnimationRevision: customAnimationRevision
             )
             if forceRefresh || lastVisualSignature != idleSignature || !activeManagedLayerIDs.isEmpty {
                 await removeAllManagedLayers()
@@ -615,7 +708,9 @@ public actor AIMonitorService {
             enableMultiTaskDashboard: preferences.enableMultiTaskDashboard,
             rows: rows,
             focusedTaskID: focusedTaskID,
-            urgentAlertState: urgentAlertState
+            urgentAlertState: urgentAlertState,
+            style: style,
+            customAnimationRevision: customAnimationRevision
         )
 
         var shouldTriggerCompletionRipple = false
@@ -633,19 +728,30 @@ public actor AIMonitorService {
             triggeredCompletionEventIDs = triggeredCompletionEventIDs.intersection(visibleIDs)
         }
 
-        if shouldTriggerCompletionRipple && urgentAlertState == nil,
-           let ripple = try? AIMultiTaskMatrixRenderer.completionBacklightAnimation(style: .rightToLeftRipple) {
-            activeManagedLayerIDs.insert(Self.completionRippleLayerID)
-            await lightingEngine.upsertLayer(
-                EngineLayerSpec(
-                    id: Self.completionRippleLayerID,
-                    priority: .aiCompletion,
-                    content: .animation(ripple, framesPerSecond: 30.0),
-                    expiresAt: now.addingTimeInterval(ripple.duration + 0.05),
-                    startedAt: now
-                ),
-                forceRefresh: true
-            )
+        if shouldTriggerCompletionRipple && urgentAlertState == nil {
+            let customCompletion = style.customCompletionAnimationID.flatMap { preferences.customAnimations[$0] }
+            let completionAnim: LightingAnimation?
+            if let customCompletion {
+                completionAnim = customCompletion
+            } else {
+                completionAnim = try? AIMultiTaskMatrixRenderer.completionBacklightAnimation(config: style)
+            }
+            if let completionAnim {
+                let effectiveDuration = completionAnim.loops ? min(completionAnim.duration, 4.0) : completionAnim.duration
+                activeManagedLayerIDs.insert(Self.completionRippleLayerID)
+                await lightingEngine.upsertLayer(
+                    EngineLayerSpec(
+                        id: Self.completionRippleLayerID,
+                        priority: .aiCompletion,
+                        content: completionAnim.keyframes.count == 1
+                            ? .staticFrame(completionAnim.keyframes[0].frame)
+                            : .animation(completionAnim, framesPerSecond: 30.0),
+                        expiresAt: now.addingTimeInterval(effectiveDuration + 0.05),
+                        startedAt: now
+                    ),
+                    forceRefresh: true
+                )
+            }
         }
 
         guard forceRefresh || signature != lastVisualSignature else {
@@ -667,35 +773,51 @@ public actor AIMonitorService {
                 dashboardPriority = .widget
             }
 
-            let isAnimated = AIMultiTaskMatrixRenderer.requiresAnimation(
-                tasks: visible,
-                focusedTaskID: focusedTaskID,
-                acknowledgedEventIDs: acknowledgedEventIDs
-            )
+            let customWorkingAnim: LightingAnimation? = (
+                urgentAlertState == nil
+                && visible.contains(where: { $0.state == .working })
+            ) ? style.customWorkingAnimationID.flatMap { preferences.customAnimations[$0] } : nil
 
             let dashboardContent: LightingContent?
-            if isAnimated {
-                if let anim = try? AIMultiTaskMatrixRenderer.animation(
-                    tasks: visible,
-                    focusedTaskID: focusedTaskID,
-                    acknowledgedEventIDs: acknowledgedEventIDs
-                ) {
-                    dashboardStartedAt = dashboardStartedAt ?? now
-                    dashboardContent = .animation(anim, framesPerSecond: AIMultiTaskMatrixRenderer.defaultAnimationFPS)
+            if let customWorkingAnim {
+                dashboardStartedAt = dashboardStartedAt ?? now
+                if customWorkingAnim.keyframes.count == 1 {
+                    dashboardContent = .staticFrame(customWorkingAnim.keyframes[0].frame)
                 } else {
-                    dashboardContent = nil
+                    dashboardContent = .animation(customWorkingAnim, framesPerSecond: 20.0)
                 }
             } else {
-                dashboardStartedAt = nil
-                if let staticFrame = AIMultiTaskMatrixRenderer.frame(
+                let isAnimated = AIMultiTaskMatrixRenderer.requiresAnimation(
                     tasks: visible,
                     focusedTaskID: focusedTaskID,
                     acknowledgedEventIDs: acknowledgedEventIDs,
-                    phase: 0
-                ) {
-                    dashboardContent = .staticFrame(staticFrame)
+                    style: style
+                )
+                if isAnimated {
+                    if let anim = try? AIMultiTaskMatrixRenderer.animation(
+                        tasks: visible,
+                        focusedTaskID: focusedTaskID,
+                        acknowledgedEventIDs: acknowledgedEventIDs,
+                        style: style
+                    ) {
+                        dashboardStartedAt = dashboardStartedAt ?? now
+                        dashboardContent = .animation(anim, framesPerSecond: AIMultiTaskMatrixRenderer.defaultAnimationFPS)
+                    } else {
+                        dashboardContent = nil
+                    }
                 } else {
-                    dashboardContent = nil
+                    dashboardStartedAt = nil
+                    if let staticFrame = AIMultiTaskMatrixRenderer.frame(
+                        tasks: visible,
+                        focusedTaskID: focusedTaskID,
+                        acknowledgedEventIDs: acknowledgedEventIDs,
+                        phase: 0,
+                        style: style
+                    ) {
+                        dashboardContent = .staticFrame(staticFrame)
+                    } else {
+                        dashboardContent = nil
+                    }
                 }
             }
 
@@ -715,25 +837,38 @@ public actor AIMonitorService {
                 dashboardStartedAt = nil
             }
 
-            if let alertState = urgentAlertState,
-               let alertAnim = try? AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: alertState) {
-                let needsAlertUpsert = forceRefresh
-                    || activeUrgentAlertState != alertState
-                    || !activeManagedLayerIDs.contains(Self.urgentAlertLayerID)
-                if needsAlertUpsert {
-                    let startedAt = (activeUrgentAlertState == alertState ? urgentAlertStartedAt : nil) ?? now
-                    urgentAlertStartedAt = startedAt
-                    activeUrgentAlertState = alertState
-                    activeManagedLayerIDs.insert(Self.urgentAlertLayerID)
-                    await lightingEngine.upsertLayer(
-                        EngineLayerSpec(
-                            id: Self.urgentAlertLayerID,
-                            priority: .urgentAlert,
-                            content: .animation(alertAnim, framesPerSecond: 30.0),
-                            startedAt: startedAt
-                        ),
-                        forceRefresh: forceRefresh
-                    )
+            if let alertState = urgentAlertState {
+                let customAlertAnim: LightingAnimation? = switch alertState {
+                case .awaitingUser:
+                    style.customAwaitingAnimationID.flatMap { preferences.customAnimations[$0] }
+                case .failed:
+                    style.customFailedAnimationID.flatMap { preferences.customAnimations[$0] }
+                default:
+                    nil
+                }
+                let resolvedAlertAnim = customAlertAnim ?? (try? AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: alertState, style: style))
+                if let alertAnim = resolvedAlertAnim {
+                    let needsAlertUpsert = forceRefresh
+                        || activeUrgentAlertState != alertState
+                        || !activeManagedLayerIDs.contains(Self.urgentAlertLayerID)
+                    if needsAlertUpsert {
+                        let startedAt = (activeUrgentAlertState == alertState ? urgentAlertStartedAt : nil) ?? now
+                        urgentAlertStartedAt = startedAt
+                        activeUrgentAlertState = alertState
+                        activeManagedLayerIDs.insert(Self.urgentAlertLayerID)
+                        let alertContent: LightingContent = alertAnim.keyframes.count == 1
+                            ? .staticFrame(alertAnim.keyframes[0].frame)
+                            : .animation(alertAnim, framesPerSecond: 30.0)
+                        await lightingEngine.upsertLayer(
+                            EngineLayerSpec(
+                                id: Self.urgentAlertLayerID,
+                                priority: .urgentAlert,
+                                content: alertContent,
+                                startedAt: startedAt
+                            ),
+                            forceRefresh: forceRefresh
+                        )
+                    }
                 }
             } else {
                 await removeLayerIfManaged(Self.urgentAlertLayerID)
@@ -837,7 +972,8 @@ public actor AIMonitorService {
             tasks: visible,
             focusedTaskID: effectiveFocusedID,
             acknowledgedEventIDs: acknowledgedEventIDs,
-            phase: 0
+            phase: 0,
+            style: preferences.aiLightingStyle
         )
         return AIMonitorSnapshot(
             enableAIMonitoring: preferences.enableAIMonitoring,

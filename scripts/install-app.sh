@@ -60,12 +60,23 @@ scripts/build-app.sh "$configuration"
 rm -rf "$destination"
 ditto build/YogoControl.app "$destination"
 
-# Force macOS LaunchServices & Finder/Dock icon caches to pick up the updated AppIcon.icns.
-touch "$destination" "$destination/Contents/Info.plist"
-if [[ -f "$destination/Contents/Resources/AppIcon.icns" ]]; then
-  touch "$destination/Contents/Resources/AppIcon.icns"
+# Unregister the intermediate build/YogoControl.app from LaunchServices so macOS
+# Privacy Center / System Settings always resolves the canonical /Applications bundle.
+lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$lsregister" ]]; then
+  "$lsregister" -u "$PWD/build/YogoControl.app" >/dev/null 2>&1 || true
 fi
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination" >/dev/null 2>&1 || true
+
+# Force macOS LaunchServices & Finder/Dock/Privacy icon caches to pick up Assets.car & AppIcon.icns.
+touch "$destination" "$destination/Contents/Info.plist"
+for icon_file in "$destination/Contents/Resources/Assets.car" "$destination/Contents/Resources/AppIcon.icns"; do
+  if [[ -f "$icon_file" ]]; then
+    touch "$icon_file"
+  fi
+done
+if [[ -x "$lsregister" ]]; then
+  "$lsregister" -f "$destination" >/dev/null 2>&1 || true
+fi
 
 codesign --verify --strict "$destination"
 codesign --verify --strict "$destination/Contents/MacOS/yogoctl"

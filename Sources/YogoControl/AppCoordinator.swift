@@ -73,6 +73,7 @@ public final class AppCoordinator {
     public private(set) var selectedTransport: YogoTransport
     public private(set) var disturbancePolicy: LightingDisturbancePolicy
     public private(set) var backlightColorCalibration: BacklightColorCalibration
+    public private(set) var aiLightingStyle: AILightingStyleConfig
     public private(set) var launchAtLogin: Bool
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
@@ -178,6 +179,7 @@ public final class AppCoordinator {
         self.selectedTransport = defaultConfig.preferences.preferredTransport
         self.disturbancePolicy = defaultConfig.preferences.disturbancePolicy
         self.backlightColorCalibration = defaultConfig.preferences.backlightColorCalibration
+        self.aiLightingStyle = defaultConfig.preferences.aiLightingStyle
         self.launchAtLogin = defaultConfig.preferences.launchAtLogin
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
@@ -258,6 +260,7 @@ public final class AppCoordinator {
         selectedTransport = configuration.preferences.preferredTransport
         disturbancePolicy = configuration.preferences.disturbancePolicy
         backlightColorCalibration = configuration.preferences.backlightColorCalibration
+        aiLightingStyle = configuration.preferences.aiLightingStyle
         launchAtLogin = configuration.preferences.launchAtLogin
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
@@ -300,7 +303,9 @@ public final class AppCoordinator {
             initialPreferences: AIMonitorPreferences(
                 enableAIMonitoring: enableAIMonitoring,
                 enableMultiTaskDashboard: enableMultiTaskDashboard,
-                disturbancePolicy: disturbancePolicy
+                disturbancePolicy: disturbancePolicy,
+                aiLightingStyle: aiLightingStyle,
+                customAnimations: customAnimationLookup()
             ),
             diagnosticsLog: diagnosticsLog
         )
@@ -890,6 +895,46 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
+    public func setAILightingStyle(_ style: AILightingStyleConfig) async {
+        configuration.preferences.aiLightingStyle = style
+        aiLightingStyle = style
+        persistConfiguration(context: "保存 AI 动效与样式自定义")
+        if let aiMonitorService {
+            let snapshot = await aiMonitorService.updatePreferences(
+                aiLightingStyle: style,
+                customAnimations: customAnimationLookup()
+            )
+            await applyAISnapshot(snapshot)
+        }
+        statusMessage = "已更新 AI 动效样式（布局：\(style.matrixLayout.label)）。"
+        await diagnosticsLog.log(
+            "更新 AI 动效样式：layout=\(style.matrixLayout.rawValue), work=\(style.workingAnimation.rawValue), alert=\(style.alertAnimation.rawValue), complete=\(style.completionEffect.rawValue)",
+            category: .config,
+            level: .info
+        )
+        await refreshLogs()
+    }
+
+    public func resetAILightingStyle() async {
+        await setAILightingStyle(.default)
+        statusMessage = "已恢复默认 AI 动效与配色方案。"
+    }
+
+    private func customAnimationLookup() -> [UUID: LightingAnimation] {
+        Dictionary(uniqueKeysWithValues: configuration.animations.map { ($0.id, $0.animation) })
+    }
+
+    private func syncAILightingCustomAnimations() async {
+        aiLightingStyle = configuration.preferences.aiLightingStyle
+        if let aiMonitorService {
+            let snapshot = await aiMonitorService.updatePreferences(
+                aiLightingStyle: aiLightingStyle,
+                customAnimations: customAnimationLookup()
+            )
+            await applyAISnapshot(snapshot)
+        }
+    }
+
     public func refreshHookStatus() {
         hookStatus = hookConfigManager.status()
     }
@@ -1237,6 +1282,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "保存内置动画到素材库")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             statusMessage = "已将内置作品「\(saved.animation.name)」存入素材库。"
             await diagnosticsLog.log("存入内置预设：\(saved.animation.name)", category: .lighting, level: .info)
         } catch {
@@ -1257,6 +1303,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "新建自定义动画")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             statusMessage = "已新建动画作品「\(saved.animation.name)」。"
             await diagnosticsLog.log("新建动画作品：\(saved.animation.name)", category: .lighting, level: .info)
         } catch {
@@ -1273,6 +1320,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "复制动画作品")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             statusMessage = "已复制生成独立作品「\(copy.animation.name)」（新 ID）。"
             await diagnosticsLog.log("复制动画作品：\(copy.animation.name)", category: .lighting, level: .info)
         } catch {
@@ -1289,6 +1337,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "重命名动画作品")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             statusMessage = "已重命名为「\(updatedItem.animation.name)」。"
             await diagnosticsLog.log("重命名动画作品：\(updatedItem.animation.name)", category: .lighting, level: .info)
         } catch {
@@ -1305,6 +1354,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "保存动画编辑")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             if activeSceneAmbientAnimationID == id {
                 await syncActiveSceneAmbientLayer(force: true)
             }
@@ -1408,6 +1458,7 @@ public final class AppCoordinator {
             configuration = outcome.configuration
             persistConfiguration(context: "删除动画作品")
             await inputPipeline?.updateConfiguration(outcome.configuration)
+            await syncAILightingCustomAnimations()
             await syncActiveSceneAmbientLayer(force: true)
             if outcome.clearedSceneIDs.isEmpty {
                 statusMessage = "已删除动画作品「\(removedName)」。"
@@ -1509,6 +1560,7 @@ public final class AppCoordinator {
             configuration = validated
             persistConfiguration(context: "导入动画 JSON")
             await inputPipeline?.updateConfiguration(validated)
+            await syncAILightingCustomAnimations()
             await syncActiveSceneAmbientLayer(force: true)
             statusMessage = "导入成功：共 \(result.importedItems.count) 项（新 ID \(result.reassignedIDCount)、重命名 \(result.renamedCount)、覆盖 \(result.overwrittenCount)）。"
             await diagnosticsLog.log(statusMessage ?? "导入动画 JSON 成功", category: .config, level: .info)

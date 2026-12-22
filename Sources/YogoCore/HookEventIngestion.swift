@@ -787,7 +787,8 @@ public enum HookEventIngestion {
             ),
             state: decoded.state,
             occurredAt: decoded.occurredAt,
-            title: normalized(decoded.title)
+            title: normalized(decoded.title),
+            awaitingApprovalAfter: decoded.awaitingApprovalAfter
         )
     }
 
@@ -797,7 +798,8 @@ public enum HookEventIngestion {
             task: event.task,
             state: event.state,
             occurredAt: event.occurredAt,
-            title: nil
+            title: nil,
+            awaitingApprovalAfter: event.awaitingApprovalAfter
         )
     }
 

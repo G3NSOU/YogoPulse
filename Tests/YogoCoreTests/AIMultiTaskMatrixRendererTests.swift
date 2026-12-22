@@ -302,4 +302,101 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(peak1Keys[0].green > 150)
         #expect(peak1Keys[0] == peak2Keys[0])
     }
+
+    @Test func customLayoutsMotionsColorsAndCompletionVariantsRenderDeterministically() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let agyTask = AITaskID(source: .antigravity, identifier: "conv-custom")
+        let workingEvent = AIEvent(id: "e-work", task: agyTask, state: .working, occurredAt: now)
+        let awaitingEvent = AIEvent(id: "e-wait", task: agyTask, state: .awaitingUser, occurredAt: now)
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+
+        // 1. Custom source color + steady working mode requires no animation.
+        var steadyStyle = AILightingStyleConfig.default
+        steadyStyle.antigravityColor = RGBColor(red: 10, green: 200, blue: 250)
+        steadyStyle.workingAnimation = .steady
+        #expect(!AIMultiTaskMatrixRenderer.requiresAnimation(
+            tasks: [workingEvent],
+            focusedTaskID: agyTask,
+            acknowledgedEventIDs: [:],
+            style: steadyStyle
+        ))
+        let steadyFrame = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: [workingEvent],
+            focusedTaskID: agyTask,
+            phase: 0,
+            style: steadyStyle
+        ))
+        #expect(steadyFrame.pixels?[0] == steadyStyle.antigravityColor)
+
+        // 2. All 4 matrix layouts produce distinct non-empty 36-pixel frames and cornerBadge keeps >= 27 LEDs off.
+        var renderedByLayout: [AIMatrixLayoutStyle: [RGBColor]] = [:]
+        for layout in AIMatrixLayoutStyle.allCases {
+            var style = AILightingStyleConfig.default
+            style.matrixLayout = layout
+            style.workingAnimation = .cometTrail
+            let frame = try #require(AIMultiTaskMatrixRenderer.frame(
+                tasks: [workingEvent],
+                focusedTaskID: agyTask,
+                phase: 0.2,
+                style: style
+            ))
+            let pixels = try #require(frame.pixels)
+            #expect(pixels.count == 36)
+            #expect(pixels.contains { $0 != black })
+            renderedByLayout[layout] = pixels
+        }
+        #expect(renderedByLayout[.multiTaskRows] != renderedByLayout[.centeredIcon])
+        #expect(renderedByLayout[.centeredIcon] != renderedByLayout[.cornerBadge])
+        #expect(renderedByLayout[.cornerBadge] != renderedByLayout[.progressBar])
+        let cornerOffCount = try #require(renderedByLayout[.cornerBadge]).filter { $0 == black }.count
+        #expect(cornerOffCount >= 27)
+
+        // 3. Alert animation variants (.urgentFlash and .steady).
+        var flashStyle = AILightingStyleConfig.default
+        flashStyle.alertAnimation = .urgentFlash
+        flashStyle.awaitingBacklightColor = RGBColor(red: 255, green: 120, blue: 20)
+        let flashAnim = try #require(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .awaitingUser, style: flashStyle))
+        #expect(flashAnim.loops)
+        #expect(flashAnim.duration < 1.0)
+
+        var steadyAlertStyle = AILightingStyleConfig.default
+        steadyAlertStyle.alertAnimation = .steady
+        #expect(!AIMultiTaskMatrixRenderer.requiresAnimation(
+            tasks: [awaitingEvent],
+            focusedTaskID: agyTask,
+            acknowledgedEventIDs: [:],
+            style: steadyAlertStyle
+        ))
+        let steadyAlertAnim = try #require(try AIMultiTaskMatrixRenderer.urgentAlertAnimation(for: .awaitingUser, style: steadyAlertStyle))
+        #expect(!steadyAlertAnim.loops)
+        #expect(steadyAlertAnim.keyframes.count == 1)
+
+        // 4. Completion config variants (.none returns nil; .leftToRightRipple peaks left strictly before right).
+        var noneStyle = AILightingStyleConfig.default
+        noneStyle.completionEffect = .none
+        #expect(try AIMultiTaskMatrixRenderer.completionBacklightAnimation(config: noneStyle) == nil)
+
+        var ltrStyle = AILightingStyleConfig.default
+        ltrStyle.completionEffect = .leftToRightRipple
+        ltrStyle.completedBacklightColor = RGBColor(red: 40, green: 220, blue: 255)
+        let ltr = try #require(try AIMultiTaskMatrixRenderer.completionBacklightAnimation(config: ltrStyle))
+        var peakLeftTime: TimeInterval = 0
+        var peakLeftBlue: UInt8 = 0
+        var peakRightTime: TimeInterval = 0
+        var peakRightBlue: UInt8 = 0
+        for kf in ltr.keyframes {
+            let keys = try #require(kf.frame.keys)
+            if keys[0].blue > peakLeftBlue {
+                peakLeftBlue = keys[0].blue
+                peakLeftTime = kf.time
+            }
+            if keys[15].blue > peakRightBlue {
+                peakRightBlue = keys[15].blue
+                peakRightTime = kf.time
+            }
+        }
+        #expect(peakLeftBlue > 150)
+        #expect(peakRightBlue > 150)
+        #expect(peakLeftTime < peakRightTime)
+    }
 }

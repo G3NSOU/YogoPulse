@@ -15,7 +15,25 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary_dir/YogoControl" "$app/Contents/MacOS/YogoControl"
 install -m 755 "$binary_dir/yogoctl" "$app/Contents/MacOS/yogoctl"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
-if [[ -f Resources/AppIcon.icns ]]; then
+actool_bin=""
+if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/actool ]]; then
+  actool_bin="/Applications/Xcode.app/Contents/Developer/usr/bin/actool"
+elif command -v actool >/dev/null 2>&1; then
+  actool_bin="$(command -v actool)"
+fi
+if [[ -n "$actool_bin" && -d Resources/AppIcon.xcassets ]]; then
+  partial_plist="$(mktemp "${TMPDIR:-/tmp}/yogo-actool-XXXXXX.plist")"
+  "$actool_bin" Resources/AppIcon.xcassets \
+    --compile "$app/Contents/Resources" \
+    --app-icon AppIcon \
+    --enable-on-demand-resources NO \
+    --development-region en \
+    --target-device mac \
+    --minimum-deployment-target 14.0 \
+    --platform macosx \
+    --output-partial-info-plist "$partial_plist" >/dev/null
+  rm -f "$partial_plist"
+elif [[ -f Resources/AppIcon.icns ]]; then
   install -m 644 Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 fi
 plutil -lint "$app/Contents/Info.plist"

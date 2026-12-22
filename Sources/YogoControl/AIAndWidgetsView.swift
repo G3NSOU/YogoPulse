@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import YogoCore
 import YogoHID
@@ -5,6 +6,9 @@ import YogoHID
 struct AIAndWidgetsView: View {
     let coordinator: AppCoordinator
     @State private var showSimulationDrawer = false
+    @State private var previewSource: AIEventSource = .antigravity
+    @State private var previewState: AITaskState = .working
+    @State private var showCustomAnimationBindings = false
 
     var body: some View {
         ConsolePage {
@@ -13,6 +17,7 @@ struct AIAndWidgetsView: View {
                 inputMethodWidgetCard
             }
 
+            aiLightingCustomizerCard
             knobAIRoutingCard
             dualHooksCard
             offlineDemoDrawer
@@ -75,11 +80,12 @@ struct AIAndWidgetsView: View {
     }
 
     private var legendRow: some View {
-        HStack(spacing: 6) {
-            legendDot(color: Color(red: 190 / 255, green: 30 / 255, blue: 1), label: "Codex")
-            legendDot(color: Color(red: 0, green: 110 / 255, blue: 1), label: "AGY")
-            legendDot(color: .orange, label: "等待")
-            legendDot(color: .red, label: "失败")
+        let style = coordinator.aiLightingStyle
+        return HStack(spacing: 6) {
+            legendDot(color: style.codexColor.swiftUIColor, label: "Codex")
+            legendDot(color: style.antigravityColor.swiftUIColor, label: "AGY")
+            legendDot(color: style.awaitingMatrixColor.swiftUIColor, label: "等待")
+            legendDot(color: style.failedColor.swiftUIColor, label: "失败")
         }
     }
 
@@ -97,7 +103,10 @@ struct AIAndWidgetsView: View {
     private func aiTaskRow(_ event: AIEvent) -> some View {
         let isFocused = (event.task == coordinator.aiSnapshot.focusedTaskID)
         let isAcked = (coordinator.aiSnapshot.acknowledgedEventIDs[event.task] == event.id)
-        let srcColor = AIMultiTaskMatrixRenderer.sourceColor(for: event.task.source).swiftUIColor
+        let srcColor = AIMultiTaskMatrixRenderer.sourceColor(
+            for: event.task.source,
+            style: coordinator.aiLightingStyle
+        ).swiftUIColor
 
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
@@ -185,6 +194,309 @@ struct AIAndWidgetsView: View {
         }
     }
 
+    // MARK: - AI Event Animation & Style Customizer
+
+    private var aiLightingCustomizerCard: some View {
+        let style = coordinator.aiLightingStyle
+        return SectionCard("AI 动效与样式自定义", systemImage: "paintpalette") {
+            Button("恢复默认") {
+                Task { await coordinator.resetAILightingStyle() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(style == .default)
+        } content: {
+            VStack(alignment: .leading, spacing: 14) {
+                // Live 6×6 style preview + layout & motion controls
+                AdaptiveColumnsLayout(minColumnWidth: 280, maxColumns: 2, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("实时效果预览")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 6)
+                            Picker("来源", selection: $previewSource) {
+                                Text("AGY").tag(AIEventSource.antigravity)
+                                Text("Codex").tag(AIEventSource.codex)
+                                Text("自定义").tag(AIEventSource.custom)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .controlSize(.mini)
+                            .frame(width: 156)
+                        }
+
+                        HStack(alignment: .center, spacing: 14) {
+                            TimelineView(.animation(minimumInterval: 0.14)) { timeline in
+                                let phase = timeline.date.timeIntervalSinceReferenceDate
+                                let pixels = samplePreviewPixels(phase: phase, style: style)
+                                DotMatrixPreview(pixels: pixels, cellSize: 15, spacing: 3.5)
+                            }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(style.matrixLayout.label)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(style.matrixLayout.summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                FlowLayout(spacing: 5, lineSpacing: 5) {
+                                    ForEach([AITaskState.working, .awaitingUser, .failed, .completed, .cancelled], id: \.self) { state in
+                                        let active = (previewState == state)
+                                        Button(AppCoordinator.aiStateLabel(state)) {
+                                            previewState = state
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.caption2.weight(active ? .semibold : .regular))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                                        )
+                                        .foregroundStyle(active ? Color.accentColor : .secondary)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .liquidGlassTile(isActive: false, cornerRadius: 11)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        stylePickerRow(title: "6×6 点阵布局") {
+                            Picker("6×6 点阵布局", selection: styleBinding(\.matrixLayout)) {
+                                ForEach(AIMatrixLayoutStyle.allCases, id: \.self) { layout in
+                                    Text(layout.label).tag(layout)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        stylePickerRow(title: "进行中动效") {
+                            Picker("进行中动效", selection: styleBinding(\.workingAnimation)) {
+                                ForEach(AIWorkingAnimationStyle.allCases, id: \.self) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        stylePickerRow(title: "等待 / 失败动效") {
+                            Picker("等待 / 失败动效", selection: styleBinding(\.alertAnimation)) {
+                                ForEach(AIAlertAnimationStyle.allCases, id: \.self) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        stylePickerRow(title: "完成背光特效") {
+                            Picker("完成背光特效", selection: styleBinding(\.completionEffect)) {
+                                ForEach(AICompletionEffectStyle.allCases, id: \.self) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .liquidGlassTile(isActive: false, cornerRadius: 11)
+                }
+
+                // Source & State Color Swatches
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("来源与状态配色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    AdaptiveColumnsLayout(minColumnWidth: 132, maxColumns: 5, spacing: 8) {
+                        colorSwatchChip("Codex 来源", keyPath: \.codexColor)
+                        colorSwatchChip("Antigravity 来源", keyPath: \.antigravityColor)
+                        colorSwatchChip("自定义来源", keyPath: \.customColor)
+                        colorSwatchChip("等待·点阵", keyPath: \.awaitingMatrixColor)
+                        colorSwatchChip("等待·背光", keyPath: \.awaitingBacklightColor)
+                        colorSwatchChip("失败 / 异常", keyPath: \.failedColor)
+                        colorSwatchChip("完成·点阵", keyPath: \.completedMatrixColor)
+                        colorSwatchChip("完成·背光", keyPath: \.completedBacklightColor)
+                        colorSwatchChip("已取消", keyPath: \.cancelledColor)
+                    }
+                }
+
+                // Optional custom LightingLibrary bindings
+                DisclosureGroup(isExpanded: $showCustomAnimationBindings) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if coordinator.configuration.animations.isEmpty {
+                            Text("素材库暂无自定义作品。在「灯效工作室」保存任意动画后，可在此绑定覆盖内置 AI 状态灯效。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("选择素材库作品后将覆盖对应状态的默认动画；设为「内置默认」即恢复实时看板渲染。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 10) {
+                            customAnimationPicker("进行中（Working）", keyPath: \.customWorkingAnimationID)
+                            customAnimationPicker("等待确认（Awaiting）", keyPath: \.customAwaitingAnimationID)
+                            customAnimationPicker("失败 / 异常（Failed）", keyPath: \.customFailedAnimationID)
+                            customAnimationPicker("任务完成（Completed）", keyPath: \.customCompletionAnimationID)
+                        }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("绑定素材库自定义动画（可选）", systemImage: "film.stack")
+                            .font(.caption.weight(.semibold))
+                        let boundCount = [
+                            style.customWorkingAnimationID,
+                            style.customAwaitingAnimationID,
+                            style.customFailedAnimationID,
+                            style.customCompletionAnimationID
+                        ].compactMap { $0 }.count
+                        if boundCount > 0 {
+                            StatusChip(text: "已绑定 \(boundCount) 项", color: .accentColor, filled: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stylePickerRow<Control: View>(
+        title: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            control()
+                .frame(width: 146)
+        }
+    }
+
+    private func colorSwatchChip(
+        _ label: String,
+        keyPath: WritableKeyPath<AILightingStyleConfig, YogoCore.RGBColor>
+    ) -> some View {
+        let binding = Binding<Color>(
+            get: { coordinator.aiLightingStyle[keyPath: keyPath].swiftUIColor },
+            set: { newColor in
+                guard let rgb = rgbColor(from: newColor) else { return }
+                var updated = coordinator.aiLightingStyle
+                updated[keyPath: keyPath] = rgb
+                Task { await coordinator.setAILightingStyle(updated) }
+            }
+        )
+        return HStack(spacing: 7) {
+            ColorPicker("", selection: binding, supportsOpacity: false)
+                .labelsHidden()
+                .fixedSize()
+            Text(label)
+                .font(.caption)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .liquidGlassTile(isActive: false, cornerRadius: 9)
+    }
+
+    private func customAnimationPicker(
+        _ label: String,
+        keyPath: WritableKeyPath<AILightingStyleConfig, UUID?>
+    ) -> some View {
+        let binding = Binding<UUID?>(
+            get: { coordinator.aiLightingStyle[keyPath: keyPath] },
+            set: { newID in
+                var updated = coordinator.aiLightingStyle
+                updated[keyPath: keyPath] = newID
+                Task { await coordinator.setAILightingStyle(updated) }
+            }
+        )
+        return HStack(spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Picker(label, selection: binding) {
+                Text("内置默认").tag(UUID?.none)
+                ForEach(coordinator.configuration.animations) { saved in
+                    Text(saved.animation.name).tag(Optional(saved.id))
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 150)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .liquidGlassTile(isActive: coordinator.aiLightingStyle[keyPath: keyPath] != nil, cornerRadius: 9)
+    }
+
+    private func styleBinding<T: Equatable>(
+        _ keyPath: WritableKeyPath<AILightingStyleConfig, T>
+    ) -> Binding<T> {
+        Binding(
+            get: { coordinator.aiLightingStyle[keyPath: keyPath] },
+            set: { newValue in
+                guard coordinator.aiLightingStyle[keyPath: keyPath] != newValue else { return }
+                var updated = coordinator.aiLightingStyle
+                updated[keyPath: keyPath] = newValue
+                Task { await coordinator.setAILightingStyle(updated) }
+            }
+        )
+    }
+
+    private func samplePreviewPixels(phase: TimeInterval, style: AILightingStyleConfig) -> [YogoCore.RGBColor]? {
+        let now = Date()
+        let primaryTask = AITaskID(source: previewSource, identifier: "preview-primary")
+        let primaryEvent = AIEvent(
+            id: "preview-1",
+            task: primaryTask,
+            state: previewState,
+            occurredAt: now
+        )
+        var tasks = [primaryEvent]
+        if style.matrixLayout == .multiTaskRows {
+            let secondSource: AIEventSource = previewSource == .antigravity ? .codex : .antigravity
+            tasks.append(
+                AIEvent(
+                    id: "preview-2",
+                    task: AITaskID(source: secondSource, identifier: "preview-secondary"),
+                    state: .working,
+                    occurredAt: now.addingTimeInterval(-1)
+                )
+            )
+        }
+        return AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: primaryTask,
+            acknowledgedEventIDs: [:],
+            phase: phase,
+            style: style
+        )?.pixels
+    }
+
+    private func rgbColor(from color: Color) -> YogoCore.RGBColor? {
+        guard let cg = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        let r = UInt8(min(255, max(0, Int((cg.redComponent * 255).rounded()))))
+        let g = UInt8(min(255, max(0, Int((cg.greenComponent * 255).rounded()))))
+        let b = UInt8(min(255, max(0, Int((cg.blueComponent * 255).rounded()))))
+        return YogoCore.RGBColor(red: r, green: g, blue: b)
+    }
+
     // MARK: - Middle: Knob AI Linkage
 
     private var knobAIRoutingCard: some View {
@@ -194,6 +506,16 @@ struct AIAndWidgetsView: View {
                     knobRulePill(symbol: "arrow.left.and.right", title: "旋转", detail: "在多个可见 AI 任务行间切换焦点")
                     knobRulePill(symbol: "hand.tap", title: "单击", detail: "消警并跳转至焦点任务所在 AI 窗口")
                     knobRulePill(symbol: "hand.tap.fill", title: "双击", detail: "静默消警，不切换当前前台窗口")
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "bell.badge")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text("Antigravity 触发沙箱外命令审批超过 1.5s 自动升级为「等待确认」提醒，可旋钮单击跳窗确认。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Divider().opacity(0.35)
@@ -353,7 +675,8 @@ struct AIAndWidgetsView: View {
                 tasks: coordinator.aiSnapshot.visibleTasks,
                 focusedTaskID: coordinator.aiSnapshot.focusedTaskID,
                 acknowledgedEventIDs: coordinator.aiSnapshot.acknowledgedEventIDs,
-                phase: 0
+                phase: 0,
+                style: coordinator.aiLightingStyle
             )?.pixels
     }
 

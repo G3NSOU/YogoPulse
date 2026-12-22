@@ -166,3 +166,40 @@ import YogoCore
         #expect(!encoded.contains(secret))
     }
 }
+
+@Test func bypassSandboxRunCommandEmitsDelayedApprovalWithoutLeakingCommandLine() throws {
+    let fallback = Date(timeIntervalSince1970: 1_700_000_500)
+    let bypassPayload = """
+    {"hookEventName":"PreToolUse","conversationId":"conv-perm","stepIdx":1726,"toolCall":{"id":"tc-1","name":"run_command","args":{"BypassSandbox":true,"CommandLine":"SECRET_SUDO_CMD","WaitMsBeforeAsync":5000}}}
+    """
+    let parsed = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(bypassPayload.utf8), fallbackTimestamp: fallback))
+    #expect(parsed.event.state == .working)
+    #expect(parsed.event.awaitingApprovalAfter == AntigravityEventAdapter.bypassSandboxApprovalDelay)
+
+    let encoded = String(decoding: try JSONEncoder().encode(parsed.event), as: UTF8.self)
+    #expect(!encoded.contains("SECRET_SUDO_CMD"))
+    #expect(encoded.contains("awaitingApprovalAfter"))
+
+    // Sandboxed run_command and other tools must NOT set awaitingApprovalAfter.
+    let sandboxedPayload = """
+    {"hookEventName":"PreToolUse","conversationId":"conv-perm","stepIdx":1727,"toolCall":{"id":"tc-2","name":"run_command","args":{"BypassSandbox":false,"CommandLine":"ls"}}}
+    """
+    let sandboxed = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(sandboxedPayload.utf8), fallbackTimestamp: fallback))
+    #expect(sandboxed.event.state == .working)
+    #expect(sandboxed.event.awaitingApprovalAfter == nil)
+
+    // HookEventIngestion preserves awaitingApprovalAfter when sanitizing titles and writing NDJSON.
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("yogo-bypass-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let outURL = tempDir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = tempDir.appendingPathComponent("hook-run-state.json")
+    let result = HookEventIngestion.process(
+        stdinData: Data(bypassPayload.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback }
+    )
+    #expect(result.emittedEvent?.awaitingApprovalAfter == AntigravityEventAdapter.bypassSandboxApprovalDelay)
+    let ndjson = try String(contentsOf: outURL, encoding: .utf8)
+    #expect(!ndjson.contains("SECRET_SUDO_CMD"))
+    #expect(ndjson.contains("\"awaitingApprovalAfter\":1.5"))
+}

@@ -38,9 +38,15 @@ public enum AntigravityEventAdapter {
         "approval_required"
     ]
 
+    public static let bypassSandboxApprovalDelay: TimeInterval = 1.5
+
     private static let awaitingToolNames: Set<String> = [
         "ask_question",
         "ask_custom_permission"
+    ]
+
+    private static let bypassSandboxToolNames: Set<String> = [
+        "run_command"
     ]
 
     private static let cancelledTerminationReasons: Set<String> = [
@@ -79,9 +85,42 @@ public enum AntigravityEventAdapter {
         }
     }
 
+    /// Privacy-minimal subset of `toolCall.args` — reads ONLY the boolean
+    /// `BypassSandbox` flag; `CommandLine` and all other arguments are never decoded.
+    private struct ToolCallArgsFlags: Decodable {
+        let bypassSandbox: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case BypassSandbox
+            case bypassSandbox
+            case bypass_sandbox
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            bypassSandbox = (try? container.decodeIfPresent(Bool.self, forKey: .BypassSandbox))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .bypassSandbox))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .bypass_sandbox))
+        }
+    }
+
     private struct ToolCallPayload: Decodable {
         let id: String?
         let name: String?
+        let args: ToolCallArgsFlags?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, args, arguments, input
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try? container.decodeIfPresent(String.self, forKey: .id)
+            name = try? container.decodeIfPresent(String.self, forKey: .name)
+            args = (try? container.decodeIfPresent(ToolCallArgsFlags.self, forKey: .args))
+                ?? (try? container.decodeIfPresent(ToolCallArgsFlags.self, forKey: .arguments))
+                ?? (try? container.decodeIfPresent(ToolCallArgsFlags.self, forKey: .input))
+        }
     }
 
     private struct HookPayload: Decodable {
@@ -256,12 +295,24 @@ public enum AntigravityEventAdapter {
             eventID = "ag:\(taskIdentifier):\(rawEventName):\(millis)"
         }
 
+        let awaitingApprovalAfter: TimeInterval?
+        if rawEventName == "PreToolUse",
+           state == .working,
+           let toolName = normalized(payload.toolCall?.name),
+           bypassSandboxToolNames.contains(toolName),
+           payload.toolCall?.args?.bypassSandbox == true {
+            awaitingApprovalAfter = Self.bypassSandboxApprovalDelay
+        } else {
+            awaitingApprovalAfter = nil
+        }
+
         let event = AIEvent(
             id: eventID,
             task: AITaskID(source: .antigravity, identifier: taskIdentifier),
             state: state,
             occurredAt: occurredAt,
-            title: normalized(payload.title)
+            title: normalized(payload.title),
+            awaitingApprovalAfter: awaitingApprovalAfter
         )
 
         let conversationID = normalized(payload.conversationID) ?? normalized(payload.sessionID)
@@ -346,7 +397,8 @@ public enum AntigravityEventAdapter {
             ),
             state: decoded.state,
             occurredAt: decoded.occurredAt,
-            title: normalized(decoded.title)
+            title: normalized(decoded.title),
+            awaitingApprovalAfter: decoded.awaitingApprovalAfter
         )
     }
 

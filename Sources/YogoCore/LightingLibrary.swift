@@ -297,8 +297,12 @@ public struct LightingLibrary: Codable, Equatable, Sendable {
             copy.ambientAnimationID = nil
             return copy
         }
+        var adjustedPreferences = configuration.preferences
+        if clearDanglingSceneReferences {
+            adjustedPreferences.aiLightingStyle.pruneDanglingCustomAnimations(validIDs: validIDs)
+        }
         return try YogoConfiguration(
-            preferences: configuration.preferences,
+            preferences: adjustedPreferences,
             triggers: configuration.triggers,
             animations: items,
             scenes: adjustedScenes,
@@ -322,8 +326,10 @@ public struct LightingLibrary: Codable, Equatable, Sendable {
             copy.ambientAnimationID = nil
             return copy
         }
+        var updatedPreferences = configuration.preferences
+        updatedPreferences.aiLightingStyle.clearCustomAnimationReference(id)
         let validated = try YogoConfiguration(
-            preferences: configuration.preferences,
+            preferences: updatedPreferences,
             triggers: configuration.triggers,
             animations: remainingAnimations,
             scenes: updatedScenes,

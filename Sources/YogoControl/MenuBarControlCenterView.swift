@@ -3,14 +3,14 @@ import SwiftUI
 import YogoCore
 import YogoHID
 
-/// 312pt Control Center-inspired menu bar popover.
+/// 318pt macOS 26/27 Control Center-inspired menu bar popover with concentric continuous corner radii.
 struct MenuBarControlCenterView: View {
     let coordinator: AppCoordinator
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             headerRow
             controlTileGrid
 
@@ -23,10 +23,10 @@ struct MenuBarControlCenterView: View {
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(.orange)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color.orange.opacity(0.14))
                 )
             }
@@ -38,12 +38,14 @@ struct MenuBarControlCenterView: View {
             }
 
             Divider()
-                .opacity(0.35)
+                .opacity(0.28)
+                .padding(.horizontal, 4)
 
             footerRow
+                .padding(.horizontal, 4)
         }
-        .padding(14)
-        .frame(width: 316)
+        .padding(12)
+        .frame(width: 318)
     }
 
     // MARK: - Layer 1: Compact Header
@@ -55,15 +57,15 @@ struct MenuBarControlCenterView: View {
             } label: {
                 DotMatrix6x6View(
                     pixels: mirrorPixels,
-                    cellSize: 3.3,
+                    cellSize: 3.4,
                     spacing: 1.0
                 )
-                .padding(4)
+                .padding(5)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(YogoBoardPalette.screenBezel)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
                         )
                 )
@@ -259,9 +261,9 @@ struct MenuBarControlCenterView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-            .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: 12)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+            .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: 18)
         }
         .buttonStyle(.plain)
     }
@@ -272,7 +274,10 @@ struct MenuBarControlCenterView: View {
     private var dynamicContextStrip: some View {
         if let task = coordinator.aiSnapshot.focusedTask ?? coordinator.aiSnapshot.prominentTask,
            coordinator.enableAIMonitoring {
-            let srcColor = AIMultiTaskMatrixRenderer.sourceColor(for: task.task.source).swiftUIColor
+            let srcColor = AIMultiTaskMatrixRenderer.sourceColor(
+                for: task.task.source,
+                style: coordinator.aiLightingStyle
+            ).swiftUIColor
             let taskIndex = coordinator.aiSnapshot.visibleTasks.firstIndex(where: { $0.task == task.task }).map { $0 + 1 } ?? 1
             let isTaskAlerting = (task.state == .awaitingUser || task.state == .failed)
                 && coordinator.aiSnapshot.acknowledgedEventIDs[task.task] != task.id
@@ -335,13 +340,14 @@ struct MenuBarControlCenterView: View {
                     }
                 }
             }
-            .padding(10)
-            .liquidGlassTile(isActive: isTaskAlerting, accent: .orange, cornerRadius: 11)
+            .padding(12)
+            .liquidGlassTile(isActive: isTaskAlerting, accent: .orange, cornerRadius: 16)
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text("场景切换")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 2)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         sceneCapsule(id: nil, title: "自动匹配", isSelected: coordinator.manualSceneID == nil)
@@ -351,6 +357,9 @@ struct MenuBarControlCenterView: View {
                     }
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .liquidGlassTile(isActive: false, cornerRadius: 16)
         }
     }
 
@@ -389,10 +398,10 @@ struct MenuBarControlCenterView: View {
             .tint(.orange)
             .controlSize(.mini)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.orange.opacity(0.16))
         )
     }

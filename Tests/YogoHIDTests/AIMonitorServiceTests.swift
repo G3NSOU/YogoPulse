@@ -501,4 +501,114 @@ struct AIMonitorServiceTests {
         await h.service.stop()
         await h.engine.stop()
     }
+
+    @Test func delayedBypassSandboxEscalatesAfter1500msAndCancelsOnQuickPostToolUse() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        let task = AITaskID(source: .antigravity, identifier: "conv-bypass#run-1")
+
+        // Case 1: Quick "Always Allow" command finishes at +0.8s -> must NEVER escalate to awaitingUser.
+        let quickPre = AIEvent(
+            id: "ag:conv-bypass#run-1:PreToolUse:s10:1",
+            task: task,
+            state: .working,
+            occurredAt: h.clock.now,
+            awaitingApprovalAfter: 1.5
+        )
+        var snap = await h.service.injectSyntheticEvent(quickPre)
+        #expect(snap.visibleTasks.first?.state == .working)
+        #expect(!snap.hasUnacknowledgedAlert)
+
+        h.clock.advance(by: 0.8)
+        let quickPost = AIEvent(
+            id: "ag:conv-bypass#run-1:PostToolUse:s10:2",
+            task: task,
+            state: .working,
+            occurredAt: h.clock.now
+        )
+        snap = await h.service.injectSyntheticEvent(quickPost)
+        h.clock.advance(by: 2.0)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.first?.state == .working)
+        #expect(!snap.hasUnacknowledgedAlert)
+
+        // Case 2: Blocked permission prompt has no PostToolUse for >1.5s -> escalates to awaitingUser + urgentAlert layer!
+        let blockedPre = AIEvent(
+            id: "ag:conv-bypass#run-1:PreToolUse:s11:3",
+            task: task,
+            state: .working,
+            occurredAt: h.clock.now,
+            awaitingApprovalAfter: 1.5
+        )
+        snap = await h.service.injectSyntheticEvent(blockedPre)
+        #expect(snap.visibleTasks.first?.state == .working)
+
+        h.clock.advance(by: 1.0)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.first?.state == .working)
+
+        h.clock.advance(by: 0.6) // Total 1.6s > 1.5s
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.first?.state == .awaitingUser)
+        #expect(snap.hasUnacknowledgedAlert)
+        var engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == AIMonitorService.urgentAlertLayerID)
+
+        // Once user approves and PostToolUse arrives, task returns cleanly to .working and clears urgent alert.
+        h.clock.advance(by: 0.5)
+        let postAfterApproval = AIEvent(
+            id: "ag:conv-bypass#run-1:PostToolUse:s11:4",
+            task: task,
+            state: .working,
+            occurredAt: h.clock.now
+        )
+        snap = await h.service.injectSyntheticEvent(postAfterApproval)
+        #expect(snap.visibleTasks.first?.state == .working)
+        #expect(!snap.hasUnacknowledgedAlert)
+        engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == nil)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
+
+    @Test func customAILightingStyleAndLibraryBindingsUpdateServiceImmediately() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        let task = AITaskID(source: .antigravity, identifier: "conv-style#run-1")
+        let work = AIEvent(id: "style-work-1", task: task, state: .working, occurredAt: h.clock.now)
+        var snap = await h.service.injectSyntheticEvent(work)
+
+        // Update style to cornerBadge + custom cyan color -> preview frame updates immediately.
+        let customColor = RGBColor(red: 255, green: 40, blue: 180)
+        let customAnimID = UUID()
+        let customAnim = try LightingBuiltInPresets.makeStarterTemplate(name: "自定义等待提醒", includeBacklight: true)
+        var style = AILightingStyleConfig.default
+        style.antigravityColor = customColor
+        style.matrixLayout = .cornerBadge
+        style.customAwaitingAnimationID = customAnimID
+
+        snap = await h.service.updatePreferences(
+            aiLightingStyle: style,
+            customAnimations: [customAnimID: customAnim]
+        )
+        let pixels = try #require(snap.matrixPreviewFrame?.pixels)
+        #expect(pixels[5] == customColor) // Top-right corner anchor in cornerBadge layout
+
+        // Trigger awaitingUser -> urgentAlert layer activates using custom bound library animation.
+        h.clock.advance(by: 0.5)
+        let waiting = AIEvent(id: "style-wait-1", task: task, state: .awaitingUser, occurredAt: h.clock.now)
+        _ = await h.service.injectSyntheticEvent(waiting)
+        let engineStatus = await h.engine.status()
+        #expect(engineStatus.activeKeyLayerID == AIMonitorService.urgentAlertLayerID)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
 }

@@ -195,6 +195,222 @@ public struct BacklightColorCalibration: Codable, Equatable, Sendable {
     }
 }
 
+public enum AIMatrixLayoutStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case multiTaskRows
+    case centeredIcon
+    case cornerBadge
+    case progressBar
+
+    public var label: String {
+        switch self {
+        case .multiTaskRows: "多任务逐行看板"
+        case .centeredIcon: "居中状态图标"
+        case .cornerBadge: "角落紧凑徽章"
+        case .progressBar: "底部进度条"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .multiTaskRows: "每行展示 1 个任务：左列来源色、中段状态、右列焦点/提醒"
+        case .centeredIcon: "聚焦当前主任务，6×6 居中渲染高辨识度像素状态图标"
+        case .cornerBadge: "极简低打扰：仅点亮右上角 3×3 状态徽章，其余熄灭"
+        case .progressBar: "上方来源色指示，底部 2 行流动进度条 / 状态脉冲"
+        }
+    }
+}
+
+public enum AIWorkingAnimationStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case scanRunner
+    case cometTrail
+    case breathe
+    case steady
+
+    public var label: String {
+        switch self {
+        case .scanRunner: "扫描跑马灯"
+        case .cometTrail: "彗星拖尾"
+        case .breathe: "柔和呼吸"
+        case .steady: "常亮静态"
+        }
+    }
+}
+
+public enum AIAlertAnimationStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case breathe
+    case urgentFlash
+    case steady
+
+    public var label: String {
+        switch self {
+        case .breathe: "柔和呼吸"
+        case .urgentFlash: "急促闪烁"
+        case .steady: "常亮提醒"
+        }
+    }
+}
+
+public enum AICompletionEffectStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case rightToLeftRipple
+    case leftToRightRipple
+    case doublePulse
+    case none
+
+    public var label: String {
+        switch self {
+        case .rightToLeftRipple: "右→左波纹"
+        case .leftToRightRipple: "左→右波纹"
+        case .doublePulse: "全键双呼吸"
+        case .none: "关闭完成背光"
+        }
+    }
+}
+
+/// Customizable AI event dot-matrix / backlight color, layout, motion, and
+/// optional `LightingLibrary` animation bindings. Fully backward-compatible
+/// with older `config.json` files via `decodeIfPresent`.
+public struct AILightingStyleConfig: Codable, Equatable, Sendable {
+    public var codexColor: RGBColor
+    public var antigravityColor: RGBColor
+    public var customColor: RGBColor
+
+    public var awaitingMatrixColor: RGBColor
+    public var awaitingBacklightColor: RGBColor
+    public var failedColor: RGBColor
+    public var completedMatrixColor: RGBColor
+    public var completedBacklightColor: RGBColor
+    public var cancelledColor: RGBColor
+
+    public var matrixLayout: AIMatrixLayoutStyle
+    public var workingAnimation: AIWorkingAnimationStyle
+    public var alertAnimation: AIAlertAnimationStyle
+    public var completionEffect: AICompletionEffectStyle
+
+    public var customWorkingAnimationID: UUID?
+    public var customAwaitingAnimationID: UUID?
+    public var customFailedAnimationID: UUID?
+    public var customCompletionAnimationID: UUID?
+
+    public static let `default` = AILightingStyleConfig()
+
+    private enum CodingKeys: String, CodingKey {
+        case codexColor
+        case antigravityColor
+        case customColor
+        case awaitingMatrixColor
+        case awaitingBacklightColor
+        case failedColor
+        case completedMatrixColor
+        case completedBacklightColor
+        case cancelledColor
+        case matrixLayout
+        case workingAnimation
+        case alertAnimation
+        case completionEffect
+        case customWorkingAnimationID
+        case customAwaitingAnimationID
+        case customFailedAnimationID
+        case customCompletionAnimationID
+    }
+
+    public init(
+        codexColor: RGBColor = RGBColor(red: 190, green: 30, blue: 255),
+        antigravityColor: RGBColor = RGBColor(red: 0, green: 110, blue: 255),
+        customColor: RGBColor = RGBColor(red: 0, green: 215, blue: 175),
+        awaitingMatrixColor: RGBColor = RGBColor(red: 255, green: 168, blue: 0),
+        awaitingBacklightColor: RGBColor = RGBColor(red: 255, green: 52, blue: 0),
+        failedColor: RGBColor = RGBColor(red: 235, green: 32, blue: 32),
+        completedMatrixColor: RGBColor = RGBColor(red: 0, green: 210, blue: 95),
+        completedBacklightColor: RGBColor = RGBColor(red: 0, green: 235, blue: 175),
+        cancelledColor: RGBColor = RGBColor(red: 235, green: 32, blue: 32),
+        matrixLayout: AIMatrixLayoutStyle = .multiTaskRows,
+        workingAnimation: AIWorkingAnimationStyle = .scanRunner,
+        alertAnimation: AIAlertAnimationStyle = .breathe,
+        completionEffect: AICompletionEffectStyle = .rightToLeftRipple,
+        customWorkingAnimationID: UUID? = nil,
+        customAwaitingAnimationID: UUID? = nil,
+        customFailedAnimationID: UUID? = nil,
+        customCompletionAnimationID: UUID? = nil
+    ) {
+        self.codexColor = codexColor
+        self.antigravityColor = antigravityColor
+        self.customColor = customColor
+        self.awaitingMatrixColor = awaitingMatrixColor
+        self.awaitingBacklightColor = awaitingBacklightColor
+        self.failedColor = failedColor
+        self.completedMatrixColor = completedMatrixColor
+        self.completedBacklightColor = completedBacklightColor
+        self.cancelledColor = cancelledColor
+        self.matrixLayout = matrixLayout
+        self.workingAnimation = workingAnimation
+        self.alertAnimation = alertAnimation
+        self.completionEffect = completionEffect
+        self.customWorkingAnimationID = customWorkingAnimationID
+        self.customAwaitingAnimationID = customAwaitingAnimationID
+        self.customFailedAnimationID = customFailedAnimationID
+        self.customCompletionAnimationID = customCompletionAnimationID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self.default
+        self.codexColor = try c.decodeIfPresent(RGBColor.self, forKey: .codexColor) ?? d.codexColor
+        self.antigravityColor = try c.decodeIfPresent(RGBColor.self, forKey: .antigravityColor) ?? d.antigravityColor
+        self.customColor = try c.decodeIfPresent(RGBColor.self, forKey: .customColor) ?? d.customColor
+        self.awaitingMatrixColor = try c.decodeIfPresent(RGBColor.self, forKey: .awaitingMatrixColor) ?? d.awaitingMatrixColor
+        self.awaitingBacklightColor = try c.decodeIfPresent(RGBColor.self, forKey: .awaitingBacklightColor) ?? d.awaitingBacklightColor
+        self.failedColor = try c.decodeIfPresent(RGBColor.self, forKey: .failedColor) ?? d.failedColor
+        self.completedMatrixColor = try c.decodeIfPresent(RGBColor.self, forKey: .completedMatrixColor) ?? d.completedMatrixColor
+        self.completedBacklightColor = try c.decodeIfPresent(RGBColor.self, forKey: .completedBacklightColor) ?? d.completedBacklightColor
+        self.cancelledColor = try c.decodeIfPresent(RGBColor.self, forKey: .cancelledColor) ?? d.cancelledColor
+        self.matrixLayout = try c.decodeIfPresent(AIMatrixLayoutStyle.self, forKey: .matrixLayout) ?? d.matrixLayout
+        self.workingAnimation = try c.decodeIfPresent(AIWorkingAnimationStyle.self, forKey: .workingAnimation) ?? d.workingAnimation
+        self.alertAnimation = try c.decodeIfPresent(AIAlertAnimationStyle.self, forKey: .alertAnimation) ?? d.alertAnimation
+        self.completionEffect = try c.decodeIfPresent(AICompletionEffectStyle.self, forKey: .completionEffect) ?? d.completionEffect
+        self.customWorkingAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customWorkingAnimationID)
+        self.customAwaitingAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customAwaitingAnimationID)
+        self.customFailedAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customFailedAnimationID)
+        self.customCompletionAnimationID = try c.decodeIfPresent(UUID.self, forKey: .customCompletionAnimationID)
+    }
+
+    public func color(for source: AIEventSource) -> RGBColor {
+        switch source {
+        case .codex: codexColor
+        case .antigravity: antigravityColor
+        case .custom: customColor
+        }
+    }
+
+    @discardableResult
+    public mutating func clearCustomAnimationReference(_ id: UUID) -> Bool {
+        var cleared = false
+        if customWorkingAnimationID == id {
+            customWorkingAnimationID = nil
+            cleared = true
+        }
+        if customAwaitingAnimationID == id {
+            customAwaitingAnimationID = nil
+            cleared = true
+        }
+        if customFailedAnimationID == id {
+            customFailedAnimationID = nil
+            cleared = true
+        }
+        if customCompletionAnimationID == id {
+            customCompletionAnimationID = nil
+            cleared = true
+        }
+        return cleared
+    }
+
+    public mutating func pruneDanglingCustomAnimations(validIDs: Set<UUID>) {
+        if let id = customWorkingAnimationID, !validIDs.contains(id) { customWorkingAnimationID = nil }
+        if let id = customAwaitingAnimationID, !validIDs.contains(id) { customAwaitingAnimationID = nil }
+        if let id = customFailedAnimationID, !validIDs.contains(id) { customFailedAnimationID = nil }
+        if let id = customCompletionAnimationID, !validIDs.contains(id) { customCompletionAnimationID = nil }
+    }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     public var preferredTransport: YogoTransport
     public var disturbancePolicy: LightingDisturbancePolicy
@@ -209,6 +425,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var knobConfirmationKeyCode: UInt16
     public var knobConfirmationModifiers: Set<ActionModifier>
     public var backlightColorCalibration: BacklightColorCalibration
+    public var aiLightingStyle: AILightingStyleConfig
 
     private enum CodingKeys: String, CodingKey {
         case preferredTransport
@@ -224,6 +441,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case knobConfirmationKeyCode
         case knobConfirmationModifiers
         case backlightColorCalibration
+        case aiLightingStyle
     }
 
     public init(
@@ -239,7 +457,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         allowKnobLongPressConfirmation: Bool = false,
         knobConfirmationKeyCode: UInt16 = 36,
         knobConfirmationModifiers: Set<ActionModifier> = [],
-        backlightColorCalibration: BacklightColorCalibration = .neutral
+        backlightColorCalibration: BacklightColorCalibration = .neutral,
+        aiLightingStyle: AILightingStyleConfig = .default
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -254,6 +473,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.knobConfirmationKeyCode = knobConfirmationKeyCode
         self.knobConfirmationModifiers = knobConfirmationModifiers
         self.backlightColorCalibration = backlightColorCalibration
+        self.aiLightingStyle = aiLightingStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -271,6 +491,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.knobConfirmationKeyCode = try container.decodeIfPresent(UInt16.self, forKey: .knobConfirmationKeyCode) ?? 36
         self.knobConfirmationModifiers = try container.decodeIfPresent(Set<ActionModifier>.self, forKey: .knobConfirmationModifiers) ?? []
         self.backlightColorCalibration = try container.decodeIfPresent(BacklightColorCalibration.self, forKey: .backlightColorCalibration) ?? .neutral
+        self.aiLightingStyle = try container.decodeIfPresent(AILightingStyleConfig.self, forKey: .aiLightingStyle) ?? .default
     }
 }
 

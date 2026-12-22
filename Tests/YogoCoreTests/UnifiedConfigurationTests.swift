@@ -227,4 +227,41 @@ import YogoCore
     decoder.dateDecodingStrategy = .iso8601
     let decoded = try decoder.decode(YogoConfiguration.self, from: Data(legacyJSON.utf8))
     #expect(decoded.preferences.backlightColorCalibration == .neutral)
+    #expect(decoded.preferences.aiLightingStyle == .default)
+}
+
+@Test func aiLightingStyleConfigRoundTripsAndClearsDeletedLibraryBindings() throws {
+    let customID = UUID()
+    let customAnim = try LightingBuiltInPresets.makeStarterTemplate(name: "AI自定义提醒", includeBacklight: true)
+    let saved = SavedLightingAnimation(id: customID, animation: customAnim, updatedAt: Date(timeIntervalSince1970: 1_700_000_000))
+
+    var style = AILightingStyleConfig.default
+    style.codexColor = RGBColor(red: 255, green: 80, blue: 220)
+    style.matrixLayout = .centeredIcon
+    style.workingAnimation = .cometTrail
+    style.alertAnimation = .urgentFlash
+    style.completionEffect = .leftToRightRipple
+    style.customAwaitingAnimationID = customID
+    style.customCompletionAnimationID = customID
+
+    let prefs = AppPreferences(aiLightingStyle: style)
+    let config = try YogoConfiguration(
+        preferences: prefs,
+        animations: [saved],
+        scenes: [SceneProfile(id: "default", name: "默认场景", ambientAnimationID: customID)],
+        defaultSceneID: "default"
+    )
+
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let decoded = try decoder.decode(YogoConfiguration.self, from: try encoder.encode(config))
+    #expect(decoded.preferences.aiLightingStyle == style)
+
+    // Deleting the animation from the library safely clears both scene ambient and AI custom bindings.
+    let outcome = try LightingLibrary.deleteAnimation(id: customID, from: decoded)
+    #expect(outcome.clearedSceneIDs == ["default"])
+    #expect(outcome.configuration.preferences.aiLightingStyle.customAwaitingAnimationID == nil)
+    #expect(outcome.configuration.preferences.aiLightingStyle.customCompletionAnimationID == nil)
 }

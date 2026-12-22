@@ -49,13 +49,54 @@ public struct AIEvent: Codable, Equatable, Sendable, Identifiable {
     public let state: AITaskState
     public let occurredAt: Date
     public let title: String?
+    /// Optional delay (in seconds) after which a `.working` tool event that may block
+    /// for user permission (such as Antigravity `run_command` with `BypassSandbox: true`)
+    /// escalates to `.awaitingUser` unless superseded by a newer event.
+    public let awaitingApprovalAfter: TimeInterval?
 
-    public init(id: String, task: AITaskID, state: AITaskState, occurredAt: Date, title: String? = nil) {
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case task
+        case state
+        case occurredAt
+        case title
+        case awaitingApprovalAfter
+    }
+
+    public init(
+        id: String,
+        task: AITaskID,
+        state: AITaskState,
+        occurredAt: Date,
+        title: String? = nil,
+        awaitingApprovalAfter: TimeInterval? = nil
+    ) {
         self.id = id
         self.task = task
         self.state = state
         self.occurredAt = occurredAt
         self.title = title
+        self.awaitingApprovalAfter = awaitingApprovalAfter
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.task = try container.decode(AITaskID.self, forKey: .task)
+        self.state = try container.decode(AITaskState.self, forKey: .state)
+        self.occurredAt = try container.decode(Date.self, forKey: .occurredAt)
+        self.title = try container.decodeIfPresent(String.self, forKey: .title)
+        self.awaitingApprovalAfter = try container.decodeIfPresent(TimeInterval.self, forKey: .awaitingApprovalAfter)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(task, forKey: .task)
+        try container.encode(state, forKey: .state)
+        try container.encode(occurredAt, forKey: .occurredAt)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(awaitingApprovalAfter, forKey: .awaitingApprovalAfter)
     }
 }
 

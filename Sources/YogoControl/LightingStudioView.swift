@@ -72,11 +72,13 @@ struct LightingStudioView: View {
     @State private var scannerKeyIndex = 0
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             librarySidebar
-                .frame(width: 216)
-
-            Divider().opacity(0.35)
+                .frame(width: 222)
+                .liquidGlassCard(cornerRadius: 14)
+                .padding(.leading, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 26)
 
             VStack(spacing: 0) {
                 if coordinator.selectedTransport == .wireless && draftHasKeys {
@@ -88,9 +90,14 @@ struct LightingStudioView: View {
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Color.orange.opacity(0.12))
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.orange.opacity(0.12))
+                    )
+                    .padding(.horizontal, 22)
+                    .padding(.top, 16)
                 }
 
                 ConsolePage(spacing: 14) {
@@ -114,7 +121,7 @@ struct LightingStudioView: View {
     private var librarySidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("素材库")
+                Label("素材库", systemImage: "square.stack.3d.up")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("\(coordinator.configuration.animations.count)/\(LightingLibrary.defaultMaxItems)")
@@ -122,9 +129,10 @@ struct LightingStudioView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
-            Divider().opacity(0.3)
+            Divider().opacity(0.25).padding(.horizontal, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -193,7 +201,7 @@ struct LightingStudioView: View {
                 .padding(.vertical, 10)
             }
 
-            Divider().opacity(0.35)
+            Divider().opacity(0.25).padding(.horizontal, 10)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
