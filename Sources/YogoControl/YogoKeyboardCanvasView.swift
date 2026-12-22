@@ -95,6 +95,7 @@ struct YogoKeyboardCanvasView: View {
     var maxBoardWidth: CGFloat = .infinity
     var showsStatusLine = true
     var statusOverride: String? = nil
+    var statusTrailing: AnyView? = nil
     var onSelectControl: ((KeyboardControl) -> Void)?
     var onTapKey: ((Int) -> Void)?
     var onTapPixel: ((Int) -> Void)?
@@ -147,7 +148,7 @@ struct YogoKeyboardCanvasView: View {
     // MARK: Status line (fixed height, never shifts layout)
 
     private var statusLine: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             Image(systemName: statusSymbol)
                 .foregroundStyle(.secondary)
                 .frame(width: 14)
@@ -156,9 +157,12 @@ struct YogoKeyboardCanvasView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            if let statusTrailing {
+                statusTrailing
+            }
         }
-        .frame(height: 16)
+        .frame(minHeight: statusTrailing != nil ? 20 : 16)
         .padding(.horizontal, 4)
     }
 

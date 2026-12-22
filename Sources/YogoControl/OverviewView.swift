@@ -21,12 +21,7 @@ struct OverviewView: View {
                     frame: coordinator.engineStatus.activeCompositeFrame,
                     highlightedControl: coordinator.recentTriggeredControl,
                     rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                    triggers: coordinator.configuration.triggers,
-                    onTapDotMatrix: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            coordinator.setEnable3DDotMatrixCloseUp(!coordinator.enable3DDotMatrixCloseUp)
-                        }
-                    }
+                    triggers: coordinator.configuration.triggers
                 )
             } else {
                 YogoKeyboardCanvasView(
@@ -36,10 +31,6 @@ struct OverviewView: View {
                     rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
                     triggers: coordinator.configuration.triggers
                 )
-            }
-
-            if coordinator.keyboardVisualStyle == .realistic && coordinator.enable3DDotMatrixCloseUp {
-                flutedGlassCloseUpCard
             }
 
             dotMatrixBrightnessStrip
@@ -95,77 +86,17 @@ struct OverviewView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
-                if coordinator.keyboardVisualStyle == .realistic {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            coordinator.setEnable3DDotMatrixCloseUp(!coordinator.enable3DDotMatrixCloseUp)
-                        }
-                    } label: {
-                        Label("长虹玻璃特写", systemImage: "rectangle.split.3x1")
-                            .font(.caption.weight(.medium))
+            Toggle("实景键盘", isOn: Binding(
+                get: { coordinator.keyboardVisualStyle == .realistic },
+                set: { enabled in
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(coordinator.enable3DDotMatrixCloseUp ? .accentColor : .secondary)
-                    .controlSize(.small)
-                    .help("展开或收起右上角 6×6 点阵屏正交长虹玻璃折射特写")
                 }
-
-                Toggle("实景键盘", isOn: Binding(
-                    get: { coordinator.keyboardVisualStyle == .realistic },
-                    set: { enabled in
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            coordinator.setKeyboardVisualStyle(enabled ? .realistic : .schematic2D)
-                        }
-                    }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("全局开关：开启后各页面显示实景键盘与长虹玻璃效果；关闭后所有页面统一显示 2D 示意图")
-            }
-        }
-    }
-
-    private var flutedGlassCloseUpCard: some View {
-        SectionCard("6×6 长虹玻璃特写", systemImage: "rectangle.split.3x1") {
-            Button("收起特写") {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    coordinator.setEnable3DDotMatrixCloseUp(false)
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-        } content: {
-            HStack(alignment: .center, spacing: 18) {
-                FlutedGlassDotMatrixView(
-                    pixels: coordinator.engineStatus.activeCompositeFrame?.pixels,
-                    size: 196,
-                    showsHint: false
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("采用固定正交视角，以原生 Metal 物理折射着色器叠加 Cycles 阳极银框与 4 颗黑螺丝，还原 24 棱水平长虹玻璃的折射光晕与深邃暗槽；鼠标悬停可预览棱面流光，收起或关窗自动释放资源。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Divider().opacity(0.3)
-
-                    InfoRow(
-                        label: "点阵亮度",
-                        value: "\(Int((coordinator.dotMatrixBrightness * 100.0).rounded()))%"
-                    )
-                    InfoRow(
-                        label: "活跃点阵图层",
-                        value: layerDisplayName(coordinator.engineStatus.activePixelLayerID)
-                    )
-                    InfoRow(
-                        label: "光学折射",
-                        value: "24 棱水平长虹磨砂玻璃（正交）"
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .help("全局开关：开启后各页面显示实景键盘与点阵屏实景折射效果；关闭后所有页面统一显示 2D 示意图")
         }
     }
 

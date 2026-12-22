@@ -171,6 +171,7 @@ struct RealisticKeyboardCanvasView: View {
     var maxBoardWidth: CGFloat = .infinity
     var showsStatusLine = true
     var statusOverride: String? = nil
+    var statusTrailing: AnyView? = nil
     var onSelectControl: ((KeyboardControl) -> Void)?
     var onTapDotMatrix: (() -> Void)?
 
@@ -194,7 +195,7 @@ struct RealisticKeyboardCanvasView: View {
                         )
 
                     if showsStatusLine {
-                        HStack(spacing: 6) {
+                        HStack(alignment: .center, spacing: 8) {
                             Image(systemName: statusSymbol)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -203,8 +204,12 @@ struct RealisticKeyboardCanvasView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 8)
+                            if let statusTrailing {
+                                statusTrailing
+                            }
                         }
+                        .frame(minHeight: 20)
                         .frame(maxWidth: maxBoardWidth)
                     }
                 }
@@ -261,12 +266,13 @@ struct RealisticKeyboardCanvasView: View {
                     .interpolation(.high)
                     .frame(width: size.width, height: size.height)
 
-                // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow (shines through transparent key gaps)
+                // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow (strictly clipped inside the key-well cavity)
                 if let keys = frame?.keys {
                     Canvas(rendersAsynchronously: false) { ctx, canvasSize in
                         drawKeySeamGlow(keys: keys, manifest: manifest, in: &ctx, size: canvasSize)
                     }
                     .frame(width: size.width, height: size.height)
+                    .clipped()
                     .blendMode(colorScheme == .dark ? .plusLighter : .screen)
                     .allowsHitTesting(false)
                 }
@@ -291,7 +297,7 @@ struct RealisticKeyboardCanvasView: View {
                     .interpolation(.high)
                     .frame(width: glassRect.width, height: glassRect.height)
                     .position(x: glassRect.midX, y: glassRect.midY)
-                    .opacity(colorScheme == .dark ? 0.36 : 0.48)
+                    .opacity(colorScheme == .dark ? 0.56 : 0.68)
                     .allowsHitTesting(false)
 
                 // Additive horizontal refraction sheen through the 24 reeds so lit LEDs bloom authentically.
@@ -403,10 +409,27 @@ struct RealisticKeyboardCanvasView: View {
 
     // MARK: - Layer Drawing Helpers
 
+    private func keyWellBounds(manifest: KeyboardLayoutManifest, size: CGSize) -> CGRect {
+        guard let first = manifest.keys.first else {
+            return CGRect(origin: .zero, size: size)
+        }
+        var union = first.cgRect(in: size)
+        for rect in manifest.keys.dropFirst() {
+            union = union.union(rect.cgRect(in: size))
+        }
+        // Keep a razor-tight margin strictly inside the recessed black key-well border so
+        // backlight blur/shadows never bleed onto the anodized silver CNC bezel or outside the chassis.
+        let innerGap = max(1.0, size.width * 0.0024)
+        return union.insetBy(dx: -innerGap, dy: -innerGap)
+    }
+
     private func drawKeySeamGlow(keys: [YogoCore.RGBColor], manifest: KeyboardLayoutManifest, in ctx: inout GraphicsContext, size: CGSize) {
         let count = min(keys.count, manifest.keys.count)
-        let spread = max(2.2, size.width * 0.0055)
-        let blurRadius = max(4.0, size.width * 0.0095)
+        let keyWellRect = keyWellBounds(manifest: manifest, size: size)
+        ctx.clip(to: Path(roundedRect: keyWellRect, cornerRadius: max(5, size.height * 0.018), style: .continuous))
+
+        let spread = max(2.0, size.width * 0.0050)
+        let blurRadius = max(3.6, size.width * 0.0088)
 
         var softPass = ctx
         softPass.addFilter(.blur(radius: blurRadius))
@@ -418,7 +441,7 @@ struct RealisticKeyboardCanvasView: View {
             let inflated = rect.insetBy(dx: -spread, dy: -spread)
             let path = Path(roundedRect: inflated, cornerRadius: max(3, rect.height * 0.16), style: .continuous)
             let color = rgb.swiftUIColor
-            softPass.fill(path, with: .color(color.opacity(colorScheme == .dark ? 0.92 : 0.72)))
+            softPass.fill(path, with: .color(color.opacity(colorScheme == .dark ? 0.90 : 0.72)))
 
             // Crisp bright LED core bleeding right along the seam gap.
             let seamPath = Path(roundedRect: rect.insetBy(dx: -spread * 0.45, dy: -spread * 0.45), cornerRadius: max(2.5, rect.height * 0.14), style: .continuous)
@@ -430,12 +453,12 @@ struct RealisticKeyboardCanvasView: View {
         let glassRect = manifest.dotMatrixGlass.cgRect(in: size)
         ctx.clip(to: Path(roundedRect: glassRect.insetBy(dx: 1, dy: 1), cornerRadius: max(4, glassRect.width * 0.08), style: .continuous))
 
-        // Deep dark recessed cavity backing so the full-board mini dot-matrix matches the close-up fluted glass contrast.
+        // Subtle milky white-tinted frosted backing (matches real YOGO 75 PRO white-tinted fluted glass; unlit dots remain hidden).
         let cavityInset = glassRect.width * 0.155
         let cavityRect = glassRect.insetBy(dx: cavityInset, dy: cavityInset)
         ctx.fill(
             Path(roundedRect: cavityRect, cornerRadius: max(2, cavityRect.width * 0.06), style: .continuous),
-            with: .color(Color(white: colorScheme == .dark ? 0.08 : 0.16).opacity(colorScheme == .dark ? 0.72 : 0.56))
+            with: .color(Color(white: colorScheme == .dark ? 0.34 : 0.74).opacity(colorScheme == .dark ? 0.28 : 0.22))
         )
 
         // Horizontal fluted-glass refraction streaks (light stretches horizontally along the 24 reeds).
@@ -461,9 +484,6 @@ struct RealisticKeyboardCanvasView: View {
                 // Bright center hot-spot
                 let hotspot = Path(roundedRect: r.insetBy(dx: r.width * 0.22, dy: r.height * 0.22), cornerRadius: r.width * 0.2)
                 ctx.fill(hotspot, with: .color(Color.white.opacity(0.42)))
-            } else {
-                let offDot = Path(roundedRect: r, cornerRadius: r.width * 0.24)
-                ctx.fill(offDot, with: .color(Color.black.opacity(0.32)))
             }
         }
     }
@@ -626,8 +646,8 @@ struct RealisticKeyboardCanvasView: View {
             return "\(pos?.label ?? "?") · LED #\(index) · 矩阵 R\(pos?.row ?? 0) C\(pos?.column ?? 0)"
         case .pixel:
             return onTapDotMatrix != nil
-                ? "6×6 长虹玻璃点阵屏 · 点击展开正交折射特写"
-                : "6×6 长虹玻璃点阵屏（实时只读镜像）"
+                ? "6×6 点阵屏 · 点击切换实景折射预览"
+                : "6×6 点阵屏（实时只读镜像）"
         case .control(let control):
             let hint = triggers.first(where: { $0.control == control })?.trigger.label
             return AppCoordinator.controlLabel(control) + (hint.map { " · 触发键 \($0)" } ?? " · 未绑定")
@@ -635,7 +655,7 @@ struct RealisticKeyboardCanvasView: View {
             if let statusOverride { return statusOverride }
             return mode == .controlPicker
                 ? "点击旋钮、旋钮上方的 ↺ / ↻ 或黑白双侧键选择要配置的控件"
-                : "实景键盘镜像（三层贴图合成 · 点阵屏可点击展开长虹玻璃特写）"
+                : "实景键盘镜像（三层贴图合成 · 实时只读镜像，不抢 HID 锁）"
         }
     }
 }

@@ -310,7 +310,7 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
         uniforms = FlutedGlassUniforms(
             cavityRect: cavityBounds,
             hoverState: SIMD4<Float>(hoverUV.x, hoverUV.y, hoverUV.z, isDarkMode ? 1.0 : 0.0),
-            glassParams: SIMD4<Float>(24.0, 0.0175, 2.0, 0.0)
+            glassParams: SIMD4<Float>(24.0, 0.0125, 2.0, 0.0)
         )
         return true
     }
@@ -362,7 +362,6 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
     };
 
     vertex VertexOut flutedVertex(uint vid [[vertex_id]]) {
-        // Full-screen oversized triangle covering [0, 1] x [0, 1] with top-left UV origin.
         float2 pos[3] = {
             float2(-1.0, -1.0),
             float2( 3.0, -1.0),
@@ -384,21 +383,20 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
     }
 
-    // Evaluates the 6x6 LED field at a refracted coordinate (x, y) under the frosted glass.
-    // Returns (core + anisotropic fluted horizontal scatter + soft cavity bounce).
-    static float3 sampleLEDField(
+    // Evaluates the 6x6 LED field diffused through milky white-tinted frosted acrylic.
+    // Smooth, dreamy frosted diffusion (matching real physical YOGO 75 PRO milky fluted glass)
+    // with wide horizontal flute scattering and subtle soft spillover onto the milky outer rim.
+    static float3 sampleMilkyFrostedLEDField(
         float2 pt,
         float4 cavityRect,
-        constant float4 *leds,
-        float frostedScale
+        constant float4 *leds
     ) {
         float2 cMin = cavityRect.xy;
         float2 cMax = cavityRect.zw;
         float2 cSize = cMax - cMin;
 
-        // Slight inner margin matching physical LED 1.1..6.6 inside 22.1mm substrate.
-        float2 gridMin = cMin + cSize * 0.015;
-        float2 gridSize = cSize * 0.970;
+        float2 gridMin = cMin + cSize * 0.02;
+        float2 gridSize = cSize * 0.96;
         float2 step = gridSize / 6.0;
 
         float3 accum = float3(0.0);
@@ -406,8 +404,7 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
         for (int row = 0; row < 6; ++row) {
             float cy = gridMin.y + (float(row) + 0.5) * step.y;
             float dy = pt.y - cy;
-            // Quick vertical reject for far rows
-            if (abs(dy) > step.y * 2.4) continue;
+            if (abs(dy) > step.y * 3.4) continue;
 
             for (int col = 0; col < 6; ++col) {
                 float4 led = leds[row * 6 + col];
@@ -415,24 +412,23 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
 
                 float cx = gridMin.x + (float(col) + 0.5) * step.x;
                 float dx = pt.x - cx;
-                if (abs(dx) > step.x * 2.8) continue;
+                if (abs(dx) > step.x * 3.8) continue;
 
                 float2 d = float2(dx, dy) / step;
 
-                // 1) Crisp frosted square-ish SMD LED body refracted through reeds
-                float2 boxD = max(abs(d) - float2(0.28, 0.24), 0.0);
-                float coreDist2 = dot(boxD * float2(1.0, 1.12), boxD * float2(1.0, 1.12));
-                float core = exp(-coreDist2 * (16.0 / frostedScale));
+                // 1) Distinct yet softly frosted milk-glass orb (matches Image 3's luminous soft LEDs)
+                float coreDist2 = (d.x * d.x) * 1.18 + (d.y * d.y) * 1.42;
+                float core = exp(-coreDist2 * 3.35) * 0.80;
 
-                // 2) Anisotropic horizontal fluted-glass light streak (spreads wider along X flutes)
-                float streakDist2 = (d.x * d.x) * 0.72 + (d.y * d.y) * 2.35;
-                float streak = exp(-streakDist2 * 2.35) * 0.44;
+                // 2) Anisotropic horizontal fluted-glass streak (light stretches smoothly along horizontal flutes)
+                float streakDist2 = (d.x * d.x) * 0.48 + (d.y * d.y) * 2.15;
+                float streak = exp(-streakDist2 * 1.75) * 0.28;
 
-                // 3) Soft diffused inner-cavity bounce
-                float bounceDist2 = dot(d, d);
-                float bounce = exp(-bounceDist2 * 0.85) * 0.13;
+                // 3) Wide milky internal subsurface glow (soft aura tinting neighboring frosted glass)
+                float scatterDist2 = dot(d, d);
+                float scatter = exp(-scatterDist2 * 0.62) * 0.10;
 
-                accum += led.rgb * (core * 1.18 + streak + bounce);
+                accum += led.rgb * (core + streak + scatter);
             }
         }
         return accum;
@@ -445,134 +441,144 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
     ) {
         float2 uv = in.uv;
         float reedCount = u.glassParams.x;       // 24 horizontal reeds
-        float refractK = u.glassParams.y;        // physical Snell displacement
+        float refractK = u.glassParams.y;        // physical Snell vertical step
         bool isDark = u.hoverState.w > 0.5;
 
         // Cylindrical horizontal reed phase p in [-1, 1]
         float reedCoord = uv.y * reedCount;
         float p = fract(reedCoord) * 2.0 - 1.0;
 
-        // Cylindrical arc normal for a PMMA horizontal flute (n ~ 1.49)
-        float ny = clamp(p * 0.78, -0.92, 0.92);
-        float nz = sqrt(max(0.06, 1.0 - ny * ny));
+        // Smooth cylindrical flute normal (gentle curvature so glass looks frosted acrylic, not ribbed metal)
+        float ny = clamp(p * 0.62, -0.82, 0.82);
+        float nz = sqrt(max(0.18, 1.0 - ny * ny));
 
-        // Snell vertical refraction displacement (steepest near reed valleys)
-        float snellShift = p * (1.0 + 0.34 * p * p) * refractK;
+        // Subtle Snell vertical refraction across each horizontal flute
+        float snellShift = p * (1.0 + 0.20 * p * p) * refractK;
 
-        // Subtle RGB chromatic dispersion across the horizontal flute
-        float2 uvR = float2(uv.x, clamp(uv.y - snellShift * 0.95, 0.0, 1.0));
+        // Delicate RGB dispersion across the frosted flutes
+        float2 uvR = float2(uv.x, clamp(uv.y - snellShift * 0.96, 0.0, 1.0));
         float2 uvG = float2(uv.x, clamp(uv.y - snellShift * 1.00, 0.0, 1.0));
-        float2 uvB = float2(uv.x, clamp(uv.y - snellShift * 1.06, 0.0, 1.0));
+        float2 uvB = float2(uv.x, clamp(uv.y - snellShift * 1.05, 0.0, 1.0));
 
-        // --- 1. Under-glass substrate: recessed dark LED well vs outer silver shelf ---
+        // --- 1. Milky white-tinted frosted acrylic base (matches Image 2 off & Image 3 lit) ---
         float2 cavCenter = (u.cavityRect.xy + u.cavityRect.zw) * 0.5;
         float2 cavHalf = (u.cavityRect.zw - u.cavityRect.xy) * 0.5;
+        float cavSDF = roundedBoxSDF(uvG - cavCenter, cavHalf, 0.028);
 
-        // Evaluate substrate through refracted G coordinate so cavity edges refract organically!
-        float cavSDF = roundedBoxSDF(uvG - cavCenter, cavHalf, 0.012);
-        // Frosted acrylic edge blur (~2.6% of glass width) matching Glass_Off.png
-        float insideCavity = 1.0 - smoothstep(-0.022, 0.024, cavSDF);
+        // Soft frosted cavity transition (no sharp black cutout, no visible unlit LED grid!)
+        float insideCavity = 1.0 - smoothstep(-0.065, 0.055, cavSDF);
 
-        // Unlit outer silver shelf seen through frosted fluted glass
-        float3 shelfDark = float3(0.30, 0.33, 0.37);
-        float3 shelfLight = float3(0.75, 0.78, 0.81);
-        float3 shelfBase = isDark ? shelfDark : shelfLight;
+        float3 ledR = sampleMilkyFrostedLEDField(uvR, u.cavityRect, leds);
+        float3 ledG = sampleMilkyFrostedLEDField(uvG, u.cavityRect, leds);
+        float3 ledB = sampleMilkyFrostedLEDField(uvB, u.cavityRect, leds);
+        float3 ledEnergy = float3(ledR.r, ledG.g, ledB.b);
 
-        // Unlit deep matte charcoal-slate recessed cavity (never whitewashed!)
-        float3 wellDark = float3(0.062, 0.070, 0.084);
-        float3 wellLight = float3(0.155, 0.172, 0.198);
-        float3 wellBase = isDark ? wellDark : wellLight;
-
-        // Subtle recessed inner wall shadow along top & left of the LED well
-        float topWallShadow = smoothstep(0.0, 0.055, uvG.y - u.cavityRect.y);
-        float leftWallShadow = smoothstep(0.0, 0.040, uvG.x - u.cavityRect.x);
-        wellBase *= mix(0.76, 1.0, topWallShadow * 0.7 + leftWallShadow * 0.3);
-
-        float3 substrate = mix(shelfBase, wellBase, insideCavity);
-
-        // Subtle unlit LED dark micro-grid faintly visible inside the dark cavity
-        float2 cSize = u.cavityRect.zw - u.cavityRect.xy;
-        float2 gLocal = (uvG - (u.cavityRect.xy + cSize * 0.015)) / (cSize * 0.970);
-        if (all(gLocal >= 0.0) && all(gLocal <= 1.0)) {
-            float2 cellUV = fract(gLocal * 6.0) - 0.5;
-            float cellBox = smoothstep(0.46, 0.32, max(abs(cellUV.x), abs(cellUV.y)));
-            substrate = mix(substrate, substrate * 0.80, cellBox * insideCavity * 0.55);
+        float totalBoardEnergy = 0.0;
+        for (int i = 0; i < 36; ++i) {
+            totalBoardEnergy += leds[i].a * (leds[i].r + leds[i].g + leds[i].b);
         }
+        float litFactor = smoothstep(0.0, 2.0, totalBoardEnergy);
 
-        // --- 2. 24-reed horizontal fluted glass ambient shading (crisp dark/light ribs) ---
-        // Top-down studio light slightly offset upward (-Y) produces classic upper-ridge highlight
-        // and lower-valley shadow on every horizontal cylinder.
-        float3 lightDir = normalize(float3(-0.10, -0.42, 0.90));
+        // Outer milky white-silver frosted rim over anodized CNC aluminum
+        float3 rimDark = float3(0.68, 0.71, 0.75);
+        float3 rimLight = float3(0.84, 0.86, 0.89);
+        float3 rimBase = isDark ? rimDark : rimLight;
+
+        // Inner cavity seen through white-tinted frosted glass:
+        // - Off (Image 2): luminous milky frosted silver-grey (unlit dark dots completely invisible)
+        // - Lit (Image 3): refined cool-slate frosted haze (~0.34 dark / ~0.44 light) so colors pop vividly!
+        float3 wellDarkOff = float3(0.56, 0.59, 0.63);
+        float3 wellDarkLit = float3(0.30, 0.34, 0.40);
+        float3 wellLightOff = float3(0.76, 0.78, 0.81);
+        float3 wellLightLit = float3(0.45, 0.49, 0.55);
+
+        float3 wellBase = isDark
+            ? mix(wellDarkOff, wellDarkLit, litFactor)
+            : mix(wellLightOff, wellLightLit, litFactor);
+
+        // Soft internal depth vignette inside the cavity (subtle natural shadow, zero black box edges)
+        float cavityDepth = smoothstep(0.0, 0.16, -cavSDF);
+        wellBase *= mix(1.03, 0.92, cavityDepth);
+
+        float3 substrate = mix(rimBase, wellBase, insideCavity);
+
+        // Subtle top-to-bottom studio gradient
+        substrate *= mix(1.03, 0.95, uv.y);
+
+        // --- 2. Ultra-refined 24-reed translucent frosted horizontal lines (Image 2 & Image 3) ---
+        float3 lightDir = normalize(float3(-0.06, -0.40, 0.91));
         float3 reedNormal = normalize(float3(0.0, ny, nz));
         float ndotl = max(0.0, dot(reedNormal, lightDir));
 
-        // Valley groove ambient occlusion at |p| -> 1 (soft frosty translucency on light silver border,
-        // crisp dark/light ribbing inside the recessed dark cavity matching Glass_Off.png).
-        float valleyFloor = isDark ? 0.70 : mix(0.84, 0.72, insideCavity);
-        float valleyAO = mix(valleyFloor, 1.0, smoothstep(1.0, 0.52, abs(p)));
-        float ribShading = mix(isDark ? 0.84 : 0.90, isDark ? 1.12 : 1.08, ndotl) * valleyAO;
+        // Gentle, silky flute shading + delicate thin translucent seam line (NO heavy zebra bars!)
+        float seamLine = smoothstep(0.76, 1.0, abs(p));
+        float grooveShade = mix(1.0, isDark ? 0.87 : 0.90, seamLine);
+        float gentleCurve = mix(0.955, 1.035, ndotl);
 
-        float3 glassColor = substrate * ribShading;
+        float3 glassColor = substrate * gentleCurve * grooveShade;
 
-        // Restrained frosted glass top-edge specular ribbon on each reed ridge
+        // Subtle crisp fine specular hairline along each flute crest (very delicate!)
         float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
-        float ridgeSpec = pow(max(0.0, dot(reedNormal, halfVec)), 18.0);
-        float specIntensity = isDark ? 0.085 : 0.115;
-        glassColor += float3(0.92, 0.95, 1.0) * ridgeSpec * specIntensity * mix(1.0, 0.55, insideCavity);
+        float ridgeSpec = pow(max(0.0, dot(reedNormal, halfVec)), 28.0);
+        glassColor += float3(0.96, 0.98, 1.0) * ridgeSpec * (isDark ? 0.048 : 0.055);
 
-        // --- 3. Real-time 36-LED optical transmission + Snell refraction + chromatic dispersion ---
-        float3 ledR = sampleLEDField(uvR, u.cavityRect, leds, 1.0);
-        float3 ledG = sampleLEDField(uvG, u.cavityRect, leds, 1.0);
-        float3 ledB = sampleLEDField(uvB, u.cavityRect, leds, 1.0);
-        float3 ledEnergy = float3(ledR.r, ledG.g, ledB.b);
+        // Delicate micro-brushed horizontal acrylic texture
+        float rowStreak = fract(sin(floor(uv.y * 460.0) * 91.7) * 43758.5453) - 0.5;
+        glassColor += rowStreak * 0.010;
 
-        // Flute optical caustic modulation: bright through convex crest, subtle dark rib at valley!
-        float caustic = 0.72 + 0.38 * pow(nz, 1.35);
-        // Subtle dark valley interference line right over glowing LEDs (signature fluted glass look!)
-        float valleyRib = mix(0.76, 1.0, smoothstep(1.0, 0.72, abs(p)));
-        float3 transmitted = ledEnergy * caustic * valleyRib;
+        // --- 3. Real-time 36-LED milky frosted transmission (vivid color aura + soft white-hot cores) ---
+        // Delicate horizontal refraction ribbing visible across the glowing light (just like Image 3!)
+        float caustic = 0.92 + 0.12 * nz;
+        float fineReedLine = mix(1.0, 0.88, seamLine);
+        float3 transmitted = ledEnergy * caustic * fineReedLine;
 
-        // Slightly attenuate bleed onto the outer frosted silver border so cavity reads crisply
-        float borderAtten = mix(0.42, 1.0, smoothstep(-0.08, 0.03, -cavSDF));
-        transmitted *= borderAtten;
+        // Soft luminous spillover onto the frosted white outer rim (matching Image 3)
+        float borderSpill = mix(0.42, 1.0, smoothstep(-0.16, 0.02, -cavSDF));
+        transmitted *= borderSpill;
 
-        // Filmic highlight shoulder: preserves vivid RGB hue in halos while letting bright LED
-        // centers bloom gently toward incandescent frosted white (just like Glass_On.png).
+        // Preserve vivid chromatic saturation (rich sky-blue & electric violet!), lifting to pure
+        // incandescent frosted white ONLY at genuinely intense LED peaks (luma > 0.95) or neutral white LEDs.
+        float maxChan = max(transmitted.r, max(transmitted.g, transmitted.b));
+        float minChan = min(transmitted.r, min(transmitted.g, transmitted.b));
+        float chroma = maxChan - minChan;
         float luma = dot(transmitted, float3(0.2126, 0.7152, 0.0722));
-        float3 whiteCore = float3(luma);
-        float desat = smoothstep(0.72, 1.85, luma) * 0.58;
-        float3 styledLED = mix(transmitted, whiteCore, desat);
-        // Soft Reinhard-style highlight compression to prevent harsh digital clipping
-        styledLED = styledLED / (1.0 + styledLED * 0.42);
 
-        glassColor += styledLED * (isDark ? 1.08 : 0.98);
+        // Hue-preserving milky frosted-diffuser blend:
+        // Keeps vivid purple/blue/amber/mint saturation intact without clipping to washed-out pink/white!
+        float peak = max(maxChan, 0.0001);
+        float mappedPeak = peak / (1.0 + peak * 0.42);
+        float3 huePreserved = transmitted * (mappedPeak / peak);
+        // Only neutral-white or ultra-intense cores lift gently toward incandescent white
+        float coreWhiteLift = smoothstep(0.95, 1.95, peak) * (0.28 - 0.18 * clamp(chroma / peak, 0.0, 1.0));
+        float3 styledLED = mix(huePreserved, float3(mappedPeak), clamp(coreWhiteLift, 0.0, 0.30));
 
-        // --- 4. Subtle mouse-hover specular glint flowing across the 24 cylindrical reeds ---
+        float glowCoverage = 1.0 - exp(-peak * 1.55);
+        float3 tintedGlass = mix(glassColor, glassColor * (isDark ? 0.34 : 0.44), glowCoverage * 0.78);
+        float3 bloomed = tintedGlass + styledLED * (isDark ? 1.14 : 1.06);
+        glassColor = clamp(bloomed, 0.0, 1.0);
+
+        // Crisp translucent top-surface flute sheen riding gently over the glowing LEDs
+        glassColor += float3(0.95, 0.97, 1.0) * (ridgeSpec * 0.032 - seamLine * 0.025);
+
+        // --- 4. Subtle mouse-hover specular glint gliding across the 24 cylindrical flutes ---
         if (u.hoverState.z > 0.5) {
             float2 hUV = u.hoverState.xy;
             float2 toHover = uv - hUV;
-            // Light source gently tracks cursor over the glass
-            float3 hoverLight = normalize(float3((hUV.x - uv.x) * 1.8, (hUV.y - uv.y) * 1.8 - 0.18, 0.85));
+            float3 hoverLight = normalize(float3((hUV.x - uv.x) * 1.6, (hUV.y - uv.y) * 1.6 - 0.16, 0.88));
             float3 hoverHalf = normalize(hoverLight + float3(0.0, 0.0, 1.0));
-            float hoverSpec = pow(max(0.0, dot(reedNormal, hoverHalf)), 28.0);
-            float hoverFalloff = exp(-dot(toHover, toHover) * 5.2);
-            float glintStrength = isDark ? 0.18 : 0.24;
-            glassColor += float3(0.90, 0.95, 1.0) * hoverSpec * hoverFalloff * glintStrength;
+            float hoverSpec = pow(max(0.0, dot(reedNormal, hoverHalf)), 26.0);
+            float hoverFalloff = exp(-dot(toHover, toHover) * 4.8);
+            glassColor += float3(0.96, 0.98, 1.0) * hoverSpec * hoverFalloff * 0.14;
         }
 
-        // --- 5. Frosted glass outer bevel edge catch-light (1.5mm acrylic edge thickness) ---
+        // --- 5. Translucent milky acrylic outer chamfered thickness rim ---
         float edgeSDF = roundedBoxSDF(uv - float2(0.5), float2(0.495), 0.072);
-        float innerBevel = smoothstep(-0.030, -0.002, edgeSDF) * (1.0 - smoothstep(-0.002, 0.008, edgeSDF));
-        float topLeftBias = clamp(0.65 - (uv.x - 0.5) * 0.45 - (uv.y - 0.5) * 0.75, 0.15, 1.0);
-        glassColor += float3(0.92, 0.95, 1.0) * innerBevel * topLeftBias * (isDark ? 0.22 : 0.34);
+        float innerBevel = smoothstep(-0.026, -0.003, edgeSDF) * (1.0 - smoothstep(-0.003, 0.008, edgeSDF));
+        float topLeftBias = clamp(0.68 - (uv.x - 0.5) * 0.35 - (uv.y - 0.5) * 0.65, 0.25, 1.0);
+        glassColor += float3(0.96, 0.98, 1.0) * innerBevel * topLeftBias * (isDark ? 0.18 : 0.22);
 
-        // Subtle dark outer edge contact shadow right where the glass meets the CNC aluminum
-        float outerEdgeAO = smoothstep(-0.014, 0.003, edgeSDF);
-        glassColor *= mix(1.0, isDark ? 0.72 : 0.84, outerEdgeAO);
-
-        // Gentle subtle frosted micro-grain (high-frequency deterministic hash, barely perceptible)
-        float grain = fract(sin(dot(floor(uv * 320.0), float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-        glassColor += grain * (isDark ? 0.010 : 0.008);
+        float outerSeam = smoothstep(-0.010, 0.003, edgeSDF);
+        glassColor *= mix(1.0, isDark ? 0.85 : 0.91, outerSeam);
 
         return float4(clamp(glassColor, 0.0, 1.0), 1.0);
     }

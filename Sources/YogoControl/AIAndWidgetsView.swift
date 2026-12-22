@@ -61,7 +61,7 @@ struct AIAndWidgetsView: View {
                                 }
                             } label: {
                                 Label(
-                                    showAIDashboardGlass ? "切回 2D 点阵" : "长虹玻璃预览",
+                                    showAIDashboardGlass ? "2D 点阵" : "实景预览",
                                     systemImage: showAIDashboardGlass ? "square.grid.3x3" : "rectangle.split.3x1"
                                 )
                                 .font(.system(size: 10, weight: .medium))

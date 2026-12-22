@@ -70,8 +70,8 @@ struct LightingStudioView: View {
     // Hardware scanner drawer
     @State private var showScannerDrawer = false
     @State private var scannerKeyIndex = 0
-    @State private var showPixelFlutedGlass = false
-    @State private var previewRealisticWhilePainting = false
+    @State private var showPixelRealistic = false
+    @State private var boardViewPreference: Bool? = nil // nil = auto (realistic for dot-only, 2D for key-painting)
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -103,8 +103,8 @@ struct LightingStudioView: View {
                 }
 
                 ConsolePage(spacing: 14) {
-                    editorToolbarCard
-                    dualCanvasStage
+                    heroKeyboardStage
+                    pixelAndToolRow
                     keyframeTimelineCard
                     scannerDrawer
                 }
@@ -118,9 +118,12 @@ struct LightingStudioView: View {
         }
         .onChange(of: coordinator.keyboardVisualStyle) { _, style in
             if style == .schematic2D {
-                showPixelFlutedGlass = false
-                previewRealisticWhilePainting = false
+                showPixelRealistic = false
+                boardViewPreference = nil
             }
+        }
+        .onChange(of: draftHasKeys) { _, _ in
+            boardViewPreference = nil
         }
     }
 
@@ -168,6 +171,7 @@ struct LightingStudioView: View {
                                 }
                                 Spacer(minLength: 4)
                                 Button("预览") {
+                                    stopLocalPlayback()
                                     Task { await coordinator.previewLibraryAnimation(preset.animation, label: preset.title) }
                                 }
                                 .buttonStyle(.borderless)
@@ -211,6 +215,7 @@ struct LightingStudioView: View {
                                 }
                                 Spacer(minLength: 4)
                                 Button("预览") {
+                                    stopLocalPlayback()
                                     Task { await coordinator.previewLibraryAnimation(preset.animation, label: preset.title) }
                                 }
                                 .buttonStyle(.borderless)
@@ -342,7 +347,10 @@ struct LightingStudioView: View {
                 }
                 Spacer(minLength: 4)
                 Menu {
-                    Button("键盘预览") { Task { await coordinator.previewLibraryAnimation(saved.animation) } }
+                    Button("键盘预览") {
+                        stopLocalPlayback()
+                        Task { await coordinator.previewLibraryAnimation(saved.animation) }
+                    }
                     Menu("绑定为 AI 动效") {
                         ForEach(AIAnimationSlot.allCases) { slot in
                             let isBound = coordinator.aiLightingStyle.customAnimationID(for: slot) == saved.id
@@ -416,18 +424,259 @@ struct LightingStudioView: View {
         }
     }
 
-    // MARK: - Responsive Editor Toolbar
+    // MARK: - Top Row: Frameless Full-Width Hero Keyboard (Overview-Style + Bottom-Right 2D/实景 Switch)
 
-    private var editorToolbarCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FlowLayout(spacing: 10, lineSpacing: 8) {
-                TextField("作品名称", text: $draftName)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(width: 170)
-                    .onChange(of: draftName) { _, _ in
-                        if !suppressDirtyTracking { isDirty = true }
+    private var isShowingRealisticBoard: Bool {
+        guard coordinator.keyboardVisualStyle == .realistic else { return false }
+        if let boardViewPreference { return boardViewPreference }
+        return !draftHasKeys
+    }
+
+    private var boardStyleTrailingControl: AnyView? {
+        guard coordinator.keyboardVisualStyle == .realistic else { return nil }
+        let binding = Binding<Bool>(
+            get: { isShowingRealisticBoard },
+            set: { newValue in
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    boardViewPreference = newValue
+                }
+            }
+        )
+        return AnyView(
+            Picker("键盘显示", selection: binding) {
+                Text("2D").tag(false)
+                Text("实景").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.mini)
+            .frame(width: 96)
+        )
+    }
+
+    private var heroKeyboardStage: some View {
+        let displayFrame = currentDisplayFrame
+        let liveSynced = isKeyboardPreviewActive
+        let statusHint: String? = {
+            if liveSynced {
+                return isShowingRealisticBoard
+                    ? "键盘实时同步预览中（与实体键盘及下方点阵屏同步）"
+                    : "键盘实时同步预览中（点击按键可退出预览并涂色）"
+            }
+            if isLocalPlaying {
+                return "离线播放预览中（仅本地界面演示，不发送至键盘）"
+            }
+            if isShowingRealisticBoard {
+                return draftHasKeys
+                    ? "实景整机预览 · 右下角切「2D」可逐键精准涂色"
+                    : "实景整机预览 · 开启背光通道后可在 2D 模式下逐键涂色"
+            }
+            return draftHasKeys
+                ? "点击或拖动按键即可涂色（悬浮查看按键灯位编号）"
+                : "2D 整机预览 · 开启背光通道后可直接点击或拖动按键涂色"
+        }()
+
+        return Group {
+            if isShowingRealisticBoard {
+                RealisticKeyboardCanvasView(
+                    mode: .liveMirror,
+                    frame: displayFrame,
+                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                    triggers: coordinator.configuration.triggers,
+                    showsStatusLine: true,
+                    statusOverride: statusHint,
+                    statusTrailing: boardStyleTrailingControl,
+                    onTapDotMatrix: draftHasPixels ? {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showPixelRealistic.toggle()
+                        }
+                    } : nil
+                )
+            } else {
+                YogoKeyboardCanvasView(
+                    mode: draftHasKeys ? .keyPainter : .liveMirror,
+                    frame: displayFrame,
+                    rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+                    triggers: coordinator.configuration.triggers,
+                    showsStatusLine: true,
+                    statusOverride: statusHint,
+                    statusTrailing: boardStyleTrailingControl,
+                    onTapKey: { keyIndex in
+                        guard draftHasKeys else { return }
+                        applyTool(toKey: keyIndex)
+                    },
+                    onTapPixel: { pixelIndex in
+                        guard draftHasPixels else { return }
+                        applyTool(toPixel: pixelIndex)
                     }
+                )
+            }
+        }
+    }
+
+    // MARK: - Second Row: 6×6 Dot-Matrix Card + Channels & Brush Tools Card
+
+    private var pixelAndToolRow: some View {
+        let displayFrame = currentDisplayFrame
+        let isGlobalRealistic = (coordinator.keyboardVisualStyle == .realistic)
+        let showingRealisticDot = isGlobalRealistic && showPixelRealistic
+
+        return Group {
+            if draftHasPixels {
+                AdaptiveColumnsLayout(minColumnWidth: 280, maxColumns: 2, spacing: 14) {
+                    dotMatrixCard(
+                        displayFrame: displayFrame,
+                        isGlobalRealistic: isGlobalRealistic,
+                        showingRealisticDot: showingRealisticDot
+                    )
+                    brushAndChannelsCard
+                }
+            } else {
+                brushAndChannelsCard
+            }
+        }
+    }
+
+    private func dotMatrixCard(
+        displayFrame: LightingFrame?,
+        isGlobalRealistic: Bool,
+        showingRealisticDot: Bool
+    ) -> some View {
+        SectionCard(
+            showingRealisticDot ? "点阵屏预览" : "6×6 点阵像素画板",
+            systemImage: showingRealisticDot ? "rectangle.split.3x1" : "square.grid.3x3"
+        ) {
+            HStack(spacing: 6) {
+                if !showingRealisticDot {
+                    StatusChip(text: activeTool.label, color: .accentColor, filled: true)
+                }
+                if isGlobalRealistic {
+                    Picker("点阵显示", selection: $showPixelRealistic) {
+                        Text("画板").tag(false)
+                        Text("实景").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .frame(width: 102)
+                }
+            }
+        } content: {
+            VStack {
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer(minLength: 0)
+                    if showingRealisticDot {
+                        FlutedGlassDotMatrixView(
+                            pixels: displayFrame?.pixels,
+                            size: 196,
+                            showsHint: false
+                        )
+                    } else {
+                        DotMatrix6x6View(
+                            pixels: displayFrame?.pixels,
+                            cellSize: 24,
+                            spacing: 5,
+                            interactive: true,
+                            onTapPixel: { idx in
+                                applyTool(toPixel: idx)
+                            }
+                        )
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(YogoBoardPalette.screenBezel)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                )
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var brushAndChannelsCard: some View {
+        SectionCard("通道与画笔工具", systemImage: "paintbrush.pointed") {
+            if isKeyboardPreviewActive {
+                StatusChip(
+                    text: "键盘实时同步",
+                    systemImage: "dot.radiowaves.left.and.right",
+                    color: .green,
+                    filled: true
+                )
+            } else if isLocalPlaying {
+                StatusChip(
+                    text: String(format: "离线 %.1f / %.1fs", localElapsed, draftDuration),
+                    systemImage: "play.fill",
+                    color: .accentColor,
+                    filled: true
+                )
+            } else if isDirty {
+                StatusChip(text: "未保存", color: .orange, filled: true)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 8) {
+                    TextField("作品名称", text: $draftName)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .onChange(of: draftName) { _, _ in
+                            if !suppressDirtyTracking { isDirty = true }
+                        }
+
+                    if let selectedID = selectedLibraryID {
+                        let boundSlots = coordinator.aiLightingStyle.boundSlots(for: selectedID)
+                        Menu {
+                            ForEach(AIAnimationSlot.allCases) { slot in
+                                let isBound = coordinator.aiLightingStyle.customAnimationID(for: slot) == selectedID
+                                Button {
+                                    Task {
+                                        await coordinator.bindLibraryAnimation(isBound ? nil : selectedID, to: slot)
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(slot.label)
+                                        if isBound {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(
+                                boundSlots.isEmpty
+                                    ? "绑定 AI"
+                                    : "已绑：\(boundSlots.map(\.shortBadge).joined(separator: "/"))",
+                                systemImage: "sparkles"
+                            )
+                            .font(.caption.weight(.medium))
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
+
+                FlowLayout(spacing: 12, lineSpacing: 6) {
+                    Toggle("点阵通道 (6×6)", isOn: Binding(
+                        get: { draftHasPixels },
+                        set: { toggleChannelPixels($0) }
+                    ))
+                    .controlSize(.small)
+
+                    Toggle("背光通道 (84 键)", isOn: Binding(
+                        get: { draftHasKeys },
+                        set: { toggleChannelKeys($0) }
+                    ))
+                    .controlSize(.small)
+                }
+
+                Divider().opacity(0.3)
 
                 Picker("工具", selection: $activeTool) {
                     ForEach(EditorTool.allCases) { tool in
@@ -437,264 +686,51 @@ struct LightingStudioView: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .controlSize(.small)
-                .frame(width: 196)
 
-                HStack(spacing: 5) {
-                    ForEach(Array(paletteSwatches.enumerated()), id: \.offset) { _, swatch in
-                        Circle()
-                            .fill(swatch.swiftUIColor)
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Circle().strokeBorder(
-                                    brushColor == swatch ? Color.primary : Color.primary.opacity(0.18),
-                                    lineWidth: brushColor == swatch ? 2 : 0.7
+                FlowLayout(spacing: 6, lineSpacing: 8) {
+                    HStack(spacing: 5) {
+                        ForEach(Array(paletteSwatches.enumerated()), id: \.offset) { _, swatch in
+                            Circle()
+                                .fill(swatch.swiftUIColor)
+                                .frame(width: 19, height: 19)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        brushColor == swatch ? Color.primary : Color.primary.opacity(0.18),
+                                        lineWidth: brushColor == swatch ? 2 : 0.7
+                                    )
                                 )
-                            )
-                            .onTapGesture {
-                                brushColor = swatch
-                                customColor = swatch.swiftUIColor
-                                activeTool = .brush
-                            }
-                    }
-                    Divider()
-                        .frame(height: 16)
-                        .padding(.horizontal, 2)
-
-                    ColorPicker("", selection: $customColor, supportsOpacity: false)
-                        .labelsHidden()
-                        .fixedSize()
-                        .onChange(of: customColor) { _, newColor in
-                            if let rgb = rgbColor(from: newColor) {
-                                brushColor = rgb
-                                activeTool = .brush
-                            }
-                        }
-                }
-
-                HStack(spacing: 6) {
-                    Button("全填当前色") { fillCurrentKeyframe(with: brushColor) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("清空当前帧") { fillCurrentKeyframe(with: YogoCore.RGBColor(red: 0, green: 0, blue: 0)) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-            }
-
-            Divider().opacity(0.3)
-
-            FlowLayout(spacing: 14, lineSpacing: 6) {
-                Toggle("点阵通道 (6×6)", isOn: Binding(
-                    get: { draftHasPixels },
-                    set: { toggleChannelPixels($0) }
-                ))
-                .controlSize(.small)
-
-                Toggle("背光通道 (84 键)", isOn: Binding(
-                    get: { draftHasKeys },
-                    set: { toggleChannelKeys($0) }
-                ))
-                .controlSize(.small)
-
-                if let selectedID = selectedLibraryID {
-                    let boundSlots = coordinator.aiLightingStyle.boundSlots(for: selectedID)
-                    Menu {
-                        ForEach(AIAnimationSlot.allCases) { slot in
-                            let isBound = coordinator.aiLightingStyle.customAnimationID(for: slot) == selectedID
-                            Button {
-                                Task {
-                                    await coordinator.bindLibraryAnimation(isBound ? nil : selectedID, to: slot)
+                                .onTapGesture {
+                                    brushColor = swatch
+                                    customColor = swatch.swiftUIColor
+                                    activeTool = .brush
                                 }
-                            } label: {
-                                HStack {
-                                    Text(slot.label)
-                                    if isBound {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
                         }
-                    } label: {
-                        Label(
-                            boundSlots.isEmpty
-                                ? "绑定 AI 事件"
-                                : "已绑：\(boundSlots.map(\.shortBadge).joined(separator: " / "))",
-                            systemImage: "sparkles"
-                        )
-                        .font(.caption.weight(.medium))
-                    }
-                    .menuStyle(.borderedButton)
-                    .controlSize(.small)
-                }
+                        Divider()
+                            .frame(height: 16)
+                            .padding(.horizontal, 2)
 
-                if isLocalPlaying {
-                    StatusChip(
-                        text: String(format: "离线播放 %.2fs / %.2fs", localElapsed, draftDuration),
-                        systemImage: "play.fill",
-                        color: .accentColor,
-                        filled: true
-                    )
-                } else if isDirty {
-                    StatusChip(text: "有未保存改动", color: .orange, filled: true)
-                }
-            }
-        }
-        .padding(14)
-        .liquidGlassCard(cornerRadius: 14)
-    }
-
-    // MARK: - Dual Canvas Stage (Enlarged 6×6 Pixel Painter + Full VIA Keyboard Painter)
-
-    private var dualCanvasStage: some View {
-        let displayFrame = currentDisplayFrame
-        let isGlobalRealistic = (coordinator.keyboardVisualStyle == .realistic)
-        let showingGlassInPixelCard = isGlobalRealistic && showPixelFlutedGlass
-        let showingRealisticBoard = isGlobalRealistic && (!draftHasKeys || previewRealisticWhilePainting)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            if draftHasPixels {
-                AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
-                    // Dedicated 6×6 pixel painter + in-place orthographic fluted-glass preview toggle.
-                    SectionCard(
-                        showingGlassInPixelCard ? "6×6 长虹玻璃预览" : "6×6 点阵像素画板",
-                        systemImage: showingGlassInPixelCard ? "rectangle.split.3x1" : "square.grid.3x3"
-                    ) {
-                        HStack(spacing: 6) {
-                            if !showingGlassInPixelCard {
-                                StatusChip(text: activeTool.label, color: .accentColor, filled: true)
-                            }
-                            if isGlobalRealistic {
-                                Picker("点阵显示", selection: $showPixelFlutedGlass) {
-                                    Text("画板").tag(false)
-                                    Text("长虹玻璃").tag(true)
-                                }
-                                .pickerStyle(.segmented)
-                                .labelsHidden()
-                                .controlSize(.mini)
-                                .frame(width: 118)
-                            }
-                        }
-                    } content: {
-                        HStack {
-                            Spacer(minLength: 0)
-                            if showingGlassInPixelCard {
-                                FlutedGlassDotMatrixView(
-                                    pixels: displayFrame?.pixels,
-                                    size: 196,
-                                    showsHint: false
-                                )
-                            } else {
-                                DotMatrix6x6View(
-                                    pixels: displayFrame?.pixels,
-                                    cellSize: 24,
-                                    spacing: 5,
-                                    interactive: true,
-                                    onTapPixel: { idx in
-                                        applyTool(toPixel: idx)
-                                    }
-                                )
-                                .padding(12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(YogoBoardPalette.screenBezel)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-                                        )
-                                )
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 4)
-                    }
-
-                    // Full-board preview strictly honoring the global realistic/2D switch.
-                    SectionCard(
-                        draftHasKeys && !showingRealisticBoard ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
-                        systemImage: "keyboard"
-                    ) {
-                        if isGlobalRealistic && draftHasKeys {
-                            Picker("整机预览", selection: $previewRealisticWhilePainting) {
-                                Text("2D 涂色").tag(false)
-                                Text("实景键盘").tag(true)
-                            }
-                            .pickerStyle(.segmented)
+                        ColorPicker("", selection: $customColor, supportsOpacity: false)
                             .labelsHidden()
-                            .controlSize(.mini)
-                            .frame(width: 132)
-                        }
-                    } content: {
-                        VStack {
-                            Spacer(minLength: 0)
-                            if showingRealisticBoard {
-                                RealisticKeyboardCanvasView(
-                                    mode: .liveMirror,
-                                    frame: displayFrame,
-                                    showsStatusLine: true,
-                                    statusOverride: draftHasKeys
-                                        ? "实景键盘预览（切回「2D 涂色」可逐键精准涂色）"
-                                        : "实景键盘整机预览（开启背光通道后可逐键涂色）",
-                                    onTapDotMatrix: {
-                                        withAnimation(.easeInOut(duration: 0.18)) {
-                                            showPixelFlutedGlass.toggle()
-                                        }
-                                    }
-                                )
-                            } else {
-                                YogoKeyboardCanvasView(
-                                    mode: draftHasKeys ? .keyPainter : .liveMirror,
-                                    frame: displayFrame,
-                                    showsStatusLine: true,
-                                    statusOverride: draftHasKeys ? nil : "2D 整机实时预览（开启背光通道后可直接涂色）",
-                                    onTapKey: { keyIndex in
-                                        guard draftHasKeys else { return }
-                                        applyTool(toKey: keyIndex)
-                                    },
-                                    onTapPixel: { pixelIndex in
-                                        guard draftHasPixels else { return }
-                                        applyTool(toPixel: pixelIndex)
-                                    }
-                                )
+                            .fixedSize()
+                            .onChange(of: customColor) { _, newColor in
+                                if let rgb = rgbColor(from: newColor) {
+                                    brushColor = rgb
+                                    activeTool = .brush
+                                }
                             }
-                            Spacer(minLength: 0)
-                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Button("全填当前色") { fillCurrentKeyframe(with: brushColor) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button("清空当前帧") { fillCurrentKeyframe(with: YogoCore.RGBColor(red: 0, green: 0, blue: 0)) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                     }
                 }
-            } else {
-                // Backlight-only work: give the 84-key board full width while honoring global realistic switch.
-                SectionCard(
-                    showingRealisticBoard ? "实景键盘背光预览" : "84 键背光画板（点击或拖动涂色）",
-                    systemImage: "keyboard"
-                ) {
-                    if isGlobalRealistic {
-                        Picker("整机预览", selection: $previewRealisticWhilePainting) {
-                            Text("2D 涂色").tag(false)
-                            Text("实景键盘").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.mini)
-                        .frame(width: 132)
-                    }
-                } content: {
-                    if showingRealisticBoard {
-                        RealisticKeyboardCanvasView(
-                            mode: .liveMirror,
-                            frame: displayFrame,
-                            showsStatusLine: true,
-                            statusOverride: "实景键盘预览（切回「2D 涂色」可逐键精准涂色）"
-                        )
-                    } else {
-                        YogoKeyboardCanvasView(
-                            mode: .keyPainter,
-                            frame: displayFrame,
-                            onTapKey: { keyIndex in
-                                guard draftHasKeys else { return }
-                                applyTool(toKey: keyIndex)
-                            }
-                        )
-                    }
-                }
+
+                Spacer(minLength: 0)
             }
         }
     }
@@ -789,6 +825,7 @@ struct LightingStudioView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 stopLocalPlayback()
+                                stopKeyboardPreviewIfNeeded()
                                 selectedKeyframeIndex = idx
                                 localElapsed = kf.time
                             }
@@ -897,9 +934,22 @@ struct LightingStudioView: View {
 
     // MARK: - Editing Logic
 
+    private var isKeyboardPreviewActive: Bool {
+        let studioLayers: Set<String> = [
+            AppCoordinator.libraryPreviewLayerID,
+            AppCoordinator.keyScannerLayerID
+        ]
+        let pixelActive = coordinator.engineStatus.activePixelLayerID.map { studioLayers.contains($0) } ?? false
+        let keyActive = coordinator.engineStatus.activeKeyLayerID.map { studioLayers.contains($0) } ?? false
+        return pixelActive || keyActive
+    }
+
     private var currentDisplayFrame: LightingFrame? {
         if isLocalPlaying, let anim = try? buildDraftAnimation() {
             return try? anim.frame(at: localElapsed)
+        }
+        if isKeyboardPreviewActive, let liveFrame = coordinator.engineStatus.activeCompositeFrame {
+            return liveFrame
         }
         guard draftKeyframes.indices.contains(selectedKeyframeIndex) else { return nil }
         return draftKeyframes[selectedKeyframeIndex].frame
@@ -949,6 +999,8 @@ struct LightingStudioView: View {
     }
 
     private func applyTool(toPixel index: Int) {
+        stopLocalPlayback()
+        stopKeyboardPreviewIfNeeded()
         guard draftKeyframes.indices.contains(selectedKeyframeIndex),
               var pixels = draftKeyframes[selectedKeyframeIndex].frame.pixels,
               pixels.indices.contains(index) else { return }
@@ -966,6 +1018,8 @@ struct LightingStudioView: View {
     }
 
     private func applyTool(toKey index: Int) {
+        stopLocalPlayback()
+        stopKeyboardPreviewIfNeeded()
         guard draftKeyframes.indices.contains(selectedKeyframeIndex),
               var keys = draftKeyframes[selectedKeyframeIndex].frame.keys,
               keys.indices.contains(index) else { return }
@@ -1107,8 +1161,19 @@ struct LightingStudioView: View {
     }
 
     private func previewCurrentDraft() {
+        stopLocalPlayback()
         guard let anim = try? buildDraftAnimation() else { return }
         Task { await coordinator.previewLibraryAnimation(anim) }
+    }
+
+    private func stopKeyboardPreviewIfNeeded() {
+        guard isKeyboardPreviewActive else { return }
+        Task {
+            await coordinator.stopLibraryPreview()
+            if coordinator.activeScannerSummary != nil {
+                await coordinator.stopKeyLayoutScan()
+            }
+        }
     }
 
     private func toggleLocalPlayback() {
@@ -1116,6 +1181,7 @@ struct LightingStudioView: View {
             stopLocalPlayback()
             return
         }
+        stopKeyboardPreviewIfNeeded()
         isLocalPlaying = true
         playbackTask = Task { @MainActor in
             let tick: TimeInterval = 1.0 / 24.0

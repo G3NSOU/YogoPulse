@@ -442,7 +442,7 @@ struct SettingsAndDiagnosticsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("全局实景键盘")
                             .font(.callout)
-                        Text("开启后各页面默认显示实景键盘与长虹玻璃折射效果；关闭后所有页面统一显示 2D 示意图。")
+                        Text("开启后各页面默认显示实景键盘与点阵屏实景折射效果；关闭后所有页面统一显示 2D 示意图。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -457,14 +457,6 @@ struct SettingsAndDiagnosticsView: View {
                     .labelsHidden()
                     .controlSize(.small)
                 }
-
-                Toggle("在概览页展开 6×6 长虹玻璃特写（仅开启实景键盘时生效，关窗自动释放）", isOn: Binding(
-                    get: { coordinator.enable3DDotMatrixCloseUp },
-                    set: { coordinator.setEnable3DDotMatrixCloseUp($0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(coordinator.keyboardVisualStyle != .realistic)
 
                 Divider().opacity(0.35)
 
