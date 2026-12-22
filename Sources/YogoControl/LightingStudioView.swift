@@ -137,7 +137,56 @@ struct LightingStudioView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("内置示例")
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.caption2)
+                                .foregroundStyle(Color.accentColor)
+                            Text("自制 AI 动效样本")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12)
+
+                        ForEach(LightingBuiltInPresets.aiTemplates) { preset in
+                            HStack(spacing: 6) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(preset.title.replacingOccurrences(of: "AI 样本 · ", with: ""))
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                    Text("\(preset.aiSlot?.label ?? "AI") · \(preset.includesBacklight ? "含背光" : "纯点阵")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Button("预览") {
+                                    Task { await coordinator.previewLibraryAnimation(preset.animation, label: preset.title) }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                                Button {
+                                    Task {
+                                        await coordinator.saveBuiltInPresetToLibrary(preset)
+                                        if let added = coordinator.configuration.animations.last {
+                                            loadWork(added)
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "square.and.pencil")
+                                        .font(.system(size: 12))
+                                }
+                                .buttonStyle(.borderless)
+                                .help("以此样本新建并开始编辑")
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .liquidGlassTile(isActive: false, accent: .accentColor, cornerRadius: 9)
+                            .padding(.horizontal, 8)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("内置氛围示例")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 12)
@@ -255,6 +304,7 @@ struct LightingStudioView: View {
     private func userWorkRow(_ saved: SavedLightingAnimation) -> some View {
         let isSelected = (selectedLibraryID == saved.id)
         let isAmbient = coordinator.configuration.scenes.contains { $0.ambientAnimationID == saved.id }
+        let boundAISlots = coordinator.aiLightingStyle.boundSlots(for: saved.id)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -268,13 +318,40 @@ struct LightingStudioView: View {
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
-                    Text("\(String(format: "%.1f", saved.animation.duration))s · \(saved.animation.keyframes.count) 帧")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("\(String(format: "%.1f", saved.animation.duration))s · \(saved.animation.keyframes.count) 帧")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if let firstSlot = boundAISlots.first {
+                            Text(boundAISlots.count > 1 ? "\(firstSlot.shortBadge)+\(boundAISlots.count - 1)" : firstSlot.shortBadge)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                        }
+                    }
                 }
                 Spacer(minLength: 4)
                 Menu {
                     Button("键盘预览") { Task { await coordinator.previewLibraryAnimation(saved.animation) } }
+                    Menu("绑定为 AI 动效") {
+                        ForEach(AIAnimationSlot.allCases) { slot in
+                            let isBound = coordinator.aiLightingStyle.customAnimationID(for: slot) == saved.id
+                            Button {
+                                Task {
+                                    await coordinator.bindLibraryAnimation(isBound ? nil : saved.id, to: slot)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(slot.label)
+                                    if isBound {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Button("复制") { Task { await coordinator.duplicateLibraryAnimation(id: saved.id) } }
                     Button("重命名") {
                         renamingID = saved.id
@@ -410,6 +487,37 @@ struct LightingStudioView: View {
                     set: { toggleChannelKeys($0) }
                 ))
                 .controlSize(.small)
+
+                if let selectedID = selectedLibraryID {
+                    let boundSlots = coordinator.aiLightingStyle.boundSlots(for: selectedID)
+                    Menu {
+                        ForEach(AIAnimationSlot.allCases) { slot in
+                            let isBound = coordinator.aiLightingStyle.customAnimationID(for: slot) == selectedID
+                            Button {
+                                Task {
+                                    await coordinator.bindLibraryAnimation(isBound ? nil : selectedID, to: slot)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(slot.label)
+                                    if isBound {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(
+                            boundSlots.isEmpty
+                                ? "绑定 AI 事件"
+                                : "已绑：\(boundSlots.map(\.shortBadge).joined(separator: " / "))",
+                            systemImage: "sparkles"
+                        )
+                        .font(.caption.weight(.medium))
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                }
 
                 if isLocalPlaying {
                     StatusChip(

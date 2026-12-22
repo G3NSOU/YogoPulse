@@ -122,3 +122,30 @@ import YogoCore
         #expect(!serialized.contains(secret))
     }
 }
+
+@Test func detectsCodexQuotaExhaustionAcrossEventMsgTurnAbortedAndHooks() throws {
+    let fallback = Date(timeIntervalSince1970: 1_797_830_900)
+
+    // Standalone non-retrying error event_msg -> .failed
+    let quotaError = #"{"timestamp":"2026-12-22T15:00:00Z","type":"event_msg","payload":{"type":"error","turn_id":"t-q1","codex_error_info":"usage_limit_exceeded","will_retry":false,"message":"SECRET_QUOTA_TEXT"}}"#
+    let parsedError = try #require(CodexEventAdapter.event(from: Data(quotaError.utf8), sessionIdentifier: "s.jsonl"))
+    #expect(parsedError.state == .failed)
+    let encodedErr = String(decoding: try JSONEncoder().encode(parsedError), as: UTF8.self)
+    #expect(!encodedErr.contains("SECRET_QUOTA_TEXT"))
+
+    // Retrying transient error event_msg -> ignored (nil)
+    let retryingError = #"{"timestamp":"2026-12-22T15:00:01Z","type":"event_msg","payload":{"type":"error","turn_id":"t-q1","will_retry":true,"message":"retrying"}}"#
+    #expect(CodexEventAdapter.event(from: Data(retryingError.utf8), sessionIdentifier: "s.jsonl") == nil)
+
+    // turn_aborted due to quota limit -> .failed (not .cancelled)
+    let abortedQuota = #"{"timestamp":"2026-12-22T15:00:02Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-q2","reason":"usage_limit_exceeded"}}"#
+    #expect(CodexEventAdapter.event(from: Data(abortedQuota.utf8), sessionIdentifier: "s.jsonl")?.state == .failed)
+
+    // turn_aborted due to user interrupt -> .cancelled
+    let abortedUser = #"{"timestamp":"2026-12-22T15:00:03Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-q3","reason":"interrupted"}}"#
+    #expect(CodexEventAdapter.event(from: Data(abortedUser.utf8), sessionIdentifier: "s.jsonl")?.state == .cancelled)
+
+    // Stop hook with quota stop_reason -> .failed
+    let stopQuota = #"{"hook_event_name":"Stop","session_id":"sess-q","turn_id":"t-q4","stop_reason":"rate_limit_exceeded"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(stopQuota.utf8), fallbackTimestamp: fallback)?.state == .failed)
+}

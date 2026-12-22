@@ -35,8 +35,34 @@ public enum CodexEventAdapter {
 
     private static let failedStatusKeywords: Set<String> = [
         "error",
-        "failed"
+        "failed",
+        "usage_limit_exceeded",
+        "rate_limit_exceeded",
+        "quota_exceeded",
+        "insufficient_quota",
+        "resource_exhausted"
     ]
+
+    private static let failedReasonSubstrings: [String] = [
+        "error",
+        "fail",
+        "limit",
+        "quota",
+        "exhaust",
+        "insufficient",
+        "billing",
+        "unauthorized",
+        "forbidden",
+        "timeout"
+    ]
+
+    private static func isFailureKeyword(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        if failedStatusKeywords.contains(lower) {
+            return true
+        }
+        return failedReasonSubstrings.contains { lower.contains($0) }
+    }
 
     private struct PresenceValue: Decodable {
         let isMeaningful: Bool
@@ -93,6 +119,9 @@ public enum CodexEventAdapter {
         let name: String?
         let callID: String?
         let error: PresenceValue?
+        let reason: String?
+        let codexErrorInfo: PresenceValue?
+        let willRetry: Bool?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -101,6 +130,9 @@ public enum CodexEventAdapter {
             case name
             case callID = "call_id"
             case error
+            case reason
+            case codexErrorInfo = "codex_error_info"
+            case willRetry = "will_retry"
         }
     }
 
@@ -194,24 +226,43 @@ public enum CodexEventAdapter {
         }
 
         if envelope.type == "event_msg" {
-            guard let type = normalized(payload.type),
-                  let turn = normalized(payload.rootTurnID ?? payload.turnID) else {
+            guard let type = normalized(payload.type) else {
                 return nil
             }
-            let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
-            let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
+            let explicitTurn = normalized(payload.rootTurnID ?? payload.turnID)
 
             switch type {
             case "task_started":
+                guard let turn = explicitTurn else { return nil }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
+                let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
                 let event = AIEvent(id: eventID, task: task, state: .working, occurredAt: occurredAt)
                 return CodexParsedLine(event: event, startedTurnID: turn)
             case "task_complete":
-                let state: AITaskState = (payload.error?.isMeaningful == true) ? .failed : .completed
+                guard let turn = explicitTurn else { return nil }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
+                let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
+                let hasError = (payload.error?.isMeaningful == true) || (payload.codexErrorInfo?.isMeaningful == true)
+                let state: AITaskState = hasError ? .failed : .completed
                 let event = AIEvent(id: eventID, task: task, state: state, occurredAt: occurredAt)
                 return CodexParsedLine(event: event, endedTurnID: turn)
             case "turn_aborted":
-                let event = AIEvent(id: eventID, task: task, state: .cancelled, occurredAt: occurredAt)
+                guard let turn = explicitTurn ?? normalized(activeTurnID) else { return nil }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
+                let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
+                let isFailureAbort = (payload.error?.isMeaningful == true)
+                    || (payload.codexErrorInfo?.isMeaningful == true)
+                    || (normalized(payload.reason).map(isFailureKeyword) ?? false)
+                let state: AITaskState = isFailureAbort ? .failed : .cancelled
+                let event = AIEvent(id: eventID, task: task, state: state, occurredAt: occurredAt)
                 return CodexParsedLine(event: event, endedTurnID: turn)
+            case "error":
+                guard payload.willRetry != true else { return nil }
+                let turn = explicitTurn ?? normalized(activeTurnID) ?? "error-\(envelope.timestamp)"
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
+                let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
+                let event = AIEvent(id: eventID, task: task, state: .failed, occurredAt: occurredAt)
+                return CodexParsedLine(event: event, endedTurnID: explicitTurn ?? normalized(activeTurnID))
             default:
                 return nil
             }
@@ -395,7 +446,7 @@ public enum CodexEventAdapter {
             if payload.error?.isMeaningful == true
                 || payload.errorMessage?.isMeaningful == true
                 || payload.success == false
-                || keywordValues.contains(where: { failedStatusKeywords.contains($0) }) {
+                || keywordValues.contains(where: { isFailureKeyword($0) }) {
                 return .failed
             }
             return .completed

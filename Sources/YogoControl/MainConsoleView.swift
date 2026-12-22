@@ -40,10 +40,12 @@ struct MainConsoleView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                colorScheme == .dark
+                (colorScheme == .dark
                     ? Color(red: 0.085, green: 0.090, blue: 0.105)
-                    : Color(nsColor: .windowBackgroundColor)
+                    : Color(nsColor: .windowBackgroundColor)),
+                ignoresSafeAreaEdges: .all
             )
+            .toolbarBackground(.hidden, for: .windowToolbar)
             .navigationTitle(coordinator.selectedSection.title)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -73,6 +75,13 @@ struct MainConsoleView: View {
                     }
                 }
             }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            YogoAppDelegate.shared?.consoleWindowDidAppear()
+        }
+        .onDisappear {
+            YogoAppDelegate.shared?.consoleWindowDidDisappear()
         }
         .task {
             coordinator.refreshPermissions()

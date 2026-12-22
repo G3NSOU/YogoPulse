@@ -28,24 +28,27 @@ public enum AIMultiTaskMatrixRenderer {
         style.color(for: source)
     }
 
-    /// Returns the 6-row slice currently visible on the 6×6 matrix, shifting
-    /// the viewport window downward whenever `focusedTaskID` sits at index `>= 6`.
+    /// Returns the visible task slice for the given layout capacity (6 for row/centered
+    /// layouts, 9 for the 3×3 nine-grid layout), shifting the viewport window whenever
+    /// `focusedTaskID` sits beyond the initial page.
     public static func displayedTasks(
         from tasks: [AIEvent],
-        focusedTaskID: AITaskID?
+        focusedTaskID: AITaskID?,
+        capacity: Int = rows
     ) -> [AIEvent] {
+        let limit = max(1, capacity)
         guard !tasks.isEmpty else { return [] }
-        guard tasks.count > rows else { return tasks }
+        guard tasks.count > limit else { return tasks }
         if let focusedTaskID,
            let focusedIndex = tasks.firstIndex(where: { $0.task == focusedTaskID }),
-           focusedIndex >= rows {
-            let start = focusedIndex - (rows - 1)
-            return Array(tasks[start..<(start + rows)])
+           focusedIndex >= limit {
+            let start = focusedIndex - (limit - 1)
+            return Array(tasks[start..<(start + limit)])
         }
-        return Array(tasks.prefix(rows))
+        return Array(tasks.prefix(limit))
     }
 
-    /// Returns `true` when at least one displayed row requires animated playback
+    /// Returns `true` when at least one displayed task requires animated playback
     /// (`.working` with a non-steady animation or unacknowledged `.awaitingUser` / `.failed` pulse).
     public static func requiresAnimation(
         tasks: [AIEvent],
@@ -53,12 +56,16 @@ public enum AIMultiTaskMatrixRenderer {
         acknowledgedEventIDs: [AITaskID: String],
         style: AILightingStyleConfig = .default
     ) -> Bool {
-        let displayed = displayedTasks(from: tasks, focusedTaskID: focusedTaskID)
+        let displayed = displayedTasks(
+            from: tasks,
+            focusedTaskID: focusedTaskID,
+            capacity: style.matrixLayout.maxVisibleTasks
+        )
         let relevant: [AIEvent]
         switch style.matrixLayout {
-        case .multiTaskRows, .progressBar:
+        case .multiTaskRows, .cornerBadge:
             relevant = displayed
-        case .centeredIcon, .cornerBadge:
+        case .centeredIcon:
             if let primary = displayed.first(where: { $0.task == focusedTaskID }) ?? displayed.first {
                 relevant = [primary]
             } else {
@@ -86,14 +93,18 @@ public enum AIMultiTaskMatrixRenderer {
         phase: TimeInterval = 0,
         style: AILightingStyleConfig = .default
     ) -> LightingFrame? {
-        let displayed = displayedTasks(from: tasks, focusedTaskID: focusedTaskID)
+        let displayed = displayedTasks(
+            from: tasks,
+            focusedTaskID: focusedTaskID,
+            capacity: style.matrixLayout.maxVisibleTasks
+        )
         guard !displayed.isEmpty else { return nil }
 
         let wrappedPhase = normalizedPhase(phase)
-        let stepInterval = animationDuration / 8.0 // 0.2s per step -> 8 steps per 1.6s cycle
-        let step = Int(floor((wrappedPhase + 1e-9) / stepInterval)) % 8
         let pulse = 0.5 + 0.5 * cos((wrappedPhase / animationDuration) * 2.0 * .pi)
-        let flashOn = (step % 2) == 0
+        let step8 = Int(floor((wrappedPhase + 1e-9) / (animationDuration / 8.0))) % 8
+        let step10 = Int(floor((wrappedPhase + 1e-9) / (animationDuration / 10.0))) % 10
+        let flashOn = (step8 % 2) == 0
 
         let pixels: [RGBColor]
         switch style.matrixLayout {
@@ -102,7 +113,7 @@ public enum AIMultiTaskMatrixRenderer {
                 displayed: displayed,
                 focusedTaskID: focusedTaskID,
                 acknowledgedEventIDs: acknowledgedEventIDs,
-                step: step,
+                step: step10,
                 pulse: pulse,
                 flashOn: flashOn,
                 style: style
@@ -118,21 +129,11 @@ public enum AIMultiTaskMatrixRenderer {
                 style: style
             )
         case .cornerBadge:
-            pixels = renderCornerBadge(
+            pixels = renderNineGrid(
                 displayed: displayed,
                 focusedTaskID: focusedTaskID,
                 acknowledgedEventIDs: acknowledgedEventIDs,
-                step: step,
-                pulse: pulse,
-                flashOn: flashOn,
-                style: style
-            )
-        case .progressBar:
-            pixels = renderProgressBar(
-                displayed: displayed,
-                focusedTaskID: focusedTaskID,
-                acknowledgedEventIDs: acknowledgedEventIDs,
-                wrappedPhase: wrappedPhase,
+                step: step8,
                 pulse: pulse,
                 flashOn: flashOn,
                 style: style
@@ -171,10 +172,13 @@ public enum AIMultiTaskMatrixRenderer {
         flashOn: Bool,
         style: AILightingStyleConfig
     ) -> [RGBColor] {
-        let activeWorkingCol = 1 + (step % 4)
+        // Animation sweeps cleanly across all 5 trailing columns (cols 1...5).
+        // Focus white dot is overlaid onto col 5 only for the focused row;
+        // non-focused rows continue running cleanly through col 5.
+        let activeWorkingCol = 1 + (step % 5)
         var pixels = [RGBColor](repeating: black, count: pixelCount)
 
-        for (row, event) in displayed.enumerated() {
+        for (row, event) in displayed.prefix(rows).enumerated() {
             let rowStart = row * columns
             let isFocused = (event.task == focusedTaskID)
             let isAcknowledged = (acknowledgedEventIDs[event.task] == event.id)
@@ -183,35 +187,36 @@ public enum AIMultiTaskMatrixRenderer {
             // Col 0: always show source identity badge
             pixels[rowStart] = srcColor
 
-            // Cols 1...4: lifecycle state indicator
+            // Cols 1...5: full-width lifecycle state / animation
             switch event.state {
             case .working:
                 switch style.workingAnimation {
                 case .scanRunner:
                     let trailColor = scaled(srcColor, by: 0.20)
-                    for col in 1...4 {
+                    for col in 1...5 {
                         pixels[rowStart + col] = (col == activeWorkingCol) ? srcColor : trailColor
                     }
                 case .cometTrail:
-                    let head = step % 4
-                    for offset in 0..<4 {
-                        let dist = (head - offset + 4) % 4
+                    let head = step % 5
+                    for offset in 0..<5 {
+                        let dist = (head - offset + 5) % 5
                         let gain: Double = switch dist {
                         case 0: 1.0
-                        case 1: 0.55
-                        case 2: 0.24
+                        case 1: 0.60
+                        case 2: 0.32
+                        case 3: 0.16
                         default: 0.08
                         }
                         pixels[rowStart + 1 + offset] = scaled(srcColor, by: gain)
                     }
                 case .breathe:
                     let color = scaled(srcColor, by: 0.22 + 0.78 * pulse)
-                    for col in 1...4 {
+                    for col in 1...5 {
                         pixels[rowStart + col] = color
                     }
                 case .steady:
                     let color = scaled(srcColor, by: 0.78)
-                    for col in 1...4 {
+                    for col in 1...5 {
                         pixels[rowStart + col] = color
                     }
                 }
@@ -226,7 +231,7 @@ public enum AIMultiTaskMatrixRenderer {
                     style: style
                 )
                 let color = scaled(style.awaitingMatrixColor, by: factor)
-                for col in 1...4 {
+                for col in 1...5 {
                     pixels[rowStart + col] = color
                 }
             case .failed:
@@ -240,46 +245,22 @@ public enum AIMultiTaskMatrixRenderer {
                     style: style
                 )
                 let color = scaled(style.failedColor, by: factor)
-                for col in 1...4 {
+                for col in 1...5 {
                     pixels[rowStart + col] = color
                 }
             case .completed:
-                for col in 1...4 {
+                for col in 1...5 {
                     pixels[rowStart + col] = style.completedMatrixColor
                 }
             case .cancelled:
-                for col in 1...4 {
+                for col in 1...5 {
                     pixels[rowStart + col] = style.cancelledColor
                 }
             }
 
-            // Col 5: focus endcap or unacknowledged alert attention dot
+            // Focus white pixel overlays col 5 without reserving a dead column for non-focused rows
             if isFocused {
                 pixels[rowStart + 5] = white
-            } else if !isAcknowledged && event.state == .awaitingUser {
-                let factor = alertFactor(
-                    isAcknowledged: false,
-                    acknowledgedFactor: 0.55,
-                    breatheLow: 0.35,
-                    breatheHigh: 1.0,
-                    pulse: pulse,
-                    flashOn: flashOn,
-                    style: style
-                )
-                pixels[rowStart + 5] = scaled(style.awaitingMatrixColor, by: factor)
-            } else if !isAcknowledged && event.state == .failed {
-                let factor = alertFactor(
-                    isAcknowledged: false,
-                    acknowledgedFactor: 0.45,
-                    breatheLow: 0.30,
-                    breatheHigh: 1.0,
-                    pulse: pulse,
-                    flashOn: flashOn,
-                    style: style
-                )
-                pixels[rowStart + 5] = scaled(style.failedColor, by: factor)
-            } else {
-                pixels[rowStart + 5] = black
             }
         }
 
@@ -307,13 +288,14 @@ public enum AIMultiTaskMatrixRenderer {
             pixels[row * columns + col] = color
         }
 
+        // Upper 4×6 stage (rows 0...3) renders the focused task's icon, leaving row 4 clean
+        // as a visual separator above the bottom task-sequence strip (row 5).
         switch primary.state {
         case .working:
-            // 12-pixel clockwise orbital ring around rows 1...4, cols 1...4
             let ring: [(Int, Int)] = [
-                (1, 1), (1, 2), (1, 3), (1, 4),
-                (2, 4), (3, 4), (4, 4), (4, 3),
-                (4, 2), (4, 1), (3, 1), (2, 1)
+                (0, 1), (0, 2), (0, 3), (0, 4),
+                (1, 4), (2, 4), (3, 4), (3, 3),
+                (3, 2), (3, 1), (2, 1), (1, 1)
             ]
             let head = Int(floor((wrappedPhase / animationDuration) * Double(ring.count) + 1e-9)) % ring.count
             switch style.workingAnimation {
@@ -346,11 +328,9 @@ public enum AIMultiTaskMatrixRenderer {
                     setPixel(row: coord.0, col: coord.1, color: color)
                 }
             }
-            // Center core dot
-            setPixel(row: 2, col: 2, color: scaled(srcColor, by: 0.35))
-            setPixel(row: 2, col: 3, color: scaled(srcColor, by: 0.35))
-            setPixel(row: 3, col: 2, color: scaled(srcColor, by: 0.35))
-            setPixel(row: 3, col: 3, color: scaled(srcColor, by: 0.35))
+            for core in [(1, 2), (1, 3), (2, 2), (2, 3)] {
+                setPixel(row: core.0, col: core.1, color: scaled(srcColor, by: 0.32))
+            }
 
         case .awaitingUser:
             let factor = alertFactor(
@@ -363,8 +343,7 @@ public enum AIMultiTaskMatrixRenderer {
                 style: style
             )
             let color = scaled(style.awaitingMatrixColor, by: factor)
-            // Bold '!' glyph centered
-            for coord in [(0, 2), (0, 3), (1, 2), (1, 3), (2, 2), (2, 3), (4, 2), (4, 3)] {
+            for coord in [(0, 2), (0, 3), (1, 2), (1, 3), (3, 2), (3, 3)] {
                 setPixel(row: coord.0, col: coord.1, color: color)
             }
             setPixel(row: 0, col: 0, color: srcColor)
@@ -380,40 +359,42 @@ public enum AIMultiTaskMatrixRenderer {
                 style: style
             )
             let color = scaled(style.failedColor, by: factor)
-            // Bold '×' glyph centered
-            for coord in [(1, 1), (1, 4), (2, 2), (2, 3), (3, 2), (3, 3), (4, 1), (4, 4)] {
+            for coord in [(0, 1), (0, 4), (1, 2), (1, 3), (2, 2), (2, 3), (3, 1), (3, 4)] {
                 setPixel(row: coord.0, col: coord.1, color: color)
             }
             setPixel(row: 0, col: 0, color: srcColor)
 
         case .completed:
-            // Crisp '✓' checkmark
-            for coord in [(3, 1), (4, 2), (3, 3), (2, 4), (1, 5)] {
+            for coord in [(2, 1), (3, 2), (2, 3), (1, 4), (0, 5)] {
                 setPixel(row: coord.0, col: coord.1, color: style.completedMatrixColor)
             }
             setPixel(row: 0, col: 0, color: srcColor)
 
         case .cancelled:
-            // Clean horizontal pause/cancel bar
             for col in 1...4 {
+                setPixel(row: 1, col: col, color: style.cancelledColor)
                 setPixel(row: 2, col: col, color: style.cancelledColor)
-                setPixel(row: 3, col: col, color: style.cancelledColor)
             }
             setPixel(row: 0, col: 0, color: srcColor)
         }
 
-        // Bottom row mini task indicator strip when multiple tasks are active
-        if displayed.count > 1 {
-            for (idx, event) in displayed.prefix(columns).enumerated() {
-                let c = (event.task == primary.task) ? white : scaled(sourceColor(for: event.task.source, style: style), by: 0.45)
-                setPixel(row: 5, col: idx, color: c)
-            }
+        // Row 5: always render the full visible task sequence — focused slot is pure white,
+        // non-focused slots show their full-brightness source color (e.g. Purple, White, Blue).
+        for (idx, event) in displayed.prefix(columns).enumerated() {
+            let slotColor = (event.task == primary.task)
+                ? white
+                : sourceColor(for: event.task.source, style: style)
+            setPixel(row: 5, col: idx, color: slotColor)
         }
 
         return pixels
     }
 
-    private static func renderCornerBadge(
+    /// 3×3 grid of independent 2×2 pixel cells (up to 9 concurrent tasks on a 6×6 matrix):
+    /// - All 4 pixels animate the task in its source color.
+    /// - Top-left pixel `(r0, c0)` overlays white when the task is focused.
+    /// - Bottom-left pixel `(r0 + 1, c0)` highlights awaiting/failed state.
+    private static func renderNineGrid(
         displayed: [AIEvent],
         focusedTaskID: AITaskID?,
         acknowledgedEventIDs: [AITaskID: String],
@@ -423,173 +404,97 @@ public enum AIMultiTaskMatrixRenderer {
         style: AILightingStyleConfig
     ) -> [RGBColor] {
         var pixels = [RGBColor](repeating: black, count: pixelCount)
-        guard let primary = displayed.first(where: { $0.task == focusedTaskID }) ?? displayed.first else {
-            return pixels
-        }
-        let srcColor = sourceColor(for: primary.task.source, style: style)
-        let isAcknowledged = (acknowledgedEventIDs[primary.task] == primary.id)
 
         func setPixel(row: Int, col: Int, color: RGBColor) {
+            guard row >= 0, row < rows, col >= 0, col < columns else { return }
             pixels[row * columns + col] = color
         }
 
-        // Top-right 3×3 minimalist zone (rows 0...2, cols 3...5)
-        let outerRing: [(Int, Int)] = [(0, 3), (0, 4), (1, 5), (2, 5), (2, 4), (2, 3), (1, 3)]
-        setPixel(row: 0, col: 5, color: srcColor)
+        for (slotIndex, event) in displayed.prefix(9).enumerated() {
+            let r0 = (slotIndex / 3) * 2
+            let c0 = (slotIndex % 3) * 2
+            let cellOrder: [(Int, Int)] = [
+                (r0, c0),
+                (r0, c0 + 1),
+                (r0 + 1, c0 + 1),
+                (r0 + 1, c0)
+            ]
+            let srcColor = sourceColor(for: event.task.source, style: style)
+            let isFocused = (event.task == focusedTaskID)
+            let isAcknowledged = (acknowledgedEventIDs[event.task] == event.id)
 
-        switch primary.state {
-        case .working:
-            let inner: [(Int, Int)] = [(0, 3), (0, 4), (1, 4), (1, 3)]
-            let head = step % inner.count
-            switch style.workingAnimation {
-            case .scanRunner:
-                let dim = scaled(srcColor, by: 0.22)
-                for (idx, coord) in inner.enumerated() {
-                    setPixel(row: coord.0, col: coord.1, color: idx == head ? srcColor : dim)
-                }
-            case .cometTrail:
-                for (idx, coord) in inner.enumerated() {
-                    let dist = (head - idx + inner.count) % inner.count
-                    let gain: Double = switch dist {
-                    case 0: 1.0
-                    case 1: 0.55
-                    case 2: 0.25
-                    default: 0.10
+            switch event.state {
+            case .working:
+                let head = step % 4
+                switch style.workingAnimation {
+                case .scanRunner:
+                    let dim = scaled(srcColor, by: 0.22)
+                    for (idx, coord) in cellOrder.enumerated() {
+                        setPixel(row: coord.0, col: coord.1, color: idx == head ? srcColor : dim)
                     }
-                    setPixel(row: coord.0, col: coord.1, color: scaled(srcColor, by: gain))
-                }
-            case .breathe:
-                let c = scaled(srcColor, by: 0.25 + 0.75 * pulse)
-                for coord in inner { setPixel(row: coord.0, col: coord.1, color: c) }
-            case .steady:
-                let c = scaled(srcColor, by: 0.80)
-                for coord in inner { setPixel(row: coord.0, col: coord.1, color: c) }
-            }
-        case .awaitingUser:
-            let factor = alertFactor(
-                isAcknowledged: isAcknowledged,
-                acknowledgedFactor: 0.55,
-                breatheLow: 0.35,
-                breatheHigh: 1.0,
-                pulse: pulse,
-                flashOn: flashOn,
-                style: style
-            )
-            let c = scaled(style.awaitingMatrixColor, by: factor)
-            for coord in outerRing { setPixel(row: coord.0, col: coord.1, color: c) }
-            setPixel(row: 1, col: 4, color: c)
-        case .failed:
-            let factor = alertFactor(
-                isAcknowledged: isAcknowledged,
-                acknowledgedFactor: 0.45,
-                breatheLow: 0.30,
-                breatheHigh: 1.0,
-                pulse: pulse,
-                flashOn: flashOn,
-                style: style
-            )
-            let c = scaled(style.failedColor, by: factor)
-            for coord in outerRing { setPixel(row: coord.0, col: coord.1, color: c) }
-            setPixel(row: 1, col: 4, color: c)
-        case .completed:
-            for coord in [(1, 3), (2, 4), (1, 5), (0, 4)] {
-                setPixel(row: coord.0, col: coord.1, color: style.completedMatrixColor)
-            }
-        case .cancelled:
-            for coord in [(1, 3), (1, 4), (1, 5)] {
-                setPixel(row: coord.0, col: coord.1, color: style.cancelledColor)
-            }
-        }
-
-        return pixels
-    }
-
-    private static func renderProgressBar(
-        displayed: [AIEvent],
-        focusedTaskID: AITaskID?,
-        acknowledgedEventIDs: [AITaskID: String],
-        wrappedPhase: TimeInterval,
-        pulse: Double,
-        flashOn: Bool,
-        style: AILightingStyleConfig
-    ) -> [RGBColor] {
-        var pixels = [RGBColor](repeating: black, count: pixelCount)
-        guard let primary = displayed.first(where: { $0.task == focusedTaskID }) ?? displayed.first else {
-            return pixels
-        }
-        let srcColor = sourceColor(for: primary.task.source, style: style)
-        let isAcknowledged = (acknowledgedEventIDs[primary.task] == primary.id)
-
-        // Row 0: task source roster, Row 1: focused task marker
-        for (idx, event) in displayed.prefix(columns).enumerated() {
-            pixels[idx] = sourceColor(for: event.task.source, style: style)
-            if event.task == primary.task {
-                pixels[columns + idx] = white
-            }
-        }
-
-        // Rows 4 & 5: full-width 6-column progress / status bar
-        func setBar(col: Int, color: RGBColor) {
-            pixels[4 * columns + col] = color
-            pixels[5 * columns + col] = color
-        }
-
-        switch primary.state {
-        case .working:
-            let head = Int(floor((wrappedPhase / animationDuration) * Double(columns) + 1e-9)) % columns
-            switch style.workingAnimation {
-            case .scanRunner:
-                let dim = scaled(srcColor, by: 0.20)
-                for col in 0..<columns {
-                    setBar(col: col, color: col == head ? srcColor : dim)
-                }
-            case .cometTrail:
-                for col in 0..<columns {
-                    let dist = (head - col + columns) % columns
-                    let gain: Double = switch dist {
-                    case 0: 1.0
-                    case 1: 0.62
-                    case 2: 0.30
-                    case 3: 0.14
-                    default: 0.06
+                case .cometTrail:
+                    for (idx, coord) in cellOrder.enumerated() {
+                        let dist = (head - idx + 4) % 4
+                        let gain: Double = switch dist {
+                        case 0: 1.0
+                        case 1: 0.58
+                        case 2: 0.28
+                        default: 0.10
+                        }
+                        setPixel(row: coord.0, col: coord.1, color: scaled(srcColor, by: gain))
                     }
-                    setBar(col: col, color: scaled(srcColor, by: gain))
+                case .breathe:
+                    let c = scaled(srcColor, by: 0.24 + 0.76 * pulse)
+                    for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: c) }
+                case .steady:
+                    let c = scaled(srcColor, by: 0.80)
+                    for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: c) }
                 }
-            case .breathe:
-                let c = scaled(srcColor, by: 0.22 + 0.78 * pulse)
-                for col in 0..<columns { setBar(col: col, color: c) }
-            case .steady:
-                let c = scaled(srcColor, by: 0.80)
-                for col in 0..<columns { setBar(col: col, color: c) }
+
+            case .awaitingUser:
+                let bodyColor = scaled(srcColor, by: 0.36)
+                for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: bodyColor) }
+                let factor = alertFactor(
+                    isAcknowledged: isAcknowledged,
+                    acknowledgedFactor: 0.55,
+                    breatheLow: 0.35,
+                    breatheHigh: 1.0,
+                    pulse: pulse,
+                    flashOn: flashOn,
+                    style: style
+                )
+                setPixel(row: r0 + 1, col: c0, color: scaled(style.awaitingMatrixColor, by: factor))
+
+            case .failed:
+                let bodyColor = scaled(srcColor, by: 0.36)
+                for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: bodyColor) }
+                let factor = alertFactor(
+                    isAcknowledged: isAcknowledged,
+                    acknowledgedFactor: 0.45,
+                    breatheLow: 0.30,
+                    breatheHigh: 1.0,
+                    pulse: pulse,
+                    flashOn: flashOn,
+                    style: style
+                )
+                setPixel(row: r0 + 1, col: c0, color: scaled(style.failedColor, by: factor))
+
+            case .completed:
+                let bodyColor = scaled(srcColor, by: 0.32)
+                for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: bodyColor) }
+                setPixel(row: r0 + 1, col: c0, color: style.completedMatrixColor)
+                setPixel(row: r0 + 1, col: c0 + 1, color: style.completedMatrixColor)
+
+            case .cancelled:
+                let bodyColor = scaled(srcColor, by: 0.26)
+                for coord in cellOrder { setPixel(row: coord.0, col: coord.1, color: bodyColor) }
+                setPixel(row: r0 + 1, col: c0, color: style.cancelledColor)
             }
-        case .awaitingUser:
-            let factor = alertFactor(
-                isAcknowledged: isAcknowledged,
-                acknowledgedFactor: 0.55,
-                breatheLow: 0.35,
-                breatheHigh: 1.0,
-                pulse: pulse,
-                flashOn: flashOn,
-                style: style
-            )
-            let c = scaled(style.awaitingMatrixColor, by: factor)
-            for col in 0..<columns { setBar(col: col, color: c) }
-        case .failed:
-            let factor = alertFactor(
-                isAcknowledged: isAcknowledged,
-                acknowledgedFactor: 0.45,
-                breatheLow: 0.30,
-                breatheHigh: 1.0,
-                pulse: pulse,
-                flashOn: flashOn,
-                style: style
-            )
-            let c = scaled(style.failedColor, by: factor)
-            for col in 0..<columns { setBar(col: col, color: c) }
-        case .completed:
-            for col in 0..<columns { setBar(col: col, color: style.completedMatrixColor) }
-        case .cancelled:
-            for col in 0..<columns { setBar(col: col, color: style.cancelledColor) }
+
+            // Top-left pixel of the 2×2 cell overlays pure white when focused.
+            if isFocused {
+                setPixel(row: r0, col: c0, color: white)
+            }
         }
 
         return pixels
@@ -639,9 +544,11 @@ public enum AIMultiTaskMatrixRenderer {
 
         let stepCount: Int
         switch style.matrixLayout {
-        case .centeredIcon, .progressBar:
+        case .centeredIcon:
             stepCount = 12
-        case .multiTaskRows, .cornerBadge:
+        case .multiTaskRows:
+            stepCount = (style.workingAnimation == .breathe) ? 12 : 10
+        case .cornerBadge:
             stepCount = (style.workingAnimation == .breathe) ? 12 : 8
         }
         let stepInterval = animationDuration / Double(stepCount)

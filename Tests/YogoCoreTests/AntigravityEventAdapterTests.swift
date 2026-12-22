@@ -143,10 +143,22 @@ import YogoCore
     let stopCancelled = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"USER_CANCELED","error":""}"#
     #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopCancelled.utf8), fallbackTimestamp: fallback)?.event.state == .cancelled)
 
-    for reason in ["ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"] {
+    for reason in [
+        "ERROR",
+        "MAX_INVOCATIONS",
+        "MAX_FORCED_INVOCATIONS",
+        "MAX_TOKEN_BUDGET_EXCEEDED",
+        "QUOTA_EXCEEDED",
+        "RATE_LIMIT_EXCEEDED",
+        "RESOURCE_EXHAUSTED",
+        "INSUFFICIENT_QUOTA"
+    ] {
         let stopFailed = "{\"hookEventName\":\"Stop\",\"conversationId\":\"conv-c\",\"terminationReason\":\"\(reason)\",\"error\":\"\"}"
         #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopFailed.utf8), fallbackTimestamp: fallback)?.event.state == .failed)
     }
+
+    let stopWithErrorCode = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"NO_TOOL_CALL","errorCode":"RESOURCE_EXHAUSTED"}"#
+    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopWithErrorCode.utf8), fallbackTimestamp: fallback)?.event.state == .failed)
 
     let stopWithErr = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"NO_TOOL_CALL","error":"SECRET_STOP_ERR"}"#
     #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopWithErr.utf8), fallbackTimestamp: fallback)?.event.state == .failed)

@@ -4,16 +4,110 @@ import YogoCore
 import YogoHID
 
 @MainActor
-final class YogoAppDelegate: NSObject, NSApplicationDelegate {
+final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    static weak var shared: YogoAppDelegate?
+
     var coordinator: AppCoordinator?
+    private var menuBarController: MenuBarPopoverController?
+    private var consoleWindow: NSWindow?
     private var isTerminating = false
     private var terminationCompleted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
+        // Launch as a menu-bar-only accessory (like Berth); only show in Dock while the console window is open.
+        NSApp.setActivationPolicy(.accessory)
         applyBundledAppIcon()
+
         guard let coordinator else { return }
+        menuBarController = MenuBarPopoverController(coordinator: coordinator) { [weak self] section in
+            self?.openConsoleWindow(section: section)
+        }
+
         Task { @MainActor in
             await coordinator.start()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openConsoleWindow(section: coordinator?.selectedSection ?? .overview)
+        return true
+    }
+
+    func openConsoleWindow(section: ConsoleSection) {
+        guard let coordinator else { return }
+        coordinator.selectedSection = section
+        prepareToShowConsoleWindow()
+
+        let window = ensureConsoleWindow(coordinator: coordinator)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func prepareToShowConsoleWindow() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        applyBundledAppIcon()
+    }
+
+    func consoleWindowDidAppear() {
+        prepareToShowConsoleWindow()
+    }
+
+    func consoleWindowDidDisappear() {
+        scheduleDockVisibilitySync()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let closed = notification.object as? NSWindow, closed == consoleWindow {
+            scheduleDockVisibilitySync()
+        }
+    }
+
+    private func ensureConsoleWindow(coordinator: AppCoordinator) -> NSWindow {
+        if let existing = consoleWindow {
+            return existing
+        }
+
+        let rootView = MainConsoleView(coordinator: coordinator)
+            .frame(minWidth: 960, minHeight: 640)
+        let hostingController = NSHostingController(rootView: rootView)
+
+        let window = NSWindow(contentViewController: hostingController)
+        window.identifier = NSUserInterfaceItemIdentifier("console")
+        window.title = "YOGO 75 PRO"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.toolbarStyle = .unified
+        window.setContentSize(NSSize(width: 1120, height: 740))
+        window.contentMinSize = NSSize(width: 960, height: 640)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.delegate = self
+
+        self.consoleWindow = window
+        return window
+    }
+
+    private func scheduleDockVisibilitySync() {
+        DispatchQueue.main.async { [weak self] in
+            self?.syncDockVisibility()
+        }
+    }
+
+    private func syncDockVisibility() {
+        let hasVisibleConsole = (consoleWindow?.isVisible == true) && (consoleWindow?.isMiniaturized == false)
+        if hasVisibleConsole {
+            if NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+                applyBundledAppIcon()
+            }
+        } else {
+            if NSApp.activationPolicy() != .accessory {
+                NSApp.setActivationPolicy(.accessory)
+            }
         }
     }
 
@@ -41,6 +135,9 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate {
         }
         isTerminating = true
 
+        menuBarController?.tearDown()
+        menuBarController = nil
+
         let coordinator = self.coordinator
         Task { @MainActor [weak self] in
             await coordinator?.prepareForTermination()
@@ -63,41 +160,8 @@ struct YogoControlApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarControlCenterView(coordinator: coordinator)
-        } label: {
-            MenuBarExtraLabelView(state: menuBarIconState)
+        Settings {
+            EmptyView()
         }
-        .menuBarExtraStyle(.window)
-
-        Window("YOGO 75 PRO", id: "console") {
-            MainConsoleView(coordinator: coordinator)
-                .frame(minWidth: 960, minHeight: 640)
-        }
-        .defaultSize(width: 1120, height: 740)
-        .windowToolbarStyle(.unified)
-    }
-
-    private var menuBarIconState: MenuBarIconState {
-        if coordinator.engineStatus.phase == .error || coordinator.engineStatus.phase == .recoveryPending {
-            return .error
-        }
-        if coordinator.aiSnapshot.hasUnacknowledgedAlert {
-            return .awaitingUser
-        }
-        if coordinator.engineStatus.phase == .active || !coordinator.aiSnapshot.visibleTasks.isEmpty {
-            return .active
-        }
-        return .idle
-    }
-}
-
-private struct MenuBarExtraLabelView: View {
-    let state: MenuBarIconState
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        Image(nsImage: MenuBarTemplateIconRenderer.image(for: state, isDarkMode: colorScheme == .dark))
-            .accessibilityLabel("YOGO 75 PRO")
     }
 }

@@ -71,3 +71,21 @@ import YogoCore
         }
     }
 }
+
+@Test func failedTaskRetainsExtendedVisibilityAndResistsCompletedOverwrite() {
+    let now = Date(timeIntervalSince1970: 5_000)
+    let task = AITaskID(source: .codex, identifier: "quota-turn")
+    var reducer = AITaskAggregator(policy: AIEventDisplayPolicy(terminalVisibility: 12, failedVisibility: 300, activeTimeout: 600))
+
+    let failed = AIEvent(id: "err-1", task: task, state: .failed, occurredAt: now)
+    let lateStop = AIEvent(id: "stop-2", task: task, state: .completed, occurredAt: now.addingTimeInterval(0.5))
+
+    #expect(reducer.ingest(failed, now: now) == true)
+    // A subsequent Stop hook emitting .completed must NOT overwrite .failed on the same task.
+    #expect(reducer.ingest(lateStop, now: now.addingTimeInterval(0.5)) == false)
+    #expect(reducer.prominentTask(now: now.addingTimeInterval(1))?.state == .failed)
+
+    // Still visible well beyond normal 12s terminalVisibility (e.g., at +120s), then expires after failedVisibility (300s).
+    #expect(reducer.visibleTasks(now: now.addingTimeInterval(120)).first?.state == .failed)
+    #expect(reducer.visibleTasks(now: now.addingTimeInterval(301)).isEmpty)
+}

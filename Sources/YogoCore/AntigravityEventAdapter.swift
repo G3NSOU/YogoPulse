@@ -59,8 +59,38 @@ public enum AntigravityEventAdapter {
         "ERROR",
         "MAX_INVOCATIONS",
         "MAX_FORCED_INVOCATIONS",
-        "MAX_TOKEN_BUDGET_EXCEEDED"
+        "MAX_TOKEN_BUDGET_EXCEEDED",
+        "QUOTA_EXCEEDED",
+        "QUOTA_EXHAUSTED",
+        "RESOURCE_EXHAUSTED",
+        "RATE_LIMITED",
+        "RATE_LIMIT_EXCEEDED",
+        "USAGE_LIMIT_EXCEEDED",
+        "MODEL_QUOTA_EXCEEDED",
+        "CAPACITY_EXHAUSTED",
+        "BILLING_LIMIT_EXCEEDED"
     ]
+
+    private static let failedTerminationSubstrings: [String] = [
+        "ERROR",
+        "QUOTA",
+        "LIMIT",
+        "EXHAUST",
+        "RATE",
+        "FAIL",
+        "BILLING",
+        "CAPACITY",
+        "BUDGET",
+        "TIMEOUT"
+    ]
+
+    private static func isFailedTerminationReason(_ reason: String) -> Bool {
+        let upper = reason.uppercased()
+        if failedTerminationReasons.contains(upper) {
+            return true
+        }
+        return failedTerminationSubstrings.contains { upper.contains($0) }
+    }
 
     private struct PresenceValue: Decodable {
         let isMeaningful: Bool
@@ -144,6 +174,8 @@ public enum AntigravityEventAdapter {
         let fullyIdle: Bool?
         let continuationActive: Bool?
         let error: PresenceValue?
+        let errorType: PresenceValue?
+        let errorCode: PresenceValue?
         let timestamp: FlexibleTimestamp?
         let title: String?
 
@@ -166,6 +198,8 @@ public enum AntigravityEventAdapter {
             case fullyIdle, fully_idle
             case continuationActive, continuation_active
             case error
+            case errorType, error_type
+            case errorCode, error_code
             case timestamp
             case title
         }
@@ -194,6 +228,10 @@ public enum AntigravityEventAdapter {
             fullyIdle = Self.firstBool(in: container, keys: [.fullyIdle, .fully_idle])
             continuationActive = Self.firstBool(in: container, keys: [.continuationActive, .continuation_active])
             error = try container.decodeIfPresent(PresenceValue.self, forKey: .error)
+            errorType = (try? container.decodeIfPresent(PresenceValue.self, forKey: .errorType))
+                ?? (try? container.decodeIfPresent(PresenceValue.self, forKey: .error_type))
+            errorCode = (try? container.decodeIfPresent(PresenceValue.self, forKey: .errorCode))
+                ?? (try? container.decodeIfPresent(PresenceValue.self, forKey: .error_code))
             timestamp = try container.decodeIfPresent(FlexibleTimestamp.self, forKey: .timestamp)
             title = Self.firstString(in: container, keys: [.title])
         }
@@ -416,7 +454,9 @@ public enum AntigravityEventAdapter {
     }
 
     private static func mapState(eventName: String, payload: HookPayload) -> AITaskState? {
-        let hasError = payload.error?.isMeaningful == true
+        let hasError = (payload.error?.isMeaningful == true)
+            || (payload.errorType?.isMeaningful == true)
+            || (payload.errorCode?.isMeaningful == true)
         switch eventName {
         case "SessionStart", "UserPromptSubmit", "PreInvocation", "working", "running":
             return .working
@@ -446,7 +486,7 @@ public enum AntigravityEventAdapter {
                 if cancelledTerminationReasons.contains(reason) {
                     return .cancelled
                 }
-                if failedTerminationReasons.contains(reason) {
+                if isFailedTerminationReason(reason) {
                     return .failed
                 }
             }

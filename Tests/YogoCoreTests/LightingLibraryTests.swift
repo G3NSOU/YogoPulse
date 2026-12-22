@@ -252,4 +252,28 @@ import YogoCore
     #expect(starterPixels.keyframes.first?.frame.keys == nil)
     let starterBoth = try LightingBuiltInPresets.makeStarterTemplate(name: "My Both", includeBacklight: true)
     #expect(starterBoth.keyframes.first?.frame.keys?.count == 84)
+
+    let aiTemplates = LightingBuiltInPresets.aiTemplates
+    #expect(aiTemplates.count == 4)
+    #expect(Set(aiTemplates.compactMap(\.aiSlot)) == Set(AIAnimationSlot.allCases))
+    for template in aiTemplates {
+        let anim = template.animation
+        #expect(anim.duration > 0)
+        #expect(!anim.keyframes.isEmpty)
+        let first = try anim.frame(at: 0.0)
+        if anim.loops {
+            let lastKeyframe = try #require(anim.keyframes.last)
+            #expect(lastKeyframe.time == anim.duration)
+            #expect(lastKeyframe.frame == first)
+        }
+        _ = try anim.frame(at: anim.duration / 2.0)
+    }
+
+    var style = AILightingStyleConfig.default
+    let customID = UUID()
+    style.setCustomAnimationID(customID, for: .working)
+    style.setCustomAnimationID(customID, for: .failed)
+    #expect(style.boundSlots(for: customID) == [.working, .failed])
+    style.clearCustomAnimationReference(customID)
+    #expect(style.boundSlots(for: customID).isEmpty)
 }

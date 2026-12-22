@@ -652,6 +652,7 @@ public enum LightingBuiltInPresets {
         public let summary: String
         public let includesBacklight: Bool
         public let recommendedFPS: Double
+        public let aiSlot: AIAnimationSlot?
         public let animation: LightingAnimation
 
         public init(
@@ -660,6 +661,7 @@ public enum LightingBuiltInPresets {
             summary: String,
             includesBacklight: Bool,
             recommendedFPS: Double,
+            aiSlot: AIAnimationSlot? = nil,
             animation: LightingAnimation
         ) {
             self.id = id
@@ -667,6 +669,7 @@ public enum LightingBuiltInPresets {
             self.summary = summary
             self.includesBacklight = includesBacklight
             self.recommendedFPS = recommendedFPS
+            self.aiSlot = aiSlot
             self.animation = animation
         }
     }
@@ -685,6 +688,20 @@ public enum LightingBuiltInPresets {
             ]
         } catch {
             preconditionFailure("Built-in lighting presets must always be valid: \(error)")
+        }
+    }()
+
+    /// Editable AI-event animation samples showcased in Lighting Studio's "自制 AI 动效" section.
+    public static let aiTemplates: [BuiltInPreset] = {
+        do {
+            return try [
+                aiWorkingOrbit(),
+                aiAwaitingPulse(),
+                aiFailedAlert(),
+                aiCompletedRipple()
+            ]
+        } catch {
+            preconditionFailure("Built-in AI animation templates must always be valid: \(error)")
         }
     }()
 
@@ -865,6 +882,197 @@ public enum LightingBuiltInPresets {
             summary: "使用 M3 校准的暖琥珀 RGB(255, 52, 0) 低亮平滑呼吸，2.4s 闭合循环",
             includesBacklight: true,
             recommendedFPS: 20.0,
+            animation: animation
+        )
+    }
+
+    // MARK: - AI Event Editable Samples
+
+    private static func aiWorkingOrbit() throws -> BuiltInPreset {
+        let duration: TimeInterval = 1.6
+        let ring: [(Int, Int)] = [
+            (0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5),
+            (1, 5), (2, 5), (3, 5), (4, 5), (5, 5),
+            (5, 4), (5, 3), (5, 2), (5, 1), (5, 0),
+            (4, 0), (3, 0), (2, 0), (1, 0)
+        ]
+        let agyBlue = RGBColor(red: 0, green: 145, blue: 255)
+        let codexPurple = RGBColor(red: 190, green: 30, blue: 255)
+        let stepCount = 16
+        let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+            let progress = Double(step) / Double(stepCount)
+            let time = step == stepCount ? duration : progress * duration
+            let head = (step == stepCount ? 0 : (step * ring.count) / stepCount) % ring.count
+            var pixels = Array(repeating: black, count: pixelCount)
+            for trail in 0..<6 {
+                let idx = (head - trail + ring.count) % ring.count
+                let (r, c) = ring[idx]
+                let fade = pow(1.0 - Double(trail) / 6.0, 1.35)
+                let color = blend(agyBlue, codexPurple, t: Double(trail) / 5.0)
+                pixels[r * 6 + c] = scaled(color, by: 0.25 + 0.75 * fade)
+            }
+            // Soft inner core heartbeat
+            let corePulse = 0.20 + 0.35 * (0.5 + 0.5 * sin(progress * 2.0 * .pi))
+            for r in 2...3 {
+                for c in 2...3 {
+                    pixels[r * 6 + c] = scaled(agyBlue, by: corePulse)
+                }
+            }
+            return LightingKeyframe(
+                id: presetKeyframeID(preset: 0x11, index: step),
+                time: time,
+                frame: try LightingFrame(pixels: pixels, keys: nil)
+            )
+        }
+        let animation = try LightingAnimation(
+            name: "AI 样本 · 进行中星轨",
+            duration: duration,
+            loops: true,
+            interpolation: .linear,
+            keyframes: keyframes
+        )
+        return BuiltInPreset(
+            id: "builtin.ai.working",
+            title: animation.name,
+            summary: "6×6 外环蓝紫流星扫光 + 中心柔和呼吸，可直接改色后绑定「进行中」",
+            includesBacklight: false,
+            recommendedFPS: 10.0,
+            aiSlot: .working,
+            animation: animation
+        )
+    }
+
+    private static func aiAwaitingPulse() throws -> BuiltInPreset {
+        let duration: TimeInterval = 1.2
+        let stepCount = 12
+        let amberPixel = RGBColor(red: 255, green: 168, blue: 0)
+        let amberBacklight = AIMultiTaskMatrixRenderer.backlightAmber
+        let exclamation: Set<Int> = [2, 3, 8, 9, 14, 15, 20, 21, 32, 33]
+        let border: Set<Int> = [0, 1, 4, 5, 6, 11, 12, 17, 18, 23, 24, 29, 30, 31, 34, 35]
+        let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+            let progress = Double(step) / Double(stepCount)
+            let time = step == stepCount ? duration : progress * duration
+            let wave = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
+            let pixels = (0..<pixelCount).map { idx -> RGBColor in
+                if exclamation.contains(idx) {
+                    return scaled(amberPixel, by: 0.45 + 0.55 * wave)
+                }
+                if border.contains(idx) {
+                    return scaled(amberPixel, by: 0.08 + 0.35 * (1.0 - wave))
+                }
+                return black
+            }
+            let keys = Array(repeating: scaled(amberBacklight, by: 0.12 + 0.72 * pow(wave, 1.5)), count: keyCount)
+            return LightingKeyframe(
+                id: presetKeyframeID(preset: 0x12, index: step),
+                time: time,
+                frame: try LightingFrame(pixels: pixels, keys: keys)
+            )
+        }
+        let animation = try LightingAnimation(
+            name: "AI 样本 · 等待确认急警",
+            duration: duration,
+            loops: true,
+            interpolation: .linear,
+            keyframes: keyframes
+        )
+        return BuiltInPreset(
+            id: "builtin.ai.awaiting",
+            title: animation.name,
+            summary: "6×6 琥珀感叹号脉冲 + 全键琥珀急警呼吸，适合绑定「等待确认」",
+            includesBacklight: true,
+            recommendedFPS: 20.0,
+            aiSlot: .awaitingUser,
+            animation: animation
+        )
+    }
+
+    private static func aiFailedAlert() throws -> BuiltInPreset {
+        let duration: TimeInterval = 1.0
+        let stepCount = 10
+        let crimson = RGBColor(red: 255, green: 24, blue: 24)
+        let cross: Set<Int> = [0, 5, 7, 10, 14, 15, 20, 21, 25, 28, 30, 35]
+        let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+            let progress = Double(step) / Double(stepCount)
+            let time = step == stepCount ? duration : progress * duration
+            let pulse = (step == 0 || step == stepCount) ? 1.0 : (0.5 + 0.5 * cos(progress * 2.0 * .pi))
+            let pixels = (0..<pixelCount).map { idx -> RGBColor in
+                if cross.contains(idx) {
+                    return scaled(crimson, by: 0.35 + 0.65 * pulse)
+                }
+                return scaled(crimson, by: 0.04 + 0.08 * pulse)
+            }
+            let keys = Array(repeating: scaled(crimson, by: 0.10 + 0.80 * pow(pulse, 1.8)), count: keyCount)
+            return LightingKeyframe(
+                id: presetKeyframeID(preset: 0x13, index: step),
+                time: time,
+                frame: try LightingFrame(pixels: pixels, keys: keys)
+            )
+        }
+        let animation = try LightingAnimation(
+            name: "AI 样本 · 失败/限额告警",
+            duration: duration,
+            loops: true,
+            interpolation: .linear,
+            keyframes: keyframes
+        )
+        return BuiltInPreset(
+            id: "builtin.ai.failed",
+            title: animation.name,
+            summary: "6×6 鲜红 X 警徽 + 全键猩红快闪，适合绑定「失败 / 限额告警」",
+            includesBacklight: true,
+            recommendedFPS: 20.0,
+            aiSlot: .failed,
+            animation: animation
+        )
+    }
+
+    private static func aiCompletedRipple() throws -> BuiltInPreset {
+        let duration: TimeInterval = 1.1
+        let stepCount = 16
+        let mint = RGBColor(red: 0, green: 235, blue: 155)
+        let positions = YogoKeyLayout.positions
+        let checkMarks: Set<Int> = [18, 25, 32, 27, 22, 17]
+        let keyframes: [LightingKeyframe] = try (0...stepCount).map { step in
+            let progress = Double(step) / Double(stepCount)
+            let time = step == stepCount ? duration : progress * duration
+            let envelope = sin(progress * .pi)
+            let pixels = (0..<pixelCount).map { idx -> RGBColor in
+                if checkMarks.contains(idx) {
+                    return scaled(mint, by: 0.30 + 0.70 * envelope)
+                }
+                let row = Double(idx / 6) - 2.5
+                let col = Double(idx % 6) - 2.5
+                let radius = hypot(row, col)
+                let wave = exp(-pow(radius - progress * 4.2, 2.0) / 0.65)
+                return scaled(mint, by: 0.65 * wave * envelope)
+            }
+            let waveCenterX = 1.12 - progress * 1.24
+            let keys = positions.map { pos -> RGBColor in
+                let dist = abs(pos.x - waveCenterX)
+                let glow = exp(-(dist * dist) / (2.0 * 0.14 * 0.14))
+                return scaled(mint, by: 0.85 * glow * envelope)
+            }
+            return LightingKeyframe(
+                id: presetKeyframeID(preset: 0x14, index: step),
+                time: time,
+                frame: try LightingFrame(pixels: pixels, keys: keys)
+            )
+        }
+        let animation = try LightingAnimation(
+            name: "AI 样本 · 完成青绿波纹",
+            duration: duration,
+            loops: false,
+            interpolation: .linear,
+            keyframes: keyframes
+        )
+        return BuiltInPreset(
+            id: "builtin.ai.completed",
+            title: animation.name,
+            summary: "6×6 翡翠对勾扩散 + 全键右→左青绿扫光，适合绑定「任务完成」",
+            includesBacklight: true,
+            recommendedFPS: 24.0,
+            aiSlot: .completed,
             animation: animation
         )
     }

@@ -966,7 +966,8 @@ public actor AIMonitorService {
         let effectiveFocusedID = effectiveFocused?.task
         let displayed = AIMultiTaskMatrixRenderer.displayedTasks(
             from: visible,
-            focusedTaskID: effectiveFocusedID
+            focusedTaskID: effectiveFocusedID,
+            capacity: preferences.aiLightingStyle.matrixLayout.maxVisibleTasks
         )
         let preview = AIMultiTaskMatrixRenderer.frame(
             tasks: visible,

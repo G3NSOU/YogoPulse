@@ -8,6 +8,7 @@ struct AIAndWidgetsView: View {
     @State private var showSimulationDrawer = false
     @State private var previewSource: AIEventSource = .antigravity
     @State private var previewState: AITaskState = .working
+    @State private var previewFocusIndex = 0
     @State private var showCustomAnimationBindings = false
 
     var body: some View {
@@ -211,19 +212,35 @@ struct AIAndWidgetsView: View {
                 AdaptiveColumnsLayout(minColumnWidth: 280, maxColumns: 2, spacing: 14) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("实时效果预览")
+                            Text("多任务实时预览")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 6)
-                            Picker("来源", selection: $previewSource) {
-                                Text("AGY").tag(AIEventSource.antigravity)
-                                Text("Codex").tag(AIEventSource.codex)
-                                Text("自定义").tag(AIEventSource.custom)
+                            let previewCount = style.matrixLayout == .cornerBadge ? 5 : 3
+                            HStack(spacing: 3) {
+                                Button {
+                                    previewFocusIndex = (previewFocusIndex - 1 + previewCount) % previewCount
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                Text("焦点 \((previewFocusIndex % previewCount) + 1)/\(previewCount)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Button {
+                                    previewFocusIndex = (previewFocusIndex + 1) % previewCount
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .controlSize(.mini)
-                            .frame(width: 156)
+                            .help("模拟旋转旋钮切换多任务焦点")
                         }
 
                         HStack(alignment: .center, spacing: 14) {
@@ -234,8 +251,21 @@ struct AIAndWidgetsView: View {
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(style.matrixLayout.label)
-                                    .font(.subheadline.weight(.semibold))
+                                HStack(spacing: 6) {
+                                    Text(style.matrixLayout.label)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Picker("来源", selection: $previewSource) {
+                                        Text("AGY").tag(AIEventSource.antigravity)
+                                        Text("Codex").tag(AIEventSource.codex)
+                                        Text("自定义").tag(AIEventSource.custom)
+                                    }
+                                    .labelsHidden()
+                                    .pickerStyle(.segmented)
+                                    .controlSize(.mini)
+                                    .frame(width: 144)
+                                }
                                 Text(style.matrixLayout.summary)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
@@ -333,14 +363,21 @@ struct AIAndWidgetsView: View {
                 // Optional custom LightingLibrary bindings
                 DisclosureGroup(isExpanded: $showCustomAnimationBindings) {
                     VStack(alignment: .leading, spacing: 8) {
-                        if coordinator.configuration.animations.isEmpty {
-                            Text("素材库暂无自定义作品。在「灯效工作室」保存任意动画后，可在此绑定覆盖内置 AI 状态灯效。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("选择素材库作品后将覆盖对应状态的默认动画；设为「内置默认」即恢复实时看板渲染。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Text(
+                                coordinator.configuration.animations.isEmpty
+                                    ? "素材库暂无自定义作品。可前往「灯效工作室 · 自制 AI 动效样本」基于内置模板编辑并绑定。"
+                                    : "选择素材库作品后将覆盖对应状态的默认动画；设为「内置默认」即恢复实时多任务看板渲染。"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Button("去工作室制作…") {
+                                coordinator.selectedSection = .lightingStudio
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
 
                         AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 10) {
@@ -461,28 +498,47 @@ struct AIAndWidgetsView: View {
 
     private func samplePreviewPixels(phase: TimeInterval, style: AILightingStyleConfig) -> [YogoCore.RGBColor]? {
         let now = Date()
-        let primaryTask = AITaskID(source: previewSource, identifier: "preview-primary")
-        let primaryEvent = AIEvent(
-            id: "preview-1",
-            task: primaryTask,
-            state: previewState,
-            occurredAt: now
-        )
-        var tasks = [primaryEvent]
-        if style.matrixLayout == .multiTaskRows {
-            let secondSource: AIEventSource = previewSource == .antigravity ? .codex : .antigravity
-            tasks.append(
-                AIEvent(
-                    id: "preview-2",
-                    task: AITaskID(source: secondSource, identifier: "preview-secondary"),
-                    state: .working,
-                    occurredAt: now.addingTimeInterval(-1)
-                )
+        let secondSource: AIEventSource = previewSource == .codex ? .antigravity : .codex
+        var tasks: [AIEvent] = [
+            AIEvent(
+                id: "preview-1",
+                task: AITaskID(source: previewSource, identifier: "preview-primary"),
+                state: previewState,
+                occurredAt: now
+            ),
+            AIEvent(
+                id: "preview-2",
+                task: AITaskID(source: secondSource, identifier: "preview-secondary"),
+                state: .working,
+                occurredAt: now.addingTimeInterval(-1)
+            ),
+            AIEvent(
+                id: "preview-3",
+                task: AITaskID(source: .codex, identifier: "preview-third"),
+                state: .working,
+                occurredAt: now.addingTimeInterval(-2)
             )
+        ]
+        if style.matrixLayout == .cornerBadge {
+            tasks.append(contentsOf: [
+                AIEvent(
+                    id: "preview-4",
+                    task: AITaskID(source: .antigravity, identifier: "preview-fourth"),
+                    state: .awaitingUser,
+                    occurredAt: now.addingTimeInterval(-3)
+                ),
+                AIEvent(
+                    id: "preview-5",
+                    task: AITaskID(source: .custom, identifier: "preview-fifth"),
+                    state: .failed,
+                    occurredAt: now.addingTimeInterval(-4)
+                )
+            ])
         }
+        let safeFocusIndex = previewFocusIndex % tasks.count
         return AIMultiTaskMatrixRenderer.frame(
             tasks: tasks,
-            focusedTaskID: primaryTask,
+            focusedTaskID: tasks[safeFocusIndex].task,
             acknowledgedEventIDs: [:],
             phase: phase,
             style: style

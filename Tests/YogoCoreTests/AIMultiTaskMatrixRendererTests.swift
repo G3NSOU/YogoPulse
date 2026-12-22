@@ -50,42 +50,43 @@ struct AIMultiTaskMatrixRendererTests {
         let agyColor = AIMultiTaskMatrixRenderer.sourceColor(for: .antigravity)
         let customColor = AIMultiTaskMatrixRenderer.sourceColor(for: .custom)
 
-        // Row 0 (codex, unfocused, working at step 0 -> col 1 active)
+        // Row 0 (codex, unfocused, working at step 0 -> col 1 head, wrapped dim trail on col 5)
         #expect(pixels0[0] == codexColor)
         #expect(pixels0[1] == codexColor)
         #expect(pixels0[2] != codexColor)
         #expect(pixels0[3] != codexColor)
         #expect(pixels0[4] != codexColor)
-        #expect(pixels0[5] == black)
+        #expect(pixels0[5] != white)
 
-        // Row 1 (antigravity, focused, completed) -> source badge at col 0, solid green cols 1..4, white focus at col 5
+        // Row 1 (antigravity, focused, completed) -> source badge at col 0, solid green cols 1..4, white focus overlay at col 5
         #expect(pixels0[6] == agyColor)
         for col in 1...4 {
             #expect(pixels0[6 + col] == RGBColor(red: 0, green: 210, blue: 95))
         }
         #expect(pixels0[11] == white)
 
-        // Row 2 (custom, unfocused, cancelled -> calm steady red)
+        // Row 2 (custom, unfocused, cancelled -> calm steady red across all 5 trailing cols 1...5)
         #expect(pixels0[12] == customColor)
-        for col in 1...4 {
+        for col in 1...5 {
             #expect(pixels0[12 + col] == RGBColor(red: 235, green: 32, blue: 32))
         }
-        #expect(pixels0[17] == black)
 
         // Rows 3...5 off
         for idx in 18..<36 {
             #expect(pixels0[idx] == black)
         }
 
-        // Advance runner dot across cols 2, 3, 4 and wrap cleanly at 1.6s
-        let frameStep1 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.2))
-        let frameStep2 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.4))
-        let frameStep3 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.6))
+        // Advance runner dot across all 5 cols (1, 2, 3, 4, 5) at 0.16s/step and wrap cleanly at 1.6s
+        let frameStep1 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.16))
+        let frameStep2 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.32))
+        let frameStep3 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.48))
+        let frameStep4 = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 0.64))
         let frameCycleEnd = try #require(AIMultiTaskMatrixRenderer.frame(tasks: tasks, focusedTaskID: agy.task, phase: 1.6))
 
         #expect(frameStep1.pixels?[2] == codexColor)
         #expect(frameStep2.pixels?[3] == codexColor)
         #expect(frameStep3.pixels?[4] == codexColor)
+        #expect(frameStep4.pixels?[5] == codexColor)
         #expect(frameCycleEnd == frame0)
     }
 
@@ -136,8 +137,9 @@ struct AIMultiTaskMatrixRendererTests {
             phase: 0.8
         ))
         #expect(calm0 == calm8)
-        #expect(calm0.pixels?[5] == RGBColor(red: 0, green: 0, blue: 0))
-        #expect(calm0.pixels?[11] == RGBColor(red: 0, green: 0, blue: 0))
+        #expect(calm0.pixels?[5] == calm0.pixels?[1])
+        #expect(calm0.pixels?[11] == calm0.pixels?[7])
+        #expect((calm0.pixels?[1].red ?? 255) < high[1].red)
 
         // New event ID on same task re-arms alert pulse.
         let newWait = makeEvent(id: "wait-2", source: .antigravity, identifier: "t1", state: .awaitingUser, offset: 1)
@@ -328,7 +330,11 @@ struct AIMultiTaskMatrixRendererTests {
         ))
         #expect(steadyFrame.pixels?[0] == steadyStyle.antigravityColor)
 
-        // 2. All 4 matrix layouts produce distinct non-empty 36-pixel frames and cornerBadge keeps >= 27 LEDs off.
+        // 2. All 3 matrix layouts produce distinct non-empty 36-pixel frames, and legacy "progressBar" decodes safely.
+        #expect(AIMatrixLayoutStyle.allCases == [.multiTaskRows, .centeredIcon, .cornerBadge])
+        let legacyDecoded = try JSONDecoder().decode(AIMatrixLayoutStyle.self, from: Data("\"progressBar\"".utf8))
+        #expect(legacyDecoded == .multiTaskRows)
+
         var renderedByLayout: [AIMatrixLayoutStyle: [RGBColor]] = [:]
         for layout in AIMatrixLayoutStyle.allCases {
             var style = AILightingStyleConfig.default
@@ -347,9 +353,7 @@ struct AIMultiTaskMatrixRendererTests {
         }
         #expect(renderedByLayout[.multiTaskRows] != renderedByLayout[.centeredIcon])
         #expect(renderedByLayout[.centeredIcon] != renderedByLayout[.cornerBadge])
-        #expect(renderedByLayout[.cornerBadge] != renderedByLayout[.progressBar])
-        let cornerOffCount = try #require(renderedByLayout[.cornerBadge]).filter { $0 == black }.count
-        #expect(cornerOffCount >= 27)
+        #expect(renderedByLayout[.multiTaskRows] != renderedByLayout[.cornerBadge])
 
         // 3. Alert animation variants (.urgentFlash and .steady).
         var flashStyle = AILightingStyleConfig.default
@@ -398,5 +402,88 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(peakLeftBlue > 150)
         #expect(peakRightBlue > 150)
         #expect(peakLeftTime < peakRightTime)
+    }
+
+    @Test func centeredIconShowsMultiTaskBottomRowAndUpdatesFocusIcon() throws {
+        let c1 = makeEvent(id: "c1", source: .codex, identifier: "codex-1", state: .working)
+        let c2 = makeEvent(id: "c2", source: .codex, identifier: "codex-2", state: .awaitingUser)
+        let a1 = makeEvent(id: "a1", source: .antigravity, identifier: "agy-1", state: .working)
+        let tasks = [c1, c2, a1]
+
+        var style = AILightingStyleConfig.default
+        style.matrixLayout = .centeredIcon
+        let white = RGBColor(red: 255, green: 255, blue: 255)
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        let codexColor = AIMultiTaskMatrixRenderer.sourceColor(for: .codex, style: style)
+        let agyColor = AIMultiTaskMatrixRenderer.sourceColor(for: .antigravity, style: style)
+
+        // Focus c2 (index 1) -> bottom row 5 is [Codex(purple), Focus(white), AGY(blue)]
+        let frameFocus1 = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: c2.task,
+            phase: 0.0,
+            style: style
+        ))
+        let pixels1 = try #require(frameFocus1.pixels)
+        #expect(pixels1[30] == codexColor)
+        #expect(pixels1[31] == white)
+        #expect(pixels1[32] == agyColor)
+        #expect(pixels1[33] == black)
+        // Row 4 stays clean gap
+        for col in 0..<6 {
+            #expect(pixels1[24 + col] == black)
+        }
+
+        // Shift focus to a1 (index 2) -> bottom row 5 becomes [purple, purple, white] and upper icon changes
+        let frameFocus2 = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: a1.task,
+            phase: 0.0,
+            style: style
+        ))
+        let pixels2 = try #require(frameFocus2.pixels)
+        #expect(pixels2[30] == codexColor)
+        #expect(pixels2[31] == codexColor)
+        #expect(pixels2[32] == white)
+        #expect(Array(pixels1[0..<24]) != Array(pixels2[0..<24]))
+    }
+
+    @Test func nineGridLayoutRendersNineIndependent2x2TasksWithFocusAndAlertOverlays() throws {
+        var tasks: [AIEvent] = []
+        for idx in 0..<9 {
+            let source: AIEventSource = idx % 3 == 0 ? .codex : (idx % 3 == 1 ? .antigravity : .custom)
+            let state: AITaskState = idx == 4 ? .awaitingUser : (idx == 8 ? .failed : .working)
+            tasks.append(makeEvent(id: "g-\(idx)", source: source, identifier: "grid-\(idx)", state: state, offset: Double(-idx)))
+        }
+
+        var style = AILightingStyleConfig.default
+        style.matrixLayout = .cornerBadge
+        let white = RGBColor(red: 255, green: 255, blue: 255)
+
+        let displayed = AIMultiTaskMatrixRenderer.displayedTasks(
+            from: tasks,
+            focusedTaskID: tasks[4].task,
+            capacity: style.matrixLayout.maxVisibleTasks
+        )
+        #expect(displayed.count == 9)
+
+        let frame = try #require(AIMultiTaskMatrixRenderer.frame(
+            tasks: tasks,
+            focusedTaskID: tasks[4].task,
+            acknowledgedEventIDs: [:],
+            phase: 0.0,
+            style: style
+        ))
+        let pixels = try #require(frame.pixels)
+
+        // Cell 4 (center cell: r0=2, c0=2) is focused + awaitingUser:
+        // top-left (2,2) = white focus overlay; bottom-left (3,2) = awaiting amber alert dot.
+        #expect(pixels[2 * 6 + 2] == white)
+        #expect(pixels[3 * 6 + 2] == style.awaitingMatrixColor)
+
+        // Cell 8 (bottom-right cell: r0=4, c0=4) is unfocused + failed:
+        // top-left (4,4) != white; bottom-left (5,4) = failed red alert dot.
+        #expect(pixels[4 * 6 + 4] != white)
+        #expect(pixels[5 * 6 + 4] == style.failedColor)
     }
 }

@@ -102,14 +102,22 @@ public struct AIEvent: Codable, Equatable, Sendable, Identifiable {
 
 public struct AIEventDisplayPolicy: Sendable {
     public let terminalVisibility: TimeInterval
+    /// Retention window for `.failed` alerts (including quota/rate-limit errors) so
+    /// unacknowledged red failures stay visible on the keyboard instead of vanishing after 12s.
+    public let failedVisibility: TimeInterval
     public let activeTimeout: TimeInterval
     public let historyRetention: TimeInterval
 
-    public init(terminalVisibility: TimeInterval = 12, activeTimeout: TimeInterval = 60 * 60,
-                historyRetention: TimeInterval = 24 * 60 * 60) {
+    public init(
+        terminalVisibility: TimeInterval = 12,
+        failedVisibility: TimeInterval = 5 * 60,
+        activeTimeout: TimeInterval = 60 * 60,
+        historyRetention: TimeInterval = 24 * 60 * 60
+    ) {
         self.terminalVisibility = max(0, terminalVisibility)
+        self.failedVisibility = max(self.terminalVisibility, failedVisibility)
         self.activeTimeout = max(0, activeTimeout)
-        self.historyRetention = max(self.terminalVisibility, self.activeTimeout, historyRetention)
+        self.historyRetention = max(self.terminalVisibility, self.failedVisibility, self.activeTimeout, historyRetention)
     }
 }
 
@@ -141,6 +149,11 @@ public struct AITaskAggregator: Sendable {
             guard event.occurredAt >= previous.occurredAt else { return false }
             // A completed run must not return to working in response to a replay.
             guard !previous.state.isTerminal || event.state.isTerminal else { return false }
+            // Never let a lower-priority terminal event (e.g. a Codex Stop hook without error metadata)
+            // overwrite a recorded `.failed` state (e.g. JSONL `usage_limit_exceeded`).
+            if previous.state == .failed && event.state != .failed {
+                return false
+            }
             if event.occurredAt == previous.occurredAt && event.state.priority < previous.state.priority {
                 return false
             }
@@ -162,7 +175,16 @@ public struct AITaskAggregator: Sendable {
         latest.values.filter { event in
             let age = now.timeIntervalSince(event.occurredAt)
             guard age >= 0 else { return false }
-            return age <= (event.state.isTerminal ? policy.terminalVisibility : policy.activeTimeout)
+            let limit: TimeInterval
+            switch event.state {
+            case .failed:
+                limit = policy.failedVisibility
+            case .completed, .cancelled:
+                limit = policy.terminalVisibility
+            case .working, .awaitingUser:
+                limit = policy.activeTimeout
+            }
+            return age <= limit
         }.sorted { left, right in
             if left.state.priority != right.state.priority { return left.state.priority > right.state.priority }
             if left.occurredAt != right.occurredAt { return left.occurredAt > right.occurredAt }

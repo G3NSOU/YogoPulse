@@ -199,23 +199,69 @@ public enum AIMatrixLayoutStyle: String, CaseIterable, Codable, Hashable, Sendab
     case multiTaskRows
     case centeredIcon
     case cornerBadge
-    case progressBar
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case Self.multiTaskRows.rawValue, "progressBar":
+            self = .multiTaskRows
+        case Self.centeredIcon.rawValue:
+            self = .centeredIcon
+        case Self.cornerBadge.rawValue, "compactGrid":
+            self = .cornerBadge
+        default:
+            self = .multiTaskRows
+        }
+    }
 
     public var label: String {
         switch self {
         case .multiTaskRows: "多任务逐行看板"
         case .centeredIcon: "居中状态图标"
-        case .cornerBadge: "角落紧凑徽章"
-        case .progressBar: "底部进度条"
+        case .cornerBadge: "九宫格多任务矩阵"
         }
     }
 
     public var summary: String {
         switch self {
-        case .multiTaskRows: "每行展示 1 个任务：左列来源色、中段状态、右列焦点/提醒"
-        case .centeredIcon: "聚焦当前主任务，6×6 居中渲染高辨识度像素状态图标"
-        case .cornerBadge: "极简低打扰：仅点亮右上角 3×3 状态徽章，其余熄灭"
-        case .progressBar: "上方来源色指示，底部 2 行流动进度条 / 状态脉冲"
+        case .multiTaskRows: "最多 6 行任务：左列来源色、其余 5 列完整动效，焦点白点叠加在最后一列"
+        case .centeredIcon: "上方居中展示焦点任务图标，底行完整显示多任务序列（紫/白/蓝）随旋钮切换"
+        case .cornerBadge: "9 个 2×2 像素矩阵同屏最多 9 任务：左上焦点白灯、左下等待/失败状态灯"
+        }
+    }
+
+    public var maxVisibleTasks: Int {
+        switch self {
+        case .multiTaskRows, .centeredIcon: 6
+        case .cornerBadge: 9
+        }
+    }
+}
+
+public enum AIAnimationSlot: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case working
+    case awaitingUser
+    case failed
+    case completed
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .working: "进行中"
+        case .awaitingUser: "等待确认"
+        case .failed: "失败 / 限额"
+        case .completed: "任务完成"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .working: "AI·进行中"
+        case .awaitingUser: "AI·等待"
+        case .failed: "AI·失败"
+        case .completed: "AI·完成"
         }
     }
 }
@@ -408,6 +454,28 @@ public struct AILightingStyleConfig: Codable, Equatable, Sendable {
         if let id = customAwaitingAnimationID, !validIDs.contains(id) { customAwaitingAnimationID = nil }
         if let id = customFailedAnimationID, !validIDs.contains(id) { customFailedAnimationID = nil }
         if let id = customCompletionAnimationID, !validIDs.contains(id) { customCompletionAnimationID = nil }
+    }
+
+    public func customAnimationID(for slot: AIAnimationSlot) -> UUID? {
+        switch slot {
+        case .working: customWorkingAnimationID
+        case .awaitingUser: customAwaitingAnimationID
+        case .failed: customFailedAnimationID
+        case .completed: customCompletionAnimationID
+        }
+    }
+
+    public mutating func setCustomAnimationID(_ id: UUID?, for slot: AIAnimationSlot) {
+        switch slot {
+        case .working: customWorkingAnimationID = id
+        case .awaitingUser: customAwaitingAnimationID = id
+        case .failed: customFailedAnimationID = id
+        case .completed: customCompletionAnimationID = id
+        }
+    }
+
+    public func boundSlots(for animationID: UUID) -> [AIAnimationSlot] {
+        AIAnimationSlot.allCases.filter { customAnimationID(for: $0) == animationID }
     }
 }
 

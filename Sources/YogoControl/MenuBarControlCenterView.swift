@@ -3,14 +3,18 @@ import SwiftUI
 import YogoCore
 import YogoHID
 
-/// 318pt macOS 26/27 Control Center-inspired menu bar popover with concentric continuous corner radii.
+/// 332pt macOS 26/27 Control Center-inspired menu bar popover with concentric continuous corner radii.
 struct MenuBarControlCenterView: View {
     let coordinator: AppCoordinator
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismiss) private var dismiss
+    let onOpenConsole: (ConsoleSection) -> Void
+    let onDismiss: () -> Void
+
+    private static let outerCornerRadius: CGFloat = 26
+    private static let outerPadding: CGFloat = 10
+    private static let innerCornerRadius: CGFloat = 16
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             headerRow
             controlTileGrid
 
@@ -38,14 +42,16 @@ struct MenuBarControlCenterView: View {
             }
 
             Divider()
-                .opacity(0.28)
-                .padding(.horizontal, 4)
+                .opacity(0.24)
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
 
             footerRow
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
         }
-        .padding(12)
-        .frame(width: 318)
+        .padding(Self.outerPadding)
+        .frame(width: 332)
     }
 
     // MARK: - Layer 1: Compact Header
@@ -62,10 +68,10 @@ struct MenuBarControlCenterView: View {
                 )
                 .padding(5)
                 .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(YogoBoardPalette.screenBezel)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
                         )
                 )
@@ -119,10 +125,12 @@ struct MenuBarControlCenterView: View {
                 .help("停止软件接管并恢复原厂灯效")
             }
         }
-        .frame(height: 38)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .liquidGlassTile(isActive: false, cornerRadius: Self.innerCornerRadius)
     }
 
-    // MARK: - Layer 2: 2×2 Equal Control Center Tiles
+    // MARK: - Layer 2: 2×2 Balanced Control Center Pill Modules
 
     private var controlTileGrid: some View {
         let taskCount = coordinator.aiSnapshot.visibleTasks.count
@@ -142,7 +150,7 @@ struct MenuBarControlCenterView: View {
                         if taskCount > 0 && coordinator.enableAIMonitoring {
                             Text("\(taskCount)")
                                 .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 6)
+                                .padding(.horizontal, 5.5)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(coordinator.aiSnapshot.hasUnacknowledgedAlert ? Color.orange : Color.accentColor))
                                 .foregroundStyle(.white)
@@ -179,7 +187,7 @@ struct MenuBarControlCenterView: View {
             GridRow {
                 controlTile(
                     icon: "character.textbox",
-                    title: "输入法角标",
+                    title: "输入法",
                     subtitle: coordinator.enableInputMethodIndicator
                         ? "\(coordinator.inputMethodSnapshot.state?.label ?? "检测中") · \(coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "1.5s" : "常驻")"
                         : "已关闭",
@@ -194,7 +202,7 @@ struct MenuBarControlCenterView: View {
                                 Task { await coordinator.setInputMethodIndicatorMode(next) }
                             } label: {
                                 Image(systemName: coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "timer" : "pin.fill")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 20, height: 20)
                                     .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -216,7 +224,7 @@ struct MenuBarControlCenterView: View {
                     accent: coordinator.disturbancePolicy == .bothChannels ? .purple : .accentColor,
                     badge: {
                         Image(systemName: "arrow.2.squarepath")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     },
                     action: {
@@ -237,20 +245,17 @@ struct MenuBarControlCenterView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center) {
-                    Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isActive ? Color.white : .secondary)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            Circle()
-                                .fill(isActive ? accent : Color.primary.opacity(0.08))
-                        )
-                    Spacer(minLength: 4)
-                    badge()
-                }
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.white : .secondary)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        Circle()
+                            .fill(isActive ? accent : Color.primary.opacity(0.09))
+                    )
+
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -259,11 +264,17 @@ struct MenuBarControlCenterView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
+                .layoutPriority(1)
+
+                Spacer(minLength: 2)
+                badge()
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
-            .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: 18)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: Self.innerCornerRadius)
         }
         .buttonStyle(.plain)
     }
@@ -326,7 +337,7 @@ struct MenuBarControlCenterView: View {
                     if task.task.source != .custom {
                         Button("跳窗") {
                             Task { await coordinator.activateFocusedAIWindow() }
-                            dismiss()
+                            onDismiss()
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.mini)
@@ -469,9 +480,293 @@ struct MenuBarControlCenterView: View {
     }
 
     private func openConsole(section: ConsoleSection) {
-        coordinator.selectedSection = section
-        dismiss()
-        openWindow(id: "console")
-        NSApp.activate()
+        onDismiss()
+        onOpenConsole(section)
+    }
+}
+
+/// Borderless floating status panel that supports keyboard focus (`Esc`, `⌘,`, `⌘Q`)
+/// and renders inside native macOS 26 Liquid Glass (`NSGlassEffectView`, 26pt continuous radius).
+@MainActor
+final class MenuBarStatusPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
+    }
+}
+
+/// Manages the menu bar `NSStatusItem` and floating Liquid Glass Control Center panel.
+@MainActor
+final class MenuBarPopoverController: NSObject, NSWindowDelegate {
+    private let coordinator: AppCoordinator
+    private let onOpenConsole: (ConsoleSection) -> Void
+    private let statusItem: NSStatusItem
+    private var panel: MenuBarStatusPanel?
+    private var hostingView: NSHostingView<MenuBarControlCenterView>?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var iconPollTask: Task<Void, Never>?
+    private var lastIconState: MenuBarIconState?
+    private var lastIconDarkMode: Bool?
+
+    static let outerCornerRadius: CGFloat = 26
+
+    init(coordinator: AppCoordinator, onOpenConsole: @escaping (ConsoleSection) -> Void) {
+        self.coordinator = coordinator
+        self.onOpenConsole = onOpenConsole
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        super.init()
+        configureStatusButton()
+        startIconObservation()
+    }
+
+    func tearDown() {
+        iconPollTask?.cancel()
+        iconPollTask = nil
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        closePanel()
+        NSStatusBar.system.removeStatusItem(statusItem)
+    }
+
+    var isPanelVisible: Bool {
+        panel?.isVisible ?? false
+    }
+
+    var activePanelWindow: NSWindow? {
+        panel
+    }
+
+    func openPanel() {
+        let panel = ensurePanel()
+        resizeAndPositionPanel(panel)
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        installDismissMonitors()
+        // Re-measure once after SwiftUI layout settles in case dynamic strips changed height.
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, panel.isVisible else { return }
+            self.resizeAndPositionPanel(panel)
+        }
+    }
+
+    func closePanel() {
+        removeDismissMonitors()
+        panel?.orderOut(nil)
+    }
+
+    @objc private func togglePanel(_ sender: Any?) {
+        if isPanelVisible {
+            closePanel()
+        } else {
+            openPanel()
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // Keep open if a SwiftUI Menu dropdown inside the panel is actively tracking; otherwise dismiss.
+        if NSApp.keyWindow == nil {
+            closePanel()
+        }
+    }
+
+    // MARK: - Status Item Icon
+
+    private func configureStatusButton() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(togglePanel(_:))
+        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        button.toolTip = "YOGO 75 PRO"
+        button.setAccessibilityLabel("YOGO 75 PRO")
+
+        appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.refreshStatusIcon(force: true)
+            }
+        }
+        refreshStatusIcon(force: true)
+    }
+
+    private func startIconObservation() {
+        iconPollTask?.cancel()
+        iconPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                self.refreshStatusIcon(force: false)
+                if let panel = self.panel, panel.isVisible {
+                    self.resizePanelHeightIfNeeded(panel)
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+    }
+
+    private var currentIconState: MenuBarIconState {
+        if coordinator.engineStatus.phase == .error || coordinator.engineStatus.phase == .recoveryPending {
+            return .error
+        }
+        if coordinator.aiSnapshot.hasUnacknowledgedAlert {
+            return .awaitingUser
+        }
+        if coordinator.engineStatus.phase == .active || !coordinator.aiSnapshot.visibleTasks.isEmpty {
+            return .active
+        }
+        return .idle
+    }
+
+    private func refreshStatusIcon(force: Bool) {
+        guard let button = statusItem.button else { return }
+        let state = currentIconState
+        let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        guard force || state != lastIconState || isDark != lastIconDarkMode else { return }
+        lastIconState = state
+        lastIconDarkMode = isDark
+        button.image = MenuBarTemplateIconRenderer.image(for: state, isDarkMode: isDark)
+    }
+
+    // MARK: - Native macOS 26 Liquid Glass Panel
+
+    private func ensurePanel() -> MenuBarStatusPanel {
+        if let existing = panel {
+            return existing
+        }
+
+        let rootView = MenuBarControlCenterView(
+            coordinator: coordinator,
+            onOpenConsole: { [weak self] section in
+                self?.closePanel()
+                self?.onOpenConsole(section)
+            },
+            onDismiss: { [weak self] in
+                self?.closePanel()
+            }
+        )
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        self.hostingView = hosting
+
+        let container: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = Self.outerCornerRadius
+            glass.contentView = hosting
+            container = glass
+        } else {
+            let visual = NSVisualEffectView()
+            visual.material = .popover
+            visual.blendingMode = .behindWindow
+            visual.state = .active
+            visual.wantsLayer = true
+            visual.layer?.cornerRadius = Self.outerCornerRadius
+            visual.layer?.cornerCurve = .continuous
+            visual.layer?.masksToBounds = true
+            visual.addSubview(hosting)
+            NSLayoutConstraint.activate([
+                hosting.leadingAnchor.constraint(equalTo: visual.leadingAnchor),
+                hosting.trailingAnchor.constraint(equalTo: visual.trailingAnchor),
+                hosting.topAnchor.constraint(equalTo: visual.topAnchor),
+                hosting.bottomAnchor.constraint(equalTo: visual.bottomAnchor)
+            ])
+            container = visual
+        }
+
+        let panel = MenuBarStatusPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 332, height: 340),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.delegate = self
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.isMovable = false
+        panel.isReleasedWhenClosed = false
+        panel.contentView = container
+        if let frameView = container.superview {
+            frameView.wantsLayer = true
+            frameView.layer?.backgroundColor = NSColor.clear.cgColor
+            frameView.layer?.cornerRadius = Self.outerCornerRadius
+            frameView.layer?.cornerCurve = .continuous
+            frameView.layer?.masksToBounds = true
+        }
+        panel.invalidateShadow()
+        self.panel = panel
+        return panel
+    }
+
+    private func resizeAndPositionPanel(_ panel: MenuBarStatusPanel) {
+        guard let hostingView else { return }
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = hostingView.fittingSize
+        let width: CGFloat = max(332, ceil(fitted.width))
+        let height: CGFloat = max(200, ceil(fitted.height))
+
+        let buttonScreenRect: NSRect
+        if let button = statusItem.button, let buttonWindow = button.window {
+            let rectInWin = button.convert(button.bounds, to: nil)
+            buttonScreenRect = buttonWindow.convertToScreen(rectInWin)
+        } else {
+            let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            buttonScreenRect = NSRect(x: screenFrame.maxX - 80, y: screenFrame.maxY, width: 30, height: 24)
+        }
+
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: buttonScreenRect.midX, y: buttonScreenRect.midY)) })
+            ?? NSScreen.main
+        let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        var originX = round(buttonScreenRect.midX - width / 2)
+        originX = min(visibleFrame.maxX - width - 8, max(visibleFrame.minX + 8, originX))
+        let originY = round(buttonScreenRect.minY - 6 - height)
+
+        panel.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
+    }
+
+    private func resizePanelHeightIfNeeded(_ panel: MenuBarStatusPanel) {
+        guard let hostingView else { return }
+        let fitted = hostingView.fittingSize
+        let newHeight = max(200, ceil(fitted.height))
+        guard abs(newHeight - panel.frame.height) > 1 else { return }
+        let topY = panel.frame.maxY
+        let newFrame = NSRect(x: panel.frame.origin.x, y: topY - newHeight, width: panel.frame.width, height: newHeight)
+        panel.setFrame(newFrame, display: true)
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePanel()
+            }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel, panel.isVisible else { return event }
+            if event.window == panel || event.window == self.statusItem.button?.window {
+                return event
+            }
+            // Allow clicks inside menus spawned by SwiftUI Menu buttons.
+            if let win = event.window, String(describing: type(of: win)).contains("Menu") {
+                return event
+            }
+            self.closePanel()
+            return event
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
     }
 }

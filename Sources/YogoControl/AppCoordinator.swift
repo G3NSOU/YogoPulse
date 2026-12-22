@@ -1277,7 +1277,15 @@ public final class AppCoordinator {
     public func saveBuiltInPresetToLibrary(_ preset: LightingBuiltInPresets.BuiltInPreset) async {
         do {
             var library = try LightingLibrary(configuration: configuration)
-            let saved = try library.create(animation: preset.animation)
+            let targetName = uniqueLibraryName(basedOn: preset.animation.name, in: library)
+            let prepared = try LightingAnimation(
+                name: targetName,
+                duration: preset.animation.duration,
+                loops: preset.animation.loops,
+                interpolation: preset.animation.interpolation,
+                keyframes: preset.animation.keyframes.map { LightingKeyframe(id: UUID(), time: $0.time, frame: $0.frame) }
+            )
+            let saved = try library.create(animation: prepared)
             let validated = try library.applying(to: configuration)
             configuration = validated
             persistConfiguration(context: "保存内置动画到素材库")
@@ -1289,6 +1297,34 @@ public final class AppCoordinator {
             statusMessage = "存入素材库失败：\(error.localizedDescription)"
         }
         await refreshLogs()
+    }
+
+    public func bindLibraryAnimation(_ animationID: UUID?, to slot: AIAnimationSlot) async {
+        var updated = aiLightingStyle
+        updated.setCustomAnimationID(animationID, for: slot)
+        await setAILightingStyle(updated)
+        if let animationID,
+           let saved = configuration.animations.first(where: { $0.id == animationID }) {
+            statusMessage = "已将「\(saved.animation.name)」绑定为 AI「\(slot.label)」动效。"
+        } else {
+            statusMessage = "已恢复 AI「\(slot.label)」为内置默认渲染。"
+        }
+    }
+
+    private func uniqueLibraryName(basedOn rawName: String, in library: LightingLibrary) -> String {
+        let base = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existing = Set(library.items.map { $0.animation.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        if !existing.contains(base.lowercased()) {
+            return base
+        }
+        var number = 2
+        while true {
+            let candidate = "\(base) \(number)"
+            if !existing.contains(candidate.lowercased()) {
+                return candidate
+            }
+            number += 1
+        }
     }
 
     public func createCustomAnimation(name: String, includeBacklight: Bool) async {

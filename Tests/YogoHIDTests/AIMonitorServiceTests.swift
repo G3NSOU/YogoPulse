@@ -599,7 +599,10 @@ struct AIMonitorServiceTests {
             customAnimations: [customAnimID: customAnim]
         )
         let pixels = try #require(snap.matrixPreviewFrame?.pixels)
-        #expect(pixels[5] == customColor) // Top-right corner anchor in cornerBadge layout
+        let cell0 = [pixels[0], pixels[1], pixels[6], pixels[7]]
+        #expect(pixels[0] == RGBColor(red: 255, green: 255, blue: 255)) // Focused top-left overlay in 2×2 nine-grid cell 0
+        #expect(cell0.contains { $0.red > 0 && $0.blue > 0 && $0 != RGBColor(red: 255, green: 255, blue: 255) })
+        #expect(pixels[5] == RGBColor(red: 0, green: 0, blue: 0)) // Unoccupied cell 2 stays off
 
         // Trigger awaitingUser -> urgentAlert layer activates using custom bound library animation.
         h.clock.advance(by: 0.5)
