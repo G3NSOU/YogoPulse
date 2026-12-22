@@ -3,7 +3,7 @@ import SwiftUI
 import YogoCore
 import YogoHID
 
-/// 312pt Control Center-inspired Liquid Glass menu bar popover.
+/// 312pt Control Center-inspired menu bar popover.
 struct MenuBarControlCenterView: View {
     let coordinator: AppCoordinator
     @Environment(\.openWindow) private var openWindow
@@ -20,7 +20,7 @@ struct MenuBarControlCenterView: View {
                         .font(.caption2)
                     Text("2.4G 背光限幅 3 FPS，动画可能掉帧")
                         .font(.caption2.weight(.medium))
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 10)
@@ -38,15 +38,15 @@ struct MenuBarControlCenterView: View {
             }
 
             Divider()
-                .opacity(0.45)
+                .opacity(0.35)
 
             footerRow
         }
         .padding(14)
-        .frame(width: 312)
+        .frame(width: 316)
     }
 
-    // MARK: - Layer 1: Compact Header (44pt)
+    // MARK: - Layer 1: Compact Header
 
     private var headerRow: some View {
         HStack(spacing: 10) {
@@ -58,13 +58,13 @@ struct MenuBarControlCenterView: View {
                     cellSize: 3.3,
                     spacing: 1.0
                 )
-                .padding(3.5)
+                .padding(4)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.09, blue: 0.12))
+                        .fill(YogoBoardPalette.screenBezel)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(Color.white.opacity(0.14), lineWidth: 0.6)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
                         )
                 )
             }
@@ -74,38 +74,35 @@ struct MenuBarControlCenterView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("YOGO 75 PRO")
                     .font(.system(size: 13, weight: .semibold))
-                Menu {
-                    ForEach(YogoTransport.allCases, id: \.self) { transport in
-                        let online = coordinator.availableTransports.contains(transport)
-                        Button {
-                            Task { await coordinator.selectTransport(transport) }
-                        } label: {
-                            HStack {
-                                Text("\(transport.label)\(online ? "（已连接）" : "")")
-                                if coordinator.selectedTransport == transport {
-                                    Image(systemName: "checkmark")
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(isSelectedTransportOnline ? Color.green : Color.secondary.opacity(0.6))
+                        .frame(width: 6.5, height: 6.5)
+                    Menu {
+                        ForEach(YogoTransport.allCases, id: \.self) { transport in
+                            let online = coordinator.availableTransports.contains(transport)
+                            Button {
+                                Task { await coordinator.selectTransport(transport) }
+                            } label: {
+                                HStack {
+                                    Text("\(transport.label)\(online ? "（已连接）" : "（未检测到）")")
+                                    if coordinator.selectedTransport == transport {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(isSelectedTransportOnline ? Color.green : Color.secondary.opacity(0.6))
-                            .frame(width: 6, height: 6)
+                    } label: {
                         Text(isSelectedTransportOnline ? coordinator.selectedTransport.label : "未连接")
                             .font(.system(size: 11, weight: .medium))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
-                            .opacity(0.6)
+                            .foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(.secondary)
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
                 Button {
@@ -120,10 +117,10 @@ struct MenuBarControlCenterView: View {
                 .help("停止软件接管并恢复原厂灯效")
             }
         }
-        .frame(height: 36)
+        .frame(height: 38)
     }
 
-    // MARK: - Layer 2: 2×2 Control Center Icon Tiles
+    // MARK: - Layer 2: 2×2 Equal Control Center Tiles
 
     private var controlTileGrid: some View {
         let taskCount = coordinator.aiSnapshot.visibleTasks.count
@@ -143,8 +140,8 @@ struct MenuBarControlCenterView: View {
                         if taskCount > 0 && coordinator.enableAIMonitoring {
                             Text("\(taskCount)")
                                 .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
                                 .background(Capsule().fill(coordinator.aiSnapshot.hasUnacknowledgedAlert ? Color.orange : Color.accentColor))
                                 .foregroundStyle(.white)
                         }
@@ -178,40 +175,36 @@ struct MenuBarControlCenterView: View {
             }
 
             GridRow {
-                ZStack(alignment: .bottomTrailing) {
-                    controlTile(
-                        icon: "character.textbox",
-                        title: "输入法角标",
-                        subtitle: coordinator.enableInputMethodIndicator
-                            ? "\(coordinator.inputMethodSnapshot.state?.label ?? "检测") · \(coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "1.5s" : "常驻")"
-                            : "已关闭",
-                        isActive: coordinator.enableInputMethodIndicator,
-                        accent: coordinator.inputMethodSnapshot.state == .chinese
-                            ? Color(red: 1.0, green: 0.28, blue: 0.20)
-                            : Color(red: 0.0, green: 0.72, blue: 0.96),
-                        badge: {
-                            EmptyView()
-                        },
-                        action: {
-                            Task { await coordinator.setEnableInputMethodIndicator(!coordinator.enableInputMethodIndicator) }
+                controlTile(
+                    icon: "character.textbox",
+                    title: "输入法角标",
+                    subtitle: coordinator.enableInputMethodIndicator
+                        ? "\(coordinator.inputMethodSnapshot.state?.label ?? "检测中") · \(coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "1.5s" : "常驻")"
+                        : "已关闭",
+                    isActive: coordinator.enableInputMethodIndicator,
+                    accent: coordinator.inputMethodSnapshot.state == .chinese
+                        ? Color(red: 1.0, green: 0.30, blue: 0.22)
+                        : Color(red: 0.0, green: 0.68, blue: 0.94),
+                    badge: {
+                        if coordinator.enableInputMethodIndicator {
+                            Button {
+                                let next: InputMethodIndicatorMode = coordinator.inputMethodIndicatorMode == .transientOnSwitch ? .persistent : .transientOnSwitch
+                                Task { await coordinator.setInputMethodIndicatorMode(next) }
+                            } label: {
+                                Image(systemName: coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "timer" : "pin.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("切换瞬时 1.5s / 常驻显示")
                         }
-                    )
-
-                    if coordinator.enableInputMethodIndicator {
-                        Button {
-                            let next: InputMethodIndicatorMode = coordinator.inputMethodIndicatorMode == .transientOnSwitch ? .persistent : .transientOnSwitch
-                            Task { await coordinator.setInputMethodIndicatorMode(next) }
-                        } label: {
-                            Image(systemName: coordinator.inputMethodIndicatorMode == .transientOnSwitch ? "timer" : "pin.fill")
-                                .font(.system(size: 9, weight: .semibold))
-                                .padding(4)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(6)
-                        .help("切换瞬时 1.5s / 常驻模式")
+                    },
+                    action: {
+                        Task { await coordinator.setEnableInputMethodIndicator(!coordinator.enableInputMethodIndicator) }
                     }
-                }
+                )
 
                 controlTile(
                     icon: policySymbol,
@@ -221,7 +214,7 @@ struct MenuBarControlCenterView: View {
                     accent: coordinator.disturbancePolicy == .bothChannels ? .purple : .accentColor,
                     badge: {
                         Image(systemName: "arrow.2.squarepath")
-                            .font(.system(size: 9, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                     },
                     action: {
@@ -242,23 +235,24 @@ struct MenuBarControlCenterView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center) {
                     Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isActive ? accent : .secondary)
-                        .frame(width: 24, height: 24)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isActive ? Color.white : .secondary)
+                        .frame(width: 26, height: 26)
                         .background(
                             Circle()
-                                .fill(isActive ? accent.opacity(0.18) : Color.primary.opacity(0.07))
+                                .fill(isActive ? accent : Color.primary.opacity(0.08))
                         )
-                    Spacer()
+                    Spacer(minLength: 4)
                     badge()
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
                     Text(subtitle)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
@@ -266,7 +260,7 @@ struct MenuBarControlCenterView: View {
                 }
             }
             .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
             .liquidGlassTile(isActive: isActive, accent: accent, cornerRadius: 12)
         }
         .buttonStyle(.plain)
@@ -279,7 +273,11 @@ struct MenuBarControlCenterView: View {
         if let task = coordinator.aiSnapshot.focusedTask ?? coordinator.aiSnapshot.prominentTask,
            coordinator.enableAIMonitoring {
             let srcColor = AIMultiTaskMatrixRenderer.sourceColor(for: task.task.source).swiftUIColor
-            VStack(alignment: .leading, spacing: 6) {
+            let taskIndex = coordinator.aiSnapshot.visibleTasks.firstIndex(where: { $0.task == task.task }).map { $0 + 1 } ?? 1
+            let isTaskAlerting = (task.state == .awaitingUser || task.state == .failed)
+                && coordinator.aiSnapshot.acknowledgedEventIDs[task.task] != task.id
+
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(srcColor)
@@ -287,22 +285,24 @@ struct MenuBarControlCenterView: View {
                     Text("\(AppCoordinator.aiSourceLabel(task.task.source)) · \(AppCoordinator.aiStateLabel(task.state))")
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
-                    Spacer()
+                    Spacer(minLength: 4)
                     if coordinator.aiSnapshot.visibleTasks.count > 1 {
-                        HStack(spacing: 2) {
+                        HStack(spacing: 3) {
                             Button {
                                 Task { await coordinator.cycleAIFocus(clockwise: false) }
                             } label: {
                                 Image(systemName: "chevron.left")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 9.5, weight: .semibold))
                                     .frame(width: 18, height: 18)
                             }
                             .buttonStyle(.plain)
+                            Text("\(taskIndex)/\(coordinator.aiSnapshot.visibleTasks.count)")
+                                .font(.system(size: 10, design: .monospaced))
                             Button {
                                 Task { await coordinator.cycleAIFocus(clockwise: true) }
                             } label: {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 9.5, weight: .semibold))
                                     .frame(width: 18, height: 18)
                             }
                             .buttonStyle(.plain)
@@ -311,13 +311,13 @@ struct MenuBarControlCenterView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(task.task.identifier)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Spacer()
+                    Spacer(minLength: 4)
                     if task.task.source != .custom {
                         Button("跳窗") {
                             Task { await coordinator.activateFocusedAIWindow() }
@@ -326,22 +326,28 @@ struct MenuBarControlCenterView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.mini)
                     }
-                    Button("消警") {
-                        Task { await coordinator.acknowledgeAITask(task.task) }
+                    if isTaskAlerting || coordinator.aiSnapshot.hasUnacknowledgedAlert {
+                        Button("消警") {
+                            Task { await coordinator.acknowledgeAITask(task.task) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(!coordinator.aiSnapshot.hasUnacknowledgedAlert)
                 }
             }
             .padding(10)
-            .liquidGlassTile(isActive: false, cornerRadius: 11)
+            .liquidGlassTile(isActive: isTaskAlerting, accent: .orange, cornerRadius: 11)
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    sceneCapsule(id: nil, title: "自动", isSelected: coordinator.manualSceneID == nil)
-                    ForEach(coordinator.configuration.scenes) { scene in
-                        sceneCapsule(id: scene.id, title: scene.name, isSelected: coordinator.manualSceneID == scene.id)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("场景切换")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        sceneCapsule(id: nil, title: "自动匹配", isSelected: coordinator.manualSceneID == nil)
+                        ForEach(coordinator.configuration.scenes) { scene in
+                            sceneCapsule(id: scene.id, title: scene.name, isSelected: coordinator.manualSceneID == scene.id)
+                        }
                     }
                 }
             }
@@ -354,15 +360,16 @@ struct MenuBarControlCenterView: View {
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.accentColor : .primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
                     Capsule()
-                        .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
+                        .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
                 )
                 .overlay(
                     Capsule()
-                        .stroke(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 0.75)
+                        .strokeBorder(isSelected ? Color.accentColor.opacity(0.5) : Color.clear, lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)
@@ -374,7 +381,7 @@ struct MenuBarControlCenterView: View {
                 .foregroundStyle(.orange)
             Text("发现异常待恢复快照")
                 .font(.system(size: 11, weight: .semibold))
-            Spacer()
+            Spacer(minLength: 4)
             Button("一键恢复") {
                 Task { await coordinator.recoverOrRestore() }
             }
@@ -398,30 +405,26 @@ struct MenuBarControlCenterView: View {
                 openConsole(section: coordinator.selectedSection)
             } label: {
                 HStack(spacing: 5) {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 11))
                     Text("打开控制台…")
-                    Text("⌘,")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
                 }
                 .font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
 
             Spacer()
 
             Button {
                 coordinator.quitApp()
             } label: {
-                HStack(spacing: 5) {
-                    Text("退出")
-                    Text("⌘Q")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                Text("退出")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .keyboardShortcut("q", modifiers: .command)
         }
     }
 

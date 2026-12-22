@@ -49,55 +49,77 @@ struct ControlsAndScenesView: View {
     @State private var newBundleIDDraft = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                permissionsBanner
+        ConsolePage {
+            permissionsBanner
 
-                YogoKeyboardCanvasView(
-                    mode: .controlPicker,
-                    frame: nil,
-                    selectedControl: selectedControl,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    triggers: coordinator.configuration.triggers,
-                    compact: true,
-                    onSelectControl: { control in
-                        selectedControl = control
-                    }
-                )
-
-                HStack(alignment: .top, spacing: 14) {
-                    controlEditorCard
-                    sceneManagerCard
+            YogoKeyboardCanvasView(
+                mode: .controlPicker,
+                frame: nil,
+                selectedControl: selectedControl,
+                highlightedControl: coordinator.recentTriggeredControl,
+                triggers: coordinator.configuration.triggers,
+                maxBoardWidth: 780,
+                onSelectControl: { control in
+                    selectedControl = control
                 }
+            )
+
+            AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
+                controlEditorCard
+                sceneManagerCard
             }
-            .padding(22)
         }
         .onAppear {
             coordinator.refreshPermissions()
             if !coordinator.configuration.scenes.contains(where: { $0.id == selectedSceneID }) {
                 selectedSceneID = coordinator.configuration.defaultSceneID
             }
+            syncEditorFromExistingRule()
+        }
+        .onChange(of: selectedControl) { _, _ in
+            if isRotaryTurnControl(selectedControl) {
+                selectedGesture = .singlePress
+            }
+            syncEditorFromExistingRule()
+        }
+        .onChange(of: selectedGesture) { _, _ in
+            syncEditorFromExistingRule()
+        }
+        .onChange(of: selectedSceneID) { _, _ in
+            syncEditorFromExistingRule()
         }
     }
 
-    // MARK: - Collapsible Dual Permission Health Strip
+    // MARK: - Dual Permission & Listener Health Strip
 
     private var permissionsBanner: some View {
         let dualOK = coordinator.isInputMonitoringAuthorized && coordinator.isAccessibilityAuthorized
-        return HStack(spacing: 10) {
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                permissionStatusSummary(dualOK: dualOK)
+                Spacer(minLength: 8)
+                permissionTrailingControls(dualOK: dualOK)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                permissionStatusSummary(dualOK: dualOK)
+                permissionTrailingControls(dualOK: dualOK)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .liquidGlassCard(cornerRadius: 12, tint: dualOK ? .green : .orange)
+    }
+
+    @ViewBuilder
+    private func permissionStatusSummary(dualOK: Bool) -> some View {
+        HStack(spacing: 9) {
             Image(systemName: dualOK ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                .font(.system(size: 15))
                 .foregroundStyle(dualOK ? Color.green : Color.orange)
 
             if dualOK {
                 Text("输入监控与辅助功能已就绪")
                     .font(.subheadline.weight(.medium))
-                Spacer()
-                Toggle("后台监听", isOn: inputActionsBinding)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                Toggle("旋钮反馈", isOn: knobFeedbackBinding)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("需要系统权限以启用按键动作与小键盘字符拦截")
@@ -111,7 +133,23 @@ struct ControlsAndScenesView: View {
                             .foregroundStyle(coordinator.isAccessibilityAuthorized ? .green : .orange)
                     }
                 }
-                Spacer()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func permissionTrailingControls(dualOK: Bool) -> some View {
+        if dualOK {
+            HStack(spacing: 14) {
+                Toggle("后台监听", isOn: inputActionsBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                Toggle("旋钮灯效反馈", isOn: knobFeedbackBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+        } else {
+            HStack(spacing: 8) {
                 if !coordinator.isInputMonitoringAuthorized {
                     Button("授权输入监控") { coordinator.openInputMonitoringSettings() }
                         .buttonStyle(.borderedProminent)
@@ -123,98 +161,230 @@ struct ControlsAndScenesView: View {
                         .controlSize(.small)
                 }
                 Button("刷新") { coordinator.refreshPermissions() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .liquidGlassCard(cornerRadius: 12, tint: dualOK ? .green : .orange)
     }
 
     // MARK: - Left: Selected Control & Gesture Rules
 
     private var controlEditorCard: some View {
         let boundTrigger = coordinator.configuration.triggers.first { $0.control == selectedControl }
-        let targetScene = coordinator.configuration.scenes.first { $0.id == selectedSceneID }
-            ?? coordinator.configuration.scenes.first { $0.id == coordinator.configuration.defaultSceneID }
+        let targetScene = currentEditingScene
         let matchingRules = (targetScene?.actionRules ?? []).filter { $0.control == selectedControl }
+        let isLearningThis = (coordinator.learningControl == selectedControl)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Picker("控件", selection: $selectedControl) {
-                    ForEach(editableControls, id: \.self) { control in
-                        Text(AppCoordinator.controlLabel(control)).tag(control)
+        return SectionCard("按键动作编辑", systemImage: "command.square") {
+            VStack(alignment: .leading, spacing: 12) {
+                // Control selector & learning button
+                HStack(spacing: 8) {
+                    Picker("物理控件", selection: $selectedControl) {
+                        ForEach(editableControls, id: \.self) { control in
+                            Text(AppCoordinator.controlLabel(control)).tag(control)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 160)
+
+                    Spacer(minLength: 8)
+
+                    if isLearningThis {
+                        Button("取消学习", role: .cancel) {
+                            Task { await coordinator.cancelLearningTrigger() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else {
+                        Button("学习触发键") {
+                            Task { await coordinator.beginLearningTrigger(for: selectedControl) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!coordinator.isInputListenerRunning)
                     }
                 }
-                .labelsHidden()
-                .frame(width: 130)
 
-                Spacer()
-
-                if coordinator.learningControl == selectedControl {
-                    Button("取消学习", role: .cancel) {
-                        Task { await coordinator.cancelLearningTrigger() }
+                if isLearningThis {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("请直接按下或旋转键盘上的「\(AppCoordinator.controlLabel(selectedControl))」以完成绑定…")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.12))
+                    )
+                }
+
+                // Trigger binding summary
+                HStack(spacing: 8) {
+                    Text("触发键")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let boundTrigger {
+                        StatusChip(text: boundTrigger.trigger.label, color: .accentColor, filled: true)
+                        if boundTrigger.trigger.macOSVirtualKeyCodeToSuppress != nil {
+                            StatusChip(
+                                text: coordinator.isTriggerKeySuppressionActive ? "已拦截字符" : "拦截待启用",
+                                systemImage: coordinator.isTriggerKeySuppressionActive ? "checkmark.circle.fill" : "exclamationmark.circle",
+                                color: coordinator.isTriggerKeySuppressionActive ? .green : .orange,
+                                filled: true
+                            )
+                        }
+                        Spacer(minLength: 4)
+                        Button("解绑") {
+                            Task { await coordinator.removeTrigger(for: selectedControl) }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text("未绑定（点击右上角「学习触发键」）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                Divider().opacity(0.35)
+
+                // Gesture & Action Kind form
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        Text("触发手势")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        if isRotaryTurnControl(selectedControl) {
+                            Text("旋转单步即刻触发")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Picker("手势", selection: $selectedGesture) {
+                                ForEach(KeyGesture.allCases, id: \.self) { gesture in
+                                    Text(gesture.label).tag(gesture)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                        }
+                    }
+
+                    GridRow {
+                        Text("动作类型")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("动作类型", selection: $actionKind) {
+                            ForEach(ActionKind.allCases) { kind in
+                                Text(kind.label).tag(kind)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+                }
+
+                // Action payload controls
+                actionDetailControls
+
+                // Primary action bar
+                HStack(spacing: 8) {
+                    Button("保存到「\(targetScene?.name ?? "默认")」") {
+                        let action = buildSelectedAction()
+                        let sid = targetScene?.id
+                        Task {
+                            await coordinator.saveGestureRule(
+                                control: selectedControl,
+                                gesture: selectedGesture,
+                                action: action,
+                                sceneID: sid
+                            )
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                } else {
-                    Button("学习触发键") {
-                        Task { await coordinator.beginLearningTrigger(for: selectedControl) }
+
+                    Button("模拟触发") {
+                        Task { await coordinator.simulateGesture(control: selectedControl, gesture: selectedGesture) }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!coordinator.isInputListenerRunning)
-                }
-            }
 
-            HStack(spacing: 8) {
-                Text("当前绑定：")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let boundTrigger {
-                    Text(boundTrigger.trigger.label)
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.16)))
-                    if boundTrigger.trigger.macOSVirtualKeyCodeToSuppress != nil {
-                        Text(coordinator.isTriggerKeySuppressionActive ? "已拦截字符" : "拦截待启用")
-                            .font(.caption2)
-                            .foregroundStyle(coordinator.isTriggerKeySuppressionActive ? .green : .orange)
-                    }
-                    Spacer()
-                    Button("解绑") {
-                        Task { await coordinator.removeTrigger(for: selectedControl) }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text("未绑定触发键")
-                        .font(.caption)
+                    Spacer(minLength: 0)
+                }
+
+                // Saved rules for this control in the active editing scene
+                Divider().opacity(0.35)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("「\(targetScene?.name ?? "默认")」中该控件的已存规则")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
+
+                    if matchingRules.isEmpty {
+                        Text("暂无已保存规则，配置上方动作后点击保存。")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.vertical, 4)
+                    } else {
+                        ForEach(matchingRules) { rule in
+                            let isSelectedRule = (rule.gesture == selectedGesture)
+                            HStack(spacing: 8) {
+                                StatusChip(text: rule.gesture.label, color: isSelectedRule ? .accentColor : .secondary, filled: isSelectedRule)
+                                Text(AppCoordinator.actionLabel(rule.action))
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
+                                Button(role: .destructive) {
+                                    Task { await coordinator.removeGestureRule(id: rule.id, fromSceneID: targetScene?.id) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("删除规则")
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .liquidGlassTile(isActive: isSelectedRule, cornerRadius: 8)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selectedGesture = rule.gesture
+                                applyRuleToEditor(rule.action)
+                            }
+                        }
+                    }
+                }
+
+                if let latest = coordinator.latestInputEventSummary {
+                    Divider().opacity(0.3)
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform.path")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("最近捕获：\(latest)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
             }
+        }
+    }
 
-            Divider().opacity(0.4)
-
-            Picker("手势", selection: $selectedGesture) {
-                ForEach(KeyGesture.allCases, id: \.self) { gesture in
-                    Text(gesture.label).tag(gesture)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            Picker("动作类型", selection: $actionKind) {
-                ForEach(ActionKind.allCases) { kind in
-                    Text(kind.label).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            switch actionKind {
-            case .openApplication:
-                HStack {
+    @ViewBuilder
+    private var actionDetailControls: some View {
+        switch actionKind {
+        case .openApplication:
+            VStack(alignment: .leading, spacing: 6) {
+                FlowLayout(spacing: 8, lineSpacing: 6) {
                     Menu("预设：\(targetAppDisplayName)") {
                         ForEach(presetApps, id: \.bundleID) { app in
                             Button(app.name) {
@@ -223,241 +393,277 @@ struct ControlsAndScenesView: View {
                             }
                         }
                     }
-                    Button("浏览 /Applications…") {
+                    .controlSize(.small)
+
+                    Button("选择应用…") {
                         if let picked = coordinator.pickApplicationBundleID() {
                             targetAppDisplayName = picked.name
                             targetBundleID = picked.bundleID
                         }
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                Text(targetBundleID)
+                Text("Bundle ID：\(targetBundleID)")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
-
-            case .shortcut:
-                HStack {
-                    Picker("按键", selection: $shortcutKeyCode) {
-                        ForEach(commonKeys, id: \.keyCode) { item in
-                            Text(item.label).tag(item.keyCode)
-                        }
-                    }
-                    Toggle("⌘", isOn: $useCommand).toggleStyle(.button).controlSize(.small)
-                    Toggle("⌃", isOn: $useControl).toggleStyle(.button).controlSize(.small)
-                    Toggle("⌥", isOn: $useOption).toggleStyle(.button).controlSize(.small)
-                    Toggle("⇧", isOn: $useShift).toggleStyle(.button).controlSize(.small)
-                }
-
-            case .switchScene:
-                Picker("目标场景", selection: $targetSceneID) {
-                    ForEach(coordinator.configuration.scenes) { scene in
-                        Text(scene.name).tag(scene.id)
-                    }
-                }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
 
-            HStack {
-                Button("保存到「\(targetScene?.name ?? "默认")」") {
-                    let action = buildSelectedAction()
-                    let sid = targetScene?.id
-                    Task {
-                        await coordinator.saveGestureRule(
-                            control: selectedControl,
-                            gesture: selectedGesture,
-                            action: action,
-                            sceneID: sid
-                        )
+        case .shortcut:
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                Picker("按键", selection: $shortcutKeyCode) {
+                    ForEach(commonKeys, id: \.keyCode) { item in
+                        Text(item.label).tag(item.keyCode)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .labelsHidden()
                 .controlSize(.small)
+                .frame(width: 126)
 
-                Button("离线模拟触发") {
-                    Task { await coordinator.simulateGesture(control: selectedControl, gesture: selectedGesture) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                Toggle("⌘", isOn: $useCommand).toggleStyle(.button).controlSize(.small)
+                Toggle("⌃", isOn: $useControl).toggleStyle(.button).controlSize(.small)
+                Toggle("⌥", isOn: $useOption).toggleStyle(.button).controlSize(.small)
+                Toggle("⇧", isOn: $useShift).toggleStyle(.button).controlSize(.small)
             }
 
-            if !matchingRules.isEmpty {
-                Divider().opacity(0.4)
-                ForEach(matchingRules) { rule in
-                    HStack(spacing: 8) {
-                        Text(rule.gesture.label)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
-                        Text(AppCoordinator.actionLabel(rule.action))
-                            .font(.caption)
-                            .lineLimit(1)
-                        Spacer()
-                        Button("删除", role: .destructive) {
-                            Task { await coordinator.removeGestureRule(id: rule.id, fromSceneID: targetScene?.id) }
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                    }
+        case .switchScene:
+            Picker("目标场景", selection: $targetSceneID) {
+                ForEach(coordinator.configuration.scenes) { scene in
+                    Text(scene.name).tag(scene.id)
                 }
             }
-
-            if let latest = coordinator.latestInputEventSummary {
-                Divider().opacity(0.4)
-                Text("最近捕获：\(latest)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
+            .controlSize(.small)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     // MARK: - Right: Scene Profiles & Auto-Matching
 
     private var sceneManagerCard: some View {
-        let selectedScene = coordinator.configuration.scenes.first { $0.id == selectedSceneID }
-            ?? coordinator.configuration.scenes.first
+        let selectedScene = currentEditingScene
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("场景与自动匹配", systemImage: "rectangle.stack")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                if !coordinator.configuration.scenes.contains(where: { $0.id == "coding" }) {
-                    Button("添加编码场景") {
-                        Task { await coordinator.ensureSampleCodingScene() }
-                    }
-                    .controlSize(.small)
+        return SectionCard("场景与自动匹配", systemImage: "rectangle.stack") {
+            if !coordinator.configuration.scenes.contains(where: { $0.id == "coding" }) {
+                Button("添加编码示例") {
+                    Task { await coordinator.ensureSampleCodingScene() }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             }
-
-            HStack(spacing: 6) {
-                ForEach(coordinator.configuration.scenes) { scene in
-                    Button {
-                        selectedSceneID = scene.id
-                    } label: {
-                        HStack(spacing: 4) {
-                            if coordinator.activeSceneID == scene.id {
-                                Circle().fill(Color.green).frame(width: 6, height: 6)
-                            }
-                            Text(scene.name)
-                                .font(.caption.weight(selectedSceneID == scene.id ? .semibold : .regular))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule().fill(selectedSceneID == scene.id ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            HStack(spacing: 6) {
-                TextField("新场景名称", text: $newSceneName)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                Button("新建") {
-                    let draft = newSceneName
-                    newSceneName = ""
-                    Task { await coordinator.createScene(name: draft, appBundleIdentifiers: []) }
-                }
-                .controlSize(.small)
-                .disabled(newSceneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            if let scene = selectedScene {
-                Divider().opacity(0.4)
-
-                Picker("常驻动画", selection: Binding(
-                    get: { scene.ambientAnimationID },
-                    set: { newID in
-                        Task { await coordinator.bindSceneAmbientAnimation(sceneID: scene.id, animationID: newID) }
-                    }
-                )) {
-                    Text("无（交回原厂）").tag(Optional<UUID>.none)
-                    ForEach(coordinator.configuration.animations) { saved in
-                        Text(saved.animation.name).tag(Optional(saved.id))
-                    }
-                }
-                .controlSize(.small)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("自动匹配前台 App Bundle ID")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if scene.appBundleIdentifiers.isEmpty {
-                        Text(scene.id == coordinator.configuration.defaultSceneID ? "默认兜底场景（未命中其他场景时生效）" : "暂未绑定应用")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(scene.appBundleIdentifiers, id: \.self) { bundleID in
-                            HStack {
-                                Text(bundleID)
-                                    .font(.caption.monospaced())
-                                Spacer()
-                                Button {
-                                    let remaining = scene.appBundleIdentifiers.filter { $0 != bundleID }
-                                    Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: remaining) }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                // Wrapping scene selector chips
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(coordinator.configuration.scenes) { scene in
+                        let isEditing = (selectedSceneID == scene.id)
+                        let isActive = (coordinator.activeSceneID == scene.id)
+                        let isManual = (coordinator.manualSceneID == scene.id)
+                        Button {
+                            selectedSceneID = scene.id
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isActive {
+                                    Circle().fill(Color.green).frame(width: 6, height: 6)
                                 }
-                                .buttonStyle(.plain)
+                                Text(scene.name)
+                                    .font(.caption.weight(isEditing ? .semibold : .medium))
+                                if isManual {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(Color.accentColor)
+                                }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().fill(isEditing ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(isEditing ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 0.8)
+                            )
                         }
-                    }
-
-                    HStack(spacing: 6) {
-                        TextField("如 com.apple.Xcode", text: $newBundleIDDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                        Button("添加") {
-                            let added = newBundleIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !added.isEmpty else { return }
-                            newBundleIDDraft = ""
-                            var next = scene.appBundleIdentifiers
-                            if !next.contains(added) { next.append(added) }
-                            Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: next) }
-                        }
-                        .controlSize(.small)
-                        Button("选择 App…") {
-                            if let picked = coordinator.pickApplicationBundleID() {
-                                var next = scene.appBundleIdentifiers
-                                if !next.contains(picked.bundleID) { next.append(picked.bundleID) }
-                                Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: next) }
-                            }
-                        }
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                     }
                 }
 
-                Divider().opacity(0.4)
-                HStack {
-                    Button(coordinator.manualSceneID == scene.id ? "取消手动锁定" : "设为当前场景") {
-                        Task {
-                            await coordinator.activateManualScene(identifier: coordinator.manualSceneID == scene.id ? nil : scene.id)
+                // Create new scene
+                HStack(spacing: 6) {
+                    TextField("输入新场景名称…", text: $newSceneName)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                    Button("新建场景") {
+                        let draft = newSceneName
+                        newSceneName = ""
+                        Task { await coordinator.createScene(name: draft, appBundleIdentifiers: []) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(newSceneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if let scene = selectedScene {
+                    Divider().opacity(0.35)
+
+                    // Ambient animation binding
+                    HStack(spacing: 8) {
+                        Text("空闲常驻动画")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Picker("常驻动画", selection: Binding(
+                            get: { scene.ambientAnimationID },
+                            set: { newID in
+                                Task { await coordinator.bindSceneAmbientAnimation(sceneID: scene.id, animationID: newID) }
+                            }
+                        )) {
+                            Text("无（交回原厂）").tag(Optional<UUID>.none)
+                            ForEach(coordinator.configuration.animations) { saved in
+                                Text(saved.animation.name).tag(Optional(saved.id))
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(maxWidth: 200)
+                    }
+
+                    // Foreground App Bundle IDs
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("自动匹配前台应用（Bundle ID）")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+
+                        if scene.appBundleIdentifiers.isEmpty {
+                            Text(
+                                scene.id == coordinator.configuration.defaultSceneID
+                                    ? "默认兜底场景：未命中其他场景时自动生效。"
+                                    : "暂未绑定前台应用，添加后切到对应应用将自动激活本场景。"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            FlowLayout(spacing: 6, lineSpacing: 6) {
+                                ForEach(scene.appBundleIdentifiers, id: \.self) { bundleID in
+                                    HStack(spacing: 5) {
+                                        Text(bundleID)
+                                            .font(.caption2.monospaced())
+                                            .lineLimit(1)
+                                        Button {
+                                            let remaining = scene.appBundleIdentifiers.filter { $0 != bundleID }
+                                            Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: remaining) }
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .liquidGlassTile(isActive: false, cornerRadius: 7)
+                                }
+                            }
+                        }
+
+                        if scene.id != coordinator.configuration.defaultSceneID {
+                            HStack(spacing: 6) {
+                                TextField("如 com.apple.Xcode", text: $newBundleIDDraft)
+                                    .textFieldStyle(.roundedBorder)
+                                    .controlSize(.small)
+                                Button("添加") {
+                                    let added = newBundleIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !added.isEmpty else { return }
+                                    newBundleIDDraft = ""
+                                    var next = scene.appBundleIdentifiers
+                                    if !next.contains(added) { next.append(added) }
+                                    Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: next) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(newBundleIDDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                Button("选择 App…") {
+                                    if let picked = coordinator.pickApplicationBundleID() {
+                                        var next = scene.appBundleIdentifiers
+                                        if !next.contains(picked.bundleID) { next.append(picked.bundleID) }
+                                        Task { await coordinator.updateSceneAppBundles(sceneID: scene.id, bundleIdentifiers: next) }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                         }
                     }
-                    .controlSize(.small)
-                    Spacer()
-                    if scene.id != coordinator.configuration.defaultSceneID {
-                        Button("删除场景", role: .destructive) {
-                            let toDelete = scene.id
-                            selectedSceneID = coordinator.configuration.defaultSceneID
-                            Task { await coordinator.deleteScene(id: toDelete) }
+
+                    Spacer(minLength: 4)
+                    Divider().opacity(0.35)
+
+                    HStack {
+                        Button(coordinator.manualSceneID == scene.id ? "取消手动锁定" : "锁定为当前场景") {
+                            Task {
+                                await coordinator.activateManualScene(identifier: coordinator.manualSceneID == scene.id ? nil : scene.id)
+                            }
                         }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
+
+                        Spacer(minLength: 8)
+
+                        if scene.id != coordinator.configuration.defaultSceneID {
+                            Button("删除场景", role: .destructive) {
+                                let toDelete = scene.id
+                                selectedSceneID = coordinator.configuration.defaultSceneID
+                                Task { await coordinator.deleteScene(id: toDelete) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     // MARK: - Helpers
+
+    private var currentEditingScene: SceneProfile? {
+        coordinator.configuration.scenes.first { $0.id == selectedSceneID }
+            ?? coordinator.configuration.scenes.first { $0.id == coordinator.configuration.defaultSceneID }
+            ?? coordinator.configuration.scenes.first
+    }
+
+    private func isRotaryTurnControl(_ control: KeyboardControl) -> Bool {
+        control == .rotaryClockwise || control == .rotaryCounterclockwise
+    }
+
+    private func syncEditorFromExistingRule() {
+        guard let rule = currentEditingScene?.actionRules.first(where: {
+            $0.control == selectedControl && $0.gesture == selectedGesture
+        }) else {
+            return
+        }
+        applyRuleToEditor(rule.action)
+    }
+
+    private func applyRuleToEditor(_ action: KeyboardAction) {
+        switch action {
+        case .openApplication(let bundleID):
+            actionKind = .openApplication
+            targetBundleID = bundleID
+            targetAppDisplayName = presetApps.first(where: { $0.bundleID == bundleID })?.name ?? bundleID
+        case .shortcut(let keyCode, let modifiers):
+            actionKind = .shortcut
+            shortcutKeyCode = keyCode
+            useCommand = modifiers.contains(.command)
+            useControl = modifiers.contains(.control)
+            useOption = modifiers.contains(.option)
+            useShift = modifiers.contains(.shift)
+        case .switchScene(let sceneID):
+            actionKind = .switchScene
+            targetSceneID = sceneID
+        }
+    }
 
     private func buildSelectedAction() -> KeyboardAction {
         switch actionKind {

@@ -59,7 +59,16 @@ fi
 scripts/build-app.sh "$configuration"
 rm -rf "$destination"
 ditto build/YogoControl.app "$destination"
+
+# Force macOS LaunchServices & Finder/Dock icon caches to pick up the updated AppIcon.icns.
+touch "$destination" "$destination/Contents/Info.plist"
+if [[ -f "$destination/Contents/Resources/AppIcon.icns" ]]; then
+  touch "$destination/Contents/Resources/AppIcon.icns"
+fi
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination" >/dev/null 2>&1 || true
+
 codesign --verify --strict "$destination"
+codesign --verify --strict "$destination/Contents/MacOS/yogoctl"
 printf 'Installed: %s\n' "$destination"
 codesign -dvv "$destination" 2>&1 | grep -E '^(Identifier|Authority|Signature)=' || true
 

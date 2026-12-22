@@ -6,154 +6,176 @@ struct OverviewView: View {
     let coordinator: AppCoordinator
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                layerPriorityStrip
+        ConsolePage {
+            liveLayerStrip
 
-                YogoKeyboardCanvasView(
-                    mode: .liveMirror,
-                    frame: coordinator.engineStatus.activeCompositeFrame,
-                    highlightedControl: coordinator.recentTriggeredControl,
-                    triggers: coordinator.configuration.triggers,
-                    compact: false
-                )
+            YogoKeyboardCanvasView(
+                mode: .liveMirror,
+                frame: coordinator.engineStatus.activeCompositeFrame,
+                highlightedControl: coordinator.recentTriggeredControl,
+                triggers: coordinator.configuration.triggers
+            )
 
-                HStack(alignment: .top, spacing: 14) {
-                    channelsCard
-                    hardwareCard
-                    quickStatusCard
-                }
-
-                if let status = coordinator.engineStatus.lastErrorMessage ?? coordinator.statusMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: coordinator.engineStatus.lastErrorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                            .foregroundStyle(coordinator.engineStatus.lastErrorMessage != nil ? Color.red : Color.secondary)
-                        Text(status)
-                            .font(.caption)
-                            .foregroundStyle(coordinator.engineStatus.lastErrorMessage != nil ? .red : .secondary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .liquidGlassCard(cornerRadius: 10)
-                }
+            AdaptiveColumnsLayout(minColumnWidth: 210, maxColumns: 3, spacing: 14) {
+                channelsCard
+                hardwareCard
+                quickStatusCard
             }
-            .padding(22)
+
+            if let error = coordinator.engineStatus.lastErrorMessage {
+                statusBanner(text: error, isError: true)
+            } else if coordinator.engineStatus.hasPendingRecovery {
+                statusBanner(text: "检测到待恢复的板载灯效状态，点击右上角或「清除图层并恢复原厂」即可复原。", isError: false)
+            }
         }
     }
 
-    private var layerPriorityStrip: some View {
-        HStack(spacing: 8) {
-            Text("活跃图层")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+    // MARK: - Top Live Telemetry Strip
 
-            layerBadge(title: "点阵", value: coordinator.engineStatus.activePixelLayerID ?? "原厂板载", isActive: coordinator.engineStatus.activePixelLayerID != nil)
-            layerBadge(title: "背光", value: coordinator.engineStatus.activeKeyLayerID ?? "原厂板载", isActive: coordinator.engineStatus.activeKeyLayerID != nil)
+    private var liveLayerStrip: some View {
+        FlowLayout(spacing: 8, lineSpacing: 6) {
+            StatusChip(
+                text: "点阵：\(layerDisplayName(coordinator.engineStatus.activePixelLayerID))",
+                systemImage: "square.grid.3x3.fill",
+                color: coordinator.engineStatus.activePixelLayerID != nil ? .accentColor : .secondary,
+                filled: coordinator.engineStatus.activePixelLayerID != nil
+            )
 
-            Spacer()
+            StatusChip(
+                text: "背光：\(layerDisplayName(coordinator.engineStatus.activeKeyLayerID))",
+                systemImage: "keyboard.fill",
+                color: coordinator.engineStatus.activeKeyLayerID != nil ? .accentColor : .secondary,
+                filled: coordinator.engineStatus.activeKeyLayerID != nil
+            )
 
-            Text(coordinator.currentAnimationFPSDescription)
-                .font(.caption)
-                .foregroundStyle(coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly ? .orange : .secondary)
+            StatusChip(
+                text: coordinator.currentAnimationFPSDescription,
+                systemImage: coordinator.selectedTransport == .wired ? "cable.connector" : "antenna.radiowaves.left.and.right",
+                color: (coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly) ? .orange : .secondary,
+                filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
+            )
         }
     }
 
-    private func layerBadge(title: String, value: String, isActive: Bool) -> some View {
-        HStack(spacing: 5) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.caption2.monospaced())
-                .foregroundStyle(isActive ? Color.accentColor : .secondary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule().fill(isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
-        )
-    }
+    // MARK: - Three Equal-Height Summary Cards
 
     private var channelsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("通道与优先级", systemImage: "square.3.layers.3d")
-                .font(.subheadline.weight(.semibold))
-            Text("紧急 60 > 旋钮 50 > 预览 40 > 完成 35 > AI 30 > 小组件 20 > 场景 10")
-                .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
-            Divider().opacity(0.4)
-            LabeledContent("打扰策略", value: policyShortName)
-                .font(.caption)
-            LabeledContent("活动层数", value: "\(coordinator.engineStatus.layerCount)")
-                .font(.caption)
-            LabeledContent("HID 会话", value: coordinator.engineStatus.isSessionOpen ? "持锁推流中" : "已释放（空闲）")
-                .font(.caption)
+        SectionCard("通道与打扰策略", systemImage: "square.3.layers.3d") {
+            VStack(alignment: .leading, spacing: 8) {
+                InfoRow(label: "打扰策略", value: policyShortName)
+                InfoRow(label: "活动图层", value: "\(coordinator.engineStatus.layerCount) 层")
+                InfoRow(
+                    label: "HID 会话",
+                    value: coordinator.engineStatus.isSessionOpen ? "持锁推流中" : "已释放（空闲）",
+                    valueColor: coordinator.engineStatus.isSessionOpen ? .accentColor : .secondary
+                )
+                InfoRow(
+                    label: "背光白平衡",
+                    value: coordinator.backlightColorCalibration.preset.label
+                )
+            }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     private var hardwareCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("设备与固件", systemImage: "keyboard")
-                .font(.subheadline.weight(.semibold))
-            Divider().opacity(0.4)
-            if let snapshot = coordinator.deviceSnapshot {
-                LabeledContent("固件版本", value: "\(snapshot.info.firmwareVersion)（协议 \(snapshot.info.protocolVersion)）")
-                    .font(.caption)
-                LabeledContent("背光 / 点阵模式", value: "\(snapshot.keyLightMode.map(String.init) ?? "-") / \(snapshot.dotDisplayMode.map(String.init) ?? "-")")
-                    .font(.caption)
-            } else {
-                Text("尚未执行只读快照读取，点击右上角「只读刷新」获取当前模式。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        SectionCard("设备与固件", systemImage: "keyboard") {
+            VStack(alignment: .leading, spacing: 8) {
+                let online = coordinator.availableTransports.contains(coordinator.selectedTransport)
+                InfoRow(
+                    label: "连接状态",
+                    value: online ? "\(coordinator.selectedTransport.label) · 在线" : "未连接",
+                    valueColor: online ? .green : .secondary
+                )
+                if let snapshot = coordinator.deviceSnapshot {
+                    InfoRow(label: "固件版本", value: "v\(snapshot.info.firmwareVersion)（协议 \(snapshot.info.protocolVersion)）", monospaced: true)
+                    InfoRow(label: "原厂背光模式", value: snapshot.keyLightMode.map { "模式 #\($0)" } ?? "-")
+                    InfoRow(label: "原厂点阵模式", value: snapshot.dotDisplayMode.map { "模式 #\($0)" } ?? "-")
+                } else {
+                    Text("尚未获取只读设备快照，空闲时可点击工具栏或下方按钮刷新。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("读取只读快照") {
+                        Task { await coordinator.readDeviceSnapshot() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(
+                        coordinator.isBusy
+                            || !online
+                            || coordinator.engineStatus.phase == .active
+                    )
+                }
             }
-            Spacer(minLength: 0)
-            Button("读取设备快照") {
-                Task { await coordinator.readDeviceSnapshot() }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(
-                coordinator.isBusy
-                    || !coordinator.availableTransports.contains(coordinator.selectedTransport)
-                    || coordinator.engineStatus.phase == .active
-            )
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     private var quickStatusCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("快捷状态", systemImage: "bolt.circle")
-                .font(.subheadline.weight(.semibold))
-            Divider().opacity(0.4)
-            LabeledContent("活动场景", value: coordinator.activeSceneName)
-                .font(.caption)
-            LabeledContent("AI 任务", value: coordinator.enableAIMonitoring ? "\(coordinator.aiSnapshot.visibleTasks.count) 个可见" : "已关闭")
-                .font(.caption)
-            LabeledContent("输入法角标", value: coordinator.inputMethodSummaryText)
-                .font(.caption)
-            Spacer(minLength: 0)
-            Button("清除活动图层并恢复原厂") {
-                Task { await coordinator.recoverOrRestore() }
+        SectionCard("运行状态", systemImage: "bolt.circle") {
+            VStack(alignment: .leading, spacing: 8) {
+                InfoRow(label: "当前场景", value: coordinator.activeSceneName)
+                InfoRow(
+                    label: "AI 监控",
+                    value: coordinator.enableAIMonitoring ? "\(coordinator.aiSnapshot.visibleTasks.count) 个可见任务" : "已关闭",
+                    valueColor: coordinator.aiSnapshot.hasUnacknowledgedAlert ? .orange : .primary
+                )
+                InfoRow(label: "输入法角标", value: coordinator.inputMethodSummaryText)
+                InfoRow(
+                    label: "按键监听",
+                    value: coordinator.isInputListenerRunning ? "运行中" : "未运行",
+                    valueColor: coordinator.isInputListenerRunning ? .green : .secondary
+                )
+
+                if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
+                    Spacer(minLength: 4)
+                    Button("清除图层并恢复原厂") {
+                        Task { await coordinator.recoverOrRestore() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(coordinator.engineStatus.hasPendingRecovery ? .orange : .accentColor)
+                    .disabled(coordinator.isBusy)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(coordinator.isBusy || (!coordinator.engineStatus.hasPendingRecovery && coordinator.engineStatus.phase != .active))
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14)
+    }
+
+    private func statusBanner(text: String, isError: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .foregroundStyle(isError ? Color.red : Color.accentColor)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(isError ? Color.red : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .liquidGlassCard(cornerRadius: 11, tint: isError ? .red : nil)
+    }
+
+    private func layerDisplayName(_ rawID: String?) -> String {
+        guard let rawID else { return "原厂板载" }
+        switch rawID {
+        case AIMonitorService.dashboardLayerID: return "AI 多任务看板"
+        case AIMonitorService.urgentAlertLayerID: return "AI 紧急提醒"
+        case AIMonitorService.completionRippleLayerID: return "AI 完成波纹"
+        case AIMonitorService.prominentLayerID: return "AI 焦点状态"
+        case InputActionPipeline.knobLayerID: return "旋钮反馈"
+        case InputMethodIndicatorService.layerID: return "输入法角标"
+        case AppCoordinator.sceneAmbientLayerID: return "场景常驻动画"
+        case AppCoordinator.libraryPreviewLayerID: return "素材预览"
+        case AppCoordinator.keyScannerLayerID: return "84 键扫灯"
+        case "verify.completionDoublePulse": return "完成动效验证"
+        default: return rawID
+        }
     }
 
     private var policyShortName: String {
         switch coordinator.disturbancePolicy {
-        case .dotMatrixWithUrgentBacklight: "Plan A 默认"
+        case .dotMatrixWithUrgentBacklight: "Plan A（推荐）"
         case .bothChannels: "全通道联动"
         case .pixelsOnly: "仅点阵"
         }

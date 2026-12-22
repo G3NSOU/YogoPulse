@@ -1,9 +1,11 @@
+import AppKit
 import SwiftUI
 import YogoCore
 import YogoHID
 
 struct MainConsoleView: View {
     @Bindable var coordinator: AppCoordinator
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         NavigationSplitView {
@@ -17,12 +19,12 @@ struct MainConsoleView: View {
                 .listStyle(.sidebar)
 
                 Divider()
-                    .opacity(0.4)
+                    .opacity(0.35)
 
                 sidebarFooter
                     .padding(12)
             }
-            .navigationSplitViewColumnWidth(min: 188, ideal: 204, max: 230)
+            .navigationSplitViewColumnWidth(min: 186, ideal: 204, max: 232)
         } detail: {
             Group {
                 switch coordinator.selectedSection {
@@ -39,10 +41,16 @@ struct MainConsoleView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                colorScheme == .dark
+                    ? Color(red: 0.085, green: 0.090, blue: 0.105)
+                    : Color(nsColor: .windowBackgroundColor)
+            )
             .navigationTitle(coordinator.selectedSection.title)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     transportMenu
+
                     Button {
                         Task { await coordinator.readDeviceSnapshot() }
                     } label: {
@@ -53,7 +61,7 @@ struct MainConsoleView: View {
                             || !coordinator.availableTransports.contains(coordinator.selectedTransport)
                             || coordinator.engineStatus.phase == .active
                     )
-                    .help("只读读取设备信息与 0x14 模式快照")
+                    .help("只读读取设备信息与当前灯效模式")
 
                     if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
                         Button {
@@ -63,6 +71,7 @@ struct MainConsoleView: View {
                         }
                         .tint(coordinator.engineStatus.hasPendingRecovery ? .orange : .primary)
                         .disabled(coordinator.isBusy)
+                        .help("停止软件接管并恢复原厂板载灯效")
                     }
                 }
             }
@@ -75,14 +84,15 @@ struct MainConsoleView: View {
     }
 
     private var transportMenu: some View {
-        Menu {
+        let online = coordinator.availableTransports.contains(coordinator.selectedTransport)
+        return Menu {
             ForEach(YogoTransport.allCases, id: \.self) { transport in
-                let online = coordinator.availableTransports.contains(transport)
+                let isAvailable = coordinator.availableTransports.contains(transport)
                 Button {
                     Task { await coordinator.selectTransport(transport) }
                 } label: {
                     HStack {
-                        Text("\(transport.label)\(online ? "（已连接）" : "")")
+                        Text("\(transport.label)\(isAvailable ? "（已连接）" : "（未检测到）")")
                         if coordinator.selectedTransport == transport {
                             Image(systemName: "checkmark")
                         }
@@ -90,36 +100,49 @@ struct MainConsoleView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(coordinator.availableTransports.contains(coordinator.selectedTransport) ? Color.green : Color.secondary)
+                    .fill(online ? Color.green : Color.secondary)
                     .frame(width: 7, height: 7)
                 Text(coordinator.selectedTransport.label)
                     .font(.system(size: 12, weight: .medium))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
         }
+        .help("切换目标连接通道")
     }
 
     private var sidebarFooter: some View {
         let online = coordinator.availableTransports.contains(coordinator.selectedTransport)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 9) {
             Circle()
                 .fill(online ? Color.green : Color.secondary.opacity(0.6))
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 1) {
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(online ? coordinator.selectedTransport.label : "设备未连接")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(coordinator.deviceSnapshot.map { "固件 \($0.info.firmwareVersion) · 协议 \($0.info.protocolVersion)" } ?? coordinator.phaseDisplayText)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Text(sidebarSubtitle)
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .liquidGlassTile(isActive: false, cornerRadius: 10)
+    }
+
+    private var sidebarSubtitle: String {
+        if let snapshot = coordinator.deviceSnapshot {
+            return "固件 \(snapshot.info.firmwareVersion) · 协议 \(snapshot.info.protocolVersion)"
+        }
+        switch coordinator.engineStatus.phase {
+        case .idle: return "原厂板载模式"
+        case .active: return "软件接管中"
+        case .recoveryPending: return "存在待恢复快照"
+        case .suspendedForSleep: return "系统休眠挂起"
+        case .error: return "通道异常"
+        }
     }
 }

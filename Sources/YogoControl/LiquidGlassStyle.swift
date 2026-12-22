@@ -2,45 +2,49 @@ import AppKit
 import SwiftUI
 import YogoCore
 
-// MARK: - Liquid Glass Adaptive Modifiers
+// MARK: - Native Elevated Surface & Liquid Glass Modifiers
 
+/// Elevated content-layer card following macOS HIG:
+/// crisp translucent white card with fine hairline border & soft ambient shadow in Light mode,
+/// deep frosted charcoal surface with subtle top specular border in Dark mode.
+/// (Full `.glassEffect` is reserved for floating chrome/pills so controls inside cards stay sharp.)
 struct LiquidGlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let tint: Color?
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            if let tint {
-                content
-                    .glassEffect(.regular.tint(tint), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            } else {
-                content
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = (colorScheme == .dark)
+
+        content
+            .background {
+                ZStack {
+                    shape.fill(isDark ? Color(nsColor: .controlBackgroundColor).opacity(0.68) : Color(nsColor: .controlBackgroundColor).opacity(0.94))
+                    if isDark {
+                        shape.fill(.ultraThinMaterial.opacity(0.45))
+                    }
+                    if let tint {
+                        shape.fill(tint.opacity(isDark ? 0.14 : 0.08))
+                    }
+                }
             }
-        } else {
-            content
-                .background(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .fill(tint?.opacity(colorScheme == .dark ? 0.16 : 0.10) ?? Color.clear)
-                        )
+            .overlay {
+                shape.strokeBorder(
+                    tint?.opacity(isDark ? 0.36 : 0.28)
+                        ?? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)),
+                    lineWidth: 0.75
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            colorScheme == .dark
-                                ? Color.white.opacity(0.14)
-                                : Color.white.opacity(0.65),
-                            lineWidth: 0.75
-                        )
-                )
-        }
+            }
+            .shadow(
+                color: isDark ? Color.black.opacity(0.26) : Color.black.opacity(0.055),
+                radius: isDark ? 10 : 7,
+                y: isDark ? 4 : 2
+            )
     }
 }
 
+/// Interactive tile surface used in Control Center 2×2 tiles, policy pickers, and list rows.
 struct LiquidGlassTileModifier: ViewModifier {
     let isActive: Bool
     let accentColor: Color
@@ -48,24 +52,52 @@ struct LiquidGlassTileModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = (colorScheme == .dark)
+
         content
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        isActive
-                            ? accentColor.opacity(colorScheme == .dark ? 0.24 : 0.16)
-                            : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
-                    )
+                shape.fill(
+                    isActive
+                        ? accentColor.opacity(isDark ? 0.24 : 0.13)
+                        : (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.038))
+                )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        isActive
-                            ? accentColor.opacity(colorScheme == .dark ? 0.48 : 0.36)
-                            : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)),
-                        lineWidth: 0.75
-                    )
+                shape.strokeBorder(
+                    isActive
+                        ? accentColor.opacity(isDark ? 0.56 : 0.44)
+                        : (isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)),
+                    lineWidth: isActive ? 1.0 : 0.7
+                )
             )
+    }
+}
+
+/// Floating Liquid Glass pill for lightweight chrome overlays (macOS 26+ `.glassEffect`, macOS 14–15 `.ultraThinMaterial`).
+struct LiquidGlassChromeCapsuleModifier: ViewModifier {
+    let tint: Color?
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if let tint {
+                content.glassEffect(.regular.tint(tint), in: Capsule())
+            } else {
+                content.glassEffect(.regular, in: Capsule())
+            }
+        } else {
+            content
+                .background(
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().fill(tint?.opacity(colorScheme == .dark ? 0.18 : 0.12) ?? Color.clear))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 0.75)
+                )
+        }
     }
 }
 
@@ -76,6 +108,10 @@ extension View {
 
     func liquidGlassTile(isActive: Bool, accent: Color = .accentColor, cornerRadius: CGFloat = 12) -> some View {
         modifier(LiquidGlassTileModifier(isActive: isActive, accentColor: accent, cornerRadius: cornerRadius))
+    }
+
+    func liquidGlassChromeCapsule(tint: Color? = nil) -> some View {
+        modifier(LiquidGlassChromeCapsuleModifier(tint: tint))
     }
 }
 
@@ -106,7 +142,7 @@ struct HardwareStageContainer<Content: View>: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
+                    .strokeBorder(
                         LinearGradient(
                             colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
                             startPoint: .top,

@@ -10,9 +10,21 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate {
     private var terminationCompleted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        applyBundledAppIcon()
         guard let coordinator else { return }
         Task { @MainActor in
             await coordinator.start()
+        }
+    }
+
+    /// Ensures the Dock, App Switcher and About panel always display the bundled G1 icon
+    /// even when LaunchServices icon cache has not yet refreshed after an in-place install.
+    private func applyBundledAppIcon() {
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: icnsURL) {
+            NSApp.applicationIconImage = icon
+        } else if let icon = Bundle.main.image(forResource: "AppIcon") {
+            NSApp.applicationIconImage = icon
         }
     }
 
@@ -62,7 +74,7 @@ struct YogoControlApp: App {
             MainConsoleView(coordinator: coordinator)
                 .frame(minWidth: 960, minHeight: 640)
         }
-        .defaultSize(width: 1080, height: 720)
+        .defaultSize(width: 1120, height: 740)
         .windowToolbarStyle(.unified)
     }
 

@@ -77,3 +77,43 @@ import YogoCore
         try KeyLayoutScanner.scanAnimation(mode: .keyByKey, transport: .wireless, stepDuration: 0.1)
     }
 }
+
+@Test func yogoKeyLayoutPhysicalFramesMatchOfficialVIAGeometry() {
+    let frames = YogoKeyLayout.physicalFrames
+    #expect(frames.count == YogoKeyLayout.keyCount)
+
+    // Every VIA row spans exactly the 16u key block with no gaps.
+    for row in 0..<YogoKeyLayout.rowCount {
+        let rowFrames = frames.filter { Int($0.y) == row }.sorted { $0.x < $1.x }
+        #expect(abs(rowFrames.reduce(0) { $0 + $1.width } - YogoKeyLayout.mainBlockWidthUnits) < 1e-9)
+        #expect(rowFrames.first?.x == 0)
+        #expect(zip(rowFrames, rowFrames.dropFirst()).allSatisfy { abs($0.0.maxX - $0.1.x) < 1e-9 })
+    }
+
+    // No keycaps overlap and every centre resolves back to its own LED index.
+    for (i, a) in frames.enumerated() {
+        for b in frames[(i + 1)...] { #expect(!a.intersects(b)) }
+        #expect(YogoKeyLayout.keyIndex(atX: a.midX, y: a.midY) == i)
+    }
+
+    // Representative VIA widths.
+    #expect(YogoKeyLayout.physicalFrame(for: 29)?.width == 2.0)   // Backspace
+    #expect(YogoKeyLayout.physicalFrame(for: 58)?.width == 2.25)  // Enter
+    #expect(YogoKeyLayout.physicalFrame(for: 77)?.width == 6.25)  // Space
+    #expect(YogoKeyLayout.physicalFrame(for: 77)?.x == 3.75)
+    #expect(YogoKeyLayout.position(for: 13)?.label == "PrtSc")
+    #expect(YogoKeyLayout.position(for: 30)?.label == "Home")
+    #expect(YogoKeyLayout.position(for: 73)?.label == "PgDn")
+
+    // Control column sits to the right of the key block, stacked top → bottom without overlap.
+    let column = [
+        YogoKeyLayout.dotMatrixFrame,
+        YogoKeyLayout.rotaryEncoderFrame,
+        YogoKeyLayout.sideUpperKeyFrame,
+        YogoKeyLayout.sideLowerKeyFrame
+    ]
+    #expect(column.allSatisfy { $0.x > YogoKeyLayout.mainBlockWidthUnits && $0.maxX <= YogoKeyLayout.boardWidthUnits })
+    #expect(zip(column, column.dropFirst()).allSatisfy { $0.0.maxY <= $0.1.y })
+    #expect(abs(YogoKeyLayout.rotaryEncoderFrame.midX - YogoKeyLayout.sideUpperKeyFrame.midX) < 1e-9)
+    #expect(YogoKeyLayout.keyIndex(atX: YogoKeyLayout.rotaryEncoderFrame.midX, y: YogoKeyLayout.rotaryEncoderFrame.midY) == nil)
+}

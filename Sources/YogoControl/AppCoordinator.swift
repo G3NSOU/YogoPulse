@@ -374,6 +374,15 @@ public final class AppCoordinator {
         await setDisturbancePolicy(next)
     }
 
+    public func applyBacklightCalibrationLive(_ calibration: BacklightColorCalibration) async {
+        backlightColorCalibration = calibration
+        await lightingEngine.setBacklightCalibration(calibration)
+    }
+
+    public func revealConfigDirectoryInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([supportDirectoryURL])
+    }
+
     public func setBacklightColorCalibration(_ calibration: BacklightColorCalibration) async {
         configuration.preferences.backlightColorCalibration = calibration
         backlightColorCalibration = calibration

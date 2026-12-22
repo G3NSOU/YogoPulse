@@ -50,6 +50,7 @@ struct LightingStudioView: View {
     @State private var draftKeyframes: [LightingKeyframe] = []
     @State private var selectedKeyframeIndex = 0
     @State private var isDirty = false
+    @State private var suppressDirtyTracking = false
 
     // Tools & local offline playback
     @State private var activeTool: EditorTool = .brush
@@ -73,32 +74,30 @@ struct LightingStudioView: View {
     var body: some View {
         HStack(spacing: 0) {
             librarySidebar
-                .frame(width: 232)
+                .frame(width: 216)
 
-            Divider().opacity(0.4)
+            Divider().opacity(0.35)
 
             VStack(spacing: 0) {
                 if coordinator.selectedTransport == .wireless && draftHasKeys {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                         Text("2.4G 下含背光动画限幅 3 FPS，动画可能掉帧（有线 USB 支持最高 30 FPS）")
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(Color.orange.opacity(0.12))
                 }
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        editorToolbar
-                        dualCanvasStage
-                        keyframeTimelineCard
-                        scannerDrawer
-                    }
-                    .padding(18)
+                ConsolePage(spacing: 14) {
+                    editorToolbarCard
+                    dualCanvasStage
+                    keyframeTimelineCard
+                    scannerDrawer
                 }
             }
         }
@@ -113,20 +112,28 @@ struct LightingStudioView: View {
     // MARK: - Left Sidebar: Built-in + User Library
 
     private var librarySidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("素材库")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.top, 14)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("素材库")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(coordinator.configuration.animations.count)/\(LightingLibrary.defaultMaxItems)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+
+            Divider().opacity(0.3)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("内置示例（4）")
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("内置示例")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 12)
+
                         ForEach(LightingBuiltInPresets.all) { preset in
                             HStack(spacing: 6) {
                                 VStack(alignment: .leading, spacing: 1) {
@@ -137,7 +144,7 @@ struct LightingStudioView: View {
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
-                                Spacer()
+                                Spacer(minLength: 4)
                                 Button("预览") {
                                     Task { await coordinator.previewLibraryAnimation(preset.animation, label: preset.title) }
                                 }
@@ -152,21 +159,20 @@ struct LightingStudioView: View {
                                     }
                                 } label: {
                                     Image(systemName: "plus.circle")
+                                        .font(.system(size: 13))
                                 }
                                 .buttonStyle(.borderless)
                                 .help("存入我的素材库")
                             }
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 7)
                             .liquidGlassTile(isActive: false, cornerRadius: 9)
                             .padding(.horizontal, 8)
                         }
                     }
 
-                    Divider().opacity(0.35).padding(.horizontal, 10)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("我的作品（\(coordinator.configuration.animations.count)/\(LightingLibrary.defaultMaxItems)）")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("我的作品")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 12)
@@ -174,7 +180,7 @@ struct LightingStudioView: View {
                         if coordinator.configuration.animations.isEmpty {
                             Text("暂未保存自定义作品")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                         } else {
@@ -184,12 +190,12 @@ struct LightingStudioView: View {
                         }
                     }
                 }
-                .padding(.bottom, 8)
+                .padding(.vertical, 10)
             }
 
-            Divider().opacity(0.4)
+            Divider().opacity(0.35)
 
-            VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     TextField("新作品名称", text: $newWorkName)
                         .textFieldStyle(.roundedBorder)
@@ -198,6 +204,7 @@ struct LightingStudioView: View {
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                 }
+
                 HStack(spacing: 6) {
                     Button("新建") {
                         let name = newWorkName
@@ -214,15 +221,18 @@ struct LightingStudioView: View {
                     .controlSize(.small)
                     .disabled(newWorkName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Spacer()
+                    Spacer(minLength: 0)
 
                     Button("导入") { importLibraryWithPanel() }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("导出库") { exportWholeLibraryWithPanel() }
+                    Button("导出") { exportWholeLibraryWithPanel() }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(coordinator.configuration.animations.isEmpty)
                 }
-                Picker("冲突策略", selection: $importConflictPolicy) {
+
+                Picker("导入冲突", selection: $importConflictPolicy) {
                     ForEach(LightingImportConflictPolicy.allCases, id: \.self) { policy in
                         Text(policy.label).tag(policy)
                     }
@@ -239,14 +249,14 @@ struct LightingStudioView: View {
         let isAmbient = coordinator.configuration.scenes.contains { $0.ambientAnimationID == saved.id }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(saved.animation.name)
                             .font(.caption.weight(isSelected ? .semibold : .medium))
                             .lineLimit(1)
                         if isAmbient {
                             Image(systemName: "pin.fill")
-                                .font(.system(size: 8))
+                                .font(.system(size: 8.5))
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
@@ -254,9 +264,9 @@ struct LightingStudioView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Menu {
-                    Button("预览") { Task { await coordinator.previewLibraryAnimation(saved.animation) } }
+                    Button("键盘预览") { Task { await coordinator.previewLibraryAnimation(saved.animation) } }
                     Button("复制") { Task { await coordinator.duplicateLibraryAnimation(id: saved.id) } }
                     Button("重命名") {
                         renamingID = saved.id
@@ -278,6 +288,7 @@ struct LightingStudioView: View {
                         .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
             }
 
@@ -297,12 +308,13 @@ struct LightingStudioView: View {
                             }
                         }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.mini)
                 }
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .liquidGlassTile(isActive: isSelected, cornerRadius: 9)
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
@@ -311,139 +323,183 @@ struct LightingStudioView: View {
         }
     }
 
-    // MARK: - Center: Toolbar + Dual Canvas
+    // MARK: - Responsive Editor Toolbar
 
-    private var editorToolbar: some View {
-        HStack(spacing: 10) {
-            TextField("作品名称", text: $draftName)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 170)
-                .onChange(of: draftName) { _, _ in isDirty = true }
-
-            Picker("工具", selection: $activeTool) {
-                ForEach(EditorTool.allCases) { tool in
-                    Label(tool.label, systemImage: tool.systemImage).tag(tool)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 190)
-
-            HStack(spacing: 4) {
-                ForEach(Array(paletteSwatches.enumerated()), id: \.offset) { _, swatch in
-                    Circle()
-                        .fill(swatch.swiftUIColor)
-                        .frame(width: 18, height: 18)
-                        .overlay(
-                            Circle().stroke(brushColor == swatch ? Color.primary : Color.white.opacity(0.25), lineWidth: brushColor == swatch ? 2 : 0.7)
-                        )
-                        .onTapGesture {
-                            brushColor = swatch
-                            customColor = swatch.swiftUIColor
-                            activeTool = .brush
-                        }
-                }
-                ColorPicker("", selection: $customColor, supportsOpacity: false)
-                    .labelsHidden()
-                    .frame(width: 24)
-                    .onChange(of: customColor) { _, newColor in
-                        if let rgb = rgbColor(from: newColor) {
-                            brushColor = rgb
-                            activeTool = .brush
-                        }
+    private var editorToolbarCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            FlowLayout(spacing: 10, lineSpacing: 8) {
+                TextField("作品名称", text: $draftName)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .frame(width: 170)
+                    .onChange(of: draftName) { _, _ in
+                        if !suppressDirtyTracking { isDirty = true }
                     }
+
+                Picker("工具", selection: $activeTool) {
+                    ForEach(EditorTool.allCases) { tool in
+                        Label(tool.label, systemImage: tool.systemImage).tag(tool)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(width: 196)
+
+                HStack(spacing: 5) {
+                    ForEach(Array(paletteSwatches.enumerated()), id: \.offset) { _, swatch in
+                        Circle()
+                            .fill(swatch.swiftUIColor)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle().strokeBorder(
+                                    brushColor == swatch ? Color.primary : Color.primary.opacity(0.18),
+                                    lineWidth: brushColor == swatch ? 2 : 0.7
+                                )
+                            )
+                            .onTapGesture {
+                                brushColor = swatch
+                                customColor = swatch.swiftUIColor
+                                activeTool = .brush
+                            }
+                    }
+                    Divider()
+                        .frame(height: 16)
+                        .padding(.horizontal, 2)
+
+                    ColorPicker("", selection: $customColor, supportsOpacity: false)
+                        .labelsHidden()
+                        .fixedSize()
+                        .onChange(of: customColor) { _, newColor in
+                            if let rgb = rgbColor(from: newColor) {
+                                brushColor = rgb
+                                activeTool = .brush
+                            }
+                        }
+                }
+
+                HStack(spacing: 6) {
+                    Button("全填当前色") { fillCurrentKeyframe(with: brushColor) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("清空当前帧") { fillCurrentKeyframe(with: YogoCore.RGBColor(red: 0, green: 0, blue: 0)) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
             }
 
-            Spacer()
+            Divider().opacity(0.3)
 
-            Button("全填当前色") { fillCurrentKeyframe(with: brushColor) }
-                .controlSize(.small)
-            Button("清空帧") { fillCurrentKeyframe(with: YogoCore.RGBColor(red: 0, green: 0, blue: 0)) }
-                .controlSize(.small)
-        }
-    }
-
-    private var dualCanvasStage: some View {
-        let displayFrame = currentDisplayFrame
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
+            FlowLayout(spacing: 14, lineSpacing: 6) {
                 Toggle("点阵通道 (6×6)", isOn: Binding(
                     get: { draftHasPixels },
                     set: { toggleChannelPixels($0) }
                 ))
                 .controlSize(.small)
+
                 Toggle("背光通道 (84 键)", isOn: Binding(
                     get: { draftHasKeys },
                     set: { toggleChannelKeys($0) }
                 ))
                 .controlSize(.small)
-                Spacer()
+
                 if isLocalPlaying {
-                    Text(String(format: "离线播放中 %.2fs / %.2fs", localElapsed, draftDuration))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.accentColor)
+                    StatusChip(
+                        text: String(format: "离线播放 %.2fs / %.2fs", localElapsed, draftDuration),
+                        systemImage: "play.fill",
+                        color: .accentColor,
+                        filled: true
+                    )
+                } else if isDirty {
+                    StatusChip(text: "有未保存改动", color: .orange, filled: true)
                 }
             }
+        }
+        .padding(14)
+        .liquidGlassCard(cornerRadius: 14)
+    }
 
-            HStack(alignment: .center, spacing: 14) {
+    // MARK: - Dual Canvas Stage (Enlarged 6×6 Pixel Painter + Full VIA Keyboard Painter)
+
+    private var dualCanvasStage: some View {
+        let displayFrame = currentDisplayFrame
+
+        return VStack(alignment: .leading, spacing: 12) {
+            if draftHasPixels {
+                AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
+                    // Dedicated large 6×6 pixel painter so every LED dot is easy to paint.
+                    SectionCard("6×6 点阵像素画板", systemImage: "square.grid.3x3") {
+                        StatusChip(text: activeTool.label, color: .accentColor, filled: true)
+                    } content: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            DotMatrix6x6View(
+                                pixels: displayFrame?.pixels,
+                                cellSize: 24,
+                                spacing: 5,
+                                interactive: true,
+                                onTapPixel: { idx in
+                                    applyTool(toPixel: idx)
+                                }
+                            )
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(YogoBoardPalette.screenBezel)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                    )
+                            )
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    // Full board preview (also interactive when backlight channel is enabled).
+                    SectionCard(
+                        draftHasKeys ? "84 键背光画板（点击或拖动涂色）" : "整机效果实时预览",
+                        systemImage: "keyboard"
+                    ) {
+                        VStack {
+                            Spacer(minLength: 0)
+                            YogoKeyboardCanvasView(
+                                mode: draftHasKeys ? .keyPainter : .liveMirror,
+                                frame: displayFrame,
+                                showsStatusLine: true,
+                                statusOverride: draftHasKeys ? nil : "整机实时预览（开启背光通道后可直接涂色）",
+                                onTapKey: { keyIndex in
+                                    guard draftHasKeys else { return }
+                                    applyTool(toKey: keyIndex)
+                                },
+                                onTapPixel: { pixelIndex in
+                                    guard draftHasPixels else { return }
+                                    applyTool(toPixel: pixelIndex)
+                                }
+                            )
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            } else {
+                // Backlight-only work: give the 84-key board full width.
                 YogoKeyboardCanvasView(
                     mode: .keyPainter,
                     frame: displayFrame,
-                    compact: true,
                     onTapKey: { keyIndex in
                         guard draftHasKeys else { return }
                         applyTool(toKey: keyIndex)
-                    },
-                    onTapPixel: { pixelIndex in
-                        guard draftHasPixels else { return }
-                        applyTool(toPixel: pixelIndex)
                     }
                 )
             }
         }
     }
 
-    // MARK: - Bottom: Keyframe Timeline & Offline Playback
+    // MARK: - Keyframe Timeline & Offline Playback
 
     private var keyframeTimelineCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button {
-                    toggleLocalPlayback()
-                } label: {
-                    Label(isLocalPlaying ? "暂停" : "离线播放", systemImage: isLocalPlaying ? "pause.fill" : "play.fill")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Slider(value: $localElapsed, in: 0...max(0.1, draftDuration))
-                    .frame(maxWidth: 200)
-                    .disabled(isLocalPlaying)
-
-                Picker("插值", selection: $draftInterpolation) {
-                    Text("线性").tag(LightingInterpolation.linear)
-                    Text("阶跃").tag(LightingInterpolation.step)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 110)
-                .onChange(of: draftInterpolation) { _, _ in isDirty = true }
-
-                Toggle("循环", isOn: $draftLoops)
-                    .controlSize(.small)
-                    .onChange(of: draftLoops) { _, _ in isDirty = true }
-
-                Stepper(value: $draftDuration, in: 0.5...30.0, step: 0.5) {
-                    Text(String(format: "%.1fs", draftDuration))
-                        .font(.caption.monospacedDigit())
-                }
-                .controlSize(.small)
-                .onChange(of: draftDuration) { _, newValue in
-                    clampKeyframes(to: newValue)
-                    isDirty = true
-                }
-
-                Spacer()
-
+        SectionCard("关键帧时间轴", systemImage: "film.stack") {
+            HStack(spacing: 6) {
                 Button("保存改动") { saveCurrentWork() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -456,113 +512,182 @@ struct LightingStudioView: View {
                 Button("停止") {
                     Task { await coordinator.stopLibraryPreview() }
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                FlowLayout(spacing: 10, lineSpacing: 8) {
+                    Button {
+                        toggleLocalPlayback()
+                    } label: {
+                        Label(isLocalPlaying ? "暂停" : "离线播放", systemImage: isLocalPlaying ? "pause.fill" : "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(draftKeyframes.enumerated()), id: \.element.id) { idx, kf in
-                        let selected = (idx == selectedKeyframeIndex)
-                        VStack(spacing: 4) {
-                            DotMatrix6x6View(pixels: kf.frame.pixels, cellSize: 5, spacing: 1.5)
-                                .padding(4)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85)))
-                            Text(String(format: "#%d · %.2fs", idx + 1, kf.time))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(selected ? Color.accentColor : .secondary)
-                        }
-                        .padding(6)
-                        .liquidGlassTile(isActive: selected, cornerRadius: 10)
-                        .onTapGesture {
-                            stopLocalPlayback()
-                            selectedKeyframeIndex = idx
-                            localElapsed = kf.time
-                        }
+                    HStack(spacing: 6) {
+                        Slider(value: $localElapsed, in: 0...max(0.1, draftDuration))
+                            .frame(width: 150)
+                            .disabled(isLocalPlaying)
+                        Text(String(format: "%.1f / %.1fs", localElapsed, draftDuration))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
 
-                    VStack(spacing: 6) {
-                        Button { addKeyframe() } label: {
-                            Label("添加帧", systemImage: "plus")
-                                .font(.caption2)
-                        }
-                        .controlSize(.mini)
-                        Button { duplicateSelectedKeyframe() } label: {
-                            Label("复制帧", systemImage: "doc.on.doc")
-                                .font(.caption2)
-                        }
-                        .controlSize(.mini)
-                        Button(role: .destructive) { removeSelectedKeyframe() } label: {
-                            Label("删除帧", systemImage: "trash")
-                                .font(.caption2)
-                        }
-                        .controlSize(.mini)
-                        .disabled(draftKeyframes.count <= 1)
+                    Picker("插值", selection: $draftInterpolation) {
+                        Text("线性").tag(LightingInterpolation.linear)
+                        Text("阶跃").tag(LightingInterpolation.step)
                     }
-                    .padding(.leading, 4)
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .frame(width: 108)
+                    .onChange(of: draftInterpolation) { _, _ in
+                        if !suppressDirtyTracking { isDirty = true }
+                    }
+
+                    Toggle("循环", isOn: $draftLoops)
+                        .controlSize(.small)
+                        .onChange(of: draftLoops) { _, _ in
+                            if !suppressDirtyTracking { isDirty = true }
+                        }
+
+                    Stepper(value: $draftDuration, in: 0.5...30.0, step: 0.5) {
+                        Text(String(format: "时长 %.1fs", draftDuration))
+                            .font(.caption.monospacedDigit())
+                    }
+                    .controlSize(.small)
+                    .onChange(of: draftDuration) { _, newValue in
+                        if !suppressDirtyTracking {
+                            clampKeyframes(to: newValue)
+                            isDirty = true
+                        }
+                    }
+                }
+
+                Divider().opacity(0.3)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(draftKeyframes.enumerated()), id: \.element.id) { idx, kf in
+                            let selected = (idx == selectedKeyframeIndex)
+                            VStack(spacing: 5) {
+                                DotMatrix6x6View(pixels: kf.frame.pixels, cellSize: 5.5, spacing: 1.5)
+                                    .padding(5)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(YogoBoardPalette.screenBezel))
+                                Text(String(format: "#%d · %.2fs", idx + 1, kf.time))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                            }
+                            .padding(7)
+                            .liquidGlassTile(isActive: selected, cornerRadius: 10)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                stopLocalPlayback()
+                                selectedKeyframeIndex = idx
+                                localElapsed = kf.time
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button { addKeyframe() } label: {
+                                Label("添加帧", systemImage: "plus")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+
+                            Button { duplicateSelectedKeyframe() } label: {
+                                Label("复制帧", systemImage: "doc.on.doc")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+
+                            Button(role: .destructive) { removeSelectedKeyframe() } label: {
+                                Label("删除帧", systemImage: "trash")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(draftKeyframes.count <= 1)
+                        }
+                        .padding(.leading, 4)
+                    }
                 }
             }
         }
-        .padding(14)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     // MARK: - Collapsible M4-CP1 84-Key Hardware Scanner Drawer
 
     private var scannerDrawer: some View {
         DisclosureGroup(isExpanded: $showScannerDrawer) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(YogoKeyLayout.unmappedHardwareControlsNote)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 if let summary = coordinator.activeScannerSummary {
                     Label(summary, systemImage: "lightbulb.max.fill")
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.cyan)
                 }
-                HStack(spacing: 8) {
+
+                FlowLayout(spacing: 8, lineSpacing: 6) {
                     ForEach(KeyLayoutScanMode.allCases) { mode in
                         Button(mode.label) {
                             Task { await coordinator.startKeyLayoutScan(mode: mode) }
                         }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                     Button("停止扫灯", role: .destructive) {
                         Task { await coordinator.stopKeyLayoutScan() }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                HStack(spacing: 6) {
-                    Text("单行：")
+
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    Text("单行高亮：")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     ForEach(0..<YogoKeyLayout.rowCount, id: \.self) { row in
                         Button("R\(row)") { Task { await coordinator.highlightSingleRow(row) } }
+                            .buttonStyle(.bordered)
                             .controlSize(.mini)
                     }
-                    Spacer()
+
                     Button("上一个") {
                         scannerKeyIndex = (scannerKeyIndex + YogoKeyLayout.keyCount - 1) % YogoKeyLayout.keyCount
                         Task { await coordinator.highlightSingleKey(scannerKeyIndex) }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.mini)
+
                     if let pos = YogoKeyLayout.position(for: scannerKeyIndex) {
                         Text("#\(pos.index) \(pos.label) (R\(pos.row),C\(pos.column))")
                             .font(.caption2.monospaced())
-                            .frame(minWidth: 138)
+                            .padding(.horizontal, 6)
                     }
+
                     Button("下一个") {
                         scannerKeyIndex = (scannerKeyIndex + 1) % YogoKeyLayout.keyCount
                         Task { await coordinator.highlightSingleKey(scannerKeyIndex) }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.mini)
                 }
             }
             .padding(.top, 8)
         } label: {
             Label("84 键硬件坐标扫灯核验工具", systemImage: "viewfinder")
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.medium))
         }
-        .padding(12)
+        .padding(14)
         .liquidGlassCard(cornerRadius: 12)
     }
 
@@ -580,6 +705,7 @@ struct LightingStudioView: View {
         if let first = coordinator.configuration.animations.first {
             loadWork(first)
         } else if let template = try? LightingBuiltInPresets.makeStarterTemplate(name: "未命名作品", includeBacklight: false) {
+            suppressDirtyTracking = true
             selectedLibraryID = nil
             draftName = template.name
             draftDuration = template.duration
@@ -591,11 +717,16 @@ struct LightingStudioView: View {
             selectedKeyframeIndex = 0
             localElapsed = 0
             isDirty = false
+            DispatchQueue.main.async {
+                suppressDirtyTracking = false
+                isDirty = false
+            }
         }
     }
 
     private func loadWork(_ saved: SavedLightingAnimation) {
         stopLocalPlayback()
+        suppressDirtyTracking = true
         selectedLibraryID = saved.id
         draftName = saved.animation.name
         draftDuration = saved.animation.duration
@@ -607,6 +738,10 @@ struct LightingStudioView: View {
         selectedKeyframeIndex = 0
         localElapsed = 0
         isDirty = false
+        DispatchQueue.main.async {
+            suppressDirtyTracking = false
+            isDirty = false
+        }
     }
 
     private func applyTool(toPixel index: Int) {
