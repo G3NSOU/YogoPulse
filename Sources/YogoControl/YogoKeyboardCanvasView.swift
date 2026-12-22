@@ -191,7 +191,7 @@ struct YogoKeyboardCanvasView: View {
             }
             switch mode {
             case .liveMirror: return "实时镜像当前灯效合成帧（只读内存镜像，不占用 HID）"
-            case .controlPicker: return "点击旋钮、旋钮上方的 ↺ / ↻ 或两颗侧键选择要配置的控件"
+            case .controlPicker: return "点击旋钮、旋钮左右两侧的 ↺ / ↻ 或两颗侧键选择要配置的控件"
             case .keyPainter: return "在键帽或 6×6 像素上点击 / 拖动涂色"
             }
         }
@@ -240,13 +240,13 @@ struct YogoKeyboardCanvasView: View {
         return CGRect(x: screen.minX + CGFloat(col) * (cell + gap), y: screen.minY + CGFloat(row) * (cell + gap), width: cell, height: cell)
     }
 
-    /// Small rotate-direction targets between the screen and the encoder (picker mode only).
+    /// Fixed-size comfortable left/right rotation targets flanking the encoder (picker mode only).
     private func rotateTargetRect(clockwise: Bool, metrics m: Metrics) -> CGRect {
-        let knob = YogoKeyLayout.rotaryEncoderFrame
-        let d = 0.42
-        let cy = (YogoKeyLayout.dotMatrixFrame.maxY + knob.y) / 2
-        let cx = knob.midX + (clockwise ? 0.3 : -0.3)
-        return m.rect(YogoKeyLayout.PhysicalFrame(x: cx - d / 2, y: cy - d / 2, width: d, height: d))
+        let knob = m.rect(YogoKeyLayout.rotaryEncoderFrame)
+        let d: CGFloat = 22
+        let offsetX = knob.width * 0.5 + d * 0.5 + 3
+        let cx = knob.midX + (clockwise ? offsetX : -offsetX)
+        return CGRect(x: cx - d / 2, y: knob.midY - d / 2, width: d, height: d)
     }
 
     private func hitTest(_ point: CGPoint, size: CGSize) -> YogoBoardElement? {
@@ -477,10 +477,11 @@ struct YogoKeyboardCanvasView: View {
                 let active = isActive(control)
                 let hoveredTarget = hovered == .control(control)
                 let circle = Path(ellipseIn: target)
-                ctx.fill(circle, with: .color(active ? Color.accentColor : Color.white.opacity(hoveredTarget ? 0.22 : 0.10)))
+                ctx.fill(circle, with: .color(active ? Color.accentColor : Color.black.opacity(hoveredTarget ? 0.68 : 0.48)))
+                ctx.stroke(circle, with: .color(Color.white.opacity(active ? 0.92 : (hoveredTarget ? 0.65 : 0.30))), lineWidth: active ? 1.3 : 0.9)
                 let glyph = Text(Image(systemName: clockwise ? "arrow.clockwise" : "arrow.counterclockwise"))
-                    .font(.system(size: max(7, target.width * 0.5), weight: .bold))
-                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.78))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(active ? 1.0 : 0.90))
                 ctx.draw(glyph, at: CGPoint(x: target.midX, y: target.midY), anchor: .center)
             }
         }

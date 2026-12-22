@@ -45,7 +45,6 @@ struct KeyboardLayoutManifest: Codable, Equatable, Sendable {
 struct KeyboardTextureSet {
     let chassis: NSImage
     let keycaps: NSImage
-    let glassOverlay: NSImage
     let dial: NSImage
     let sideUpper: NSImage
     let sideLower: NSImage
@@ -131,7 +130,6 @@ final class KeyboardAssetStore {
         let suffix = colorScheme == .dark ? "dark" : "light"
         guard let chassis = NSImage(contentsOf: dir.appendingPathComponent("chassis-\(suffix).png")),
               let keycaps = NSImage(contentsOf: dir.appendingPathComponent("keycaps-\(suffix).png")),
-              let glass = NSImage(contentsOf: dir.appendingPathComponent("glass-overlay.png")),
               let dial = NSImage(contentsOf: dir.appendingPathComponent("dial-\(suffix).png")),
               let sideM1 = NSImage(contentsOf: dir.appendingPathComponent("side-m1-\(suffix).png")),
               let sideM2 = NSImage(contentsOf: dir.appendingPathComponent("side-m2-\(suffix).png")) else {
@@ -140,7 +138,6 @@ final class KeyboardAssetStore {
         let set = KeyboardTextureSet(
             chassis: chassis,
             keycaps: keycaps,
-            glassOverlay: glass,
             dial: dial,
             sideUpper: sideM1,
             sideLower: sideM2
@@ -253,7 +250,7 @@ struct RealisticKeyboardCanvasView: View {
             let dialRect = manifest.dialOverlay.cgRect(in: size)
             let m1Rect = manifest.sideUpperOverlay.cgRect(in: size)
             let m2Rect = manifest.sideLowerOverlay.cgRect(in: size)
-            let glassRect = manifest.dotMatrixGlassOverlay.cgRect(in: size)
+            let dotGlassRect = manifest.dotMatrixGlass.cgRect(in: size)
 
             let dialPressed = isControlPressed(.rotaryPress)
             let m1Pressed = isControlPressed(.sideUpper)
@@ -266,13 +263,27 @@ struct RealisticKeyboardCanvasView: View {
                     .interpolation(.high)
                     .frame(width: size.width, height: size.height)
 
-                // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow (strictly clipped inside the key-well cavity)
+                // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow
+                // Single-pass GPU-blurred seam glow strictly clipped inside the recessed key-well cavity.
                 if let keys = frame?.keys {
-                    Canvas(rendersAsynchronously: false) { ctx, canvasSize in
-                        drawKeySeamGlow(keys: keys, manifest: manifest, in: &ctx, size: canvasSize)
+                    let keyWell = keyWellBounds(manifest: manifest, size: size)
+                    let blurRadius = max(3.4, size.width * 0.0080)
+                    ZStack {
+                        Canvas(rendersAsynchronously: false) { ctx, canvasSize in
+                            drawKeySeamGlow(keys: keys, manifest: manifest, in: &ctx, size: canvasSize, softPass: true)
+                        }
+                        .blur(radius: blurRadius)
+
+                        Canvas(rendersAsynchronously: false) { ctx, canvasSize in
+                            drawKeySeamGlow(keys: keys, manifest: manifest, in: &ctx, size: canvasSize, softPass: false)
+                        }
                     }
                     .frame(width: size.width, height: size.height)
-                    .clipped()
+                    .mask(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: max(5, size.height * 0.018), style: .continuous)
+                            .frame(width: keyWell.width, height: keyWell.height)
+                            .offset(x: keyWell.minX, y: keyWell.minY)
+                    }
                     .blendMode(colorScheme == .dark ? .plusLighter : .screen)
                     .allowsHitTesting(false)
                 }
@@ -284,31 +295,15 @@ struct RealisticKeyboardCanvasView: View {
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
 
-                // Live 6×6 Dot-Matrix LEDs + Horizontal Fluted-Glass Diffusion (underneath glass reeds)
-                Canvas(rendersAsynchronously: false) { ctx, canvasSize in
-                    drawDotMatrixUnderGlass(pixels: frame?.pixels, manifest: manifest, in: &ctx, size: canvasSize)
-                }
-                .frame(width: size.width, height: size.height)
+                // Live 6×6 Dot-Matrix: reuses the exact same shared Metal milky white-tinted frosted
+                // fluted-glass optical refraction shader + Cycles 4-bolt overlay as standalone preview!
+                FlutedGlassDotMatrixView(
+                    pixels: frame?.pixels,
+                    embedded: true
+                )
+                .frame(width: dotGlassRect.width, height: dotGlassRect.height)
+                .position(x: dotGlassRect.midX, y: dotGlassRect.midY)
                 .allowsHitTesting(false)
-
-                // Real Cycles-rendered 24-reed Fluted Glass + 4 Black Hex Bolts Overlay
-                Image(nsImage: textures.glassOverlay)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: glassRect.width, height: glassRect.height)
-                    .position(x: glassRect.midX, y: glassRect.midY)
-                    .opacity(colorScheme == .dark ? 0.56 : 0.68)
-                    .allowsHitTesting(false)
-
-                // Additive horizontal refraction sheen through the 24 reeds so lit LEDs bloom authentically.
-                if let pixels = frame?.pixels {
-                    Canvas(rendersAsynchronously: false) { ctx, canvasSize in
-                        drawDotMatrixReedBloom(pixels: pixels, manifest: manifest, in: &ctx, size: canvasSize)
-                    }
-                    .frame(width: size.width, height: size.height)
-                    .blendMode(.plusLighter)
-                    .allowsHitTesting(false)
-                }
 
                 // Interactive Moving Hardware Control 1: Rotary Dial (smooth rotation + press)
                 Image(nsImage: textures.dial)
@@ -423,109 +418,31 @@ struct RealisticKeyboardCanvasView: View {
         return union.insetBy(dx: -innerGap, dy: -innerGap)
     }
 
-    private func drawKeySeamGlow(keys: [YogoCore.RGBColor], manifest: KeyboardLayoutManifest, in ctx: inout GraphicsContext, size: CGSize) {
+    private func drawKeySeamGlow(
+        keys: [YogoCore.RGBColor],
+        manifest: KeyboardLayoutManifest,
+        in ctx: inout GraphicsContext,
+        size: CGSize,
+        softPass: Bool
+    ) {
         let count = min(keys.count, manifest.keys.count)
-        let keyWellRect = keyWellBounds(manifest: manifest, size: size)
-        ctx.clip(to: Path(roundedRect: keyWellRect, cornerRadius: max(5, size.height * 0.018), style: .continuous))
-
         let spread = max(2.0, size.width * 0.0050)
-        let blurRadius = max(3.6, size.width * 0.0088)
-
-        var softPass = ctx
-        softPass.addFilter(.blur(radius: blurRadius))
+        let inset = softPass ? -spread : -spread * 0.45
+        let alpha: Double = softPass
+            ? (colorScheme == .dark ? 0.90 : 0.72)
+            : (colorScheme == .dark ? 0.65 : 0.45)
 
         for idx in 0..<count {
             let rgb = keys[idx]
             guard !rgb.isOff else { continue }
             let rect = manifest.keys[idx].cgRect(in: size)
-            let inflated = rect.insetBy(dx: -spread, dy: -spread)
-            let path = Path(roundedRect: inflated, cornerRadius: max(3, rect.height * 0.16), style: .continuous)
-            let color = rgb.swiftUIColor
-            softPass.fill(path, with: .color(color.opacity(colorScheme == .dark ? 0.90 : 0.72)))
-
-            // Crisp bright LED core bleeding right along the seam gap.
-            let seamPath = Path(roundedRect: rect.insetBy(dx: -spread * 0.45, dy: -spread * 0.45), cornerRadius: max(2.5, rect.height * 0.14), style: .continuous)
-            ctx.fill(seamPath, with: .color(color.opacity(colorScheme == .dark ? 0.65 : 0.45)))
-        }
-    }
-
-    private func drawDotMatrixUnderGlass(pixels: [YogoCore.RGBColor]?, manifest: KeyboardLayoutManifest, in ctx: inout GraphicsContext, size: CGSize) {
-        let glassRect = manifest.dotMatrixGlass.cgRect(in: size)
-        ctx.clip(to: Path(roundedRect: glassRect.insetBy(dx: 1, dy: 1), cornerRadius: max(4, glassRect.width * 0.08), style: .continuous))
-
-        // Subtle milky white-tinted frosted backing (matches real YOGO 75 PRO white-tinted fluted glass; unlit dots remain hidden).
-        let cavityInset = glassRect.width * 0.155
-        let cavityRect = glassRect.insetBy(dx: cavityInset, dy: cavityInset)
-        ctx.fill(
-            Path(roundedRect: cavityRect, cornerRadius: max(2, cavityRect.width * 0.06), style: .continuous),
-            with: .color(Color(white: colorScheme == .dark ? 0.34 : 0.74).opacity(colorScheme == .dark ? 0.28 : 0.22))
-        )
-
-        // Horizontal fluted-glass refraction streaks (light stretches horizontally along the 24 reeds).
-        var reedGlow = ctx
-        reedGlow.addFilter(.blur(radius: max(2.2, glassRect.width * 0.045)))
-
-        for idx in 0..<min(36, manifest.pixels.count) {
-            let r = manifest.pixels[idx].cgRect(in: size)
-            let rgb = pixels.flatMap { $0.indices.contains(idx) ? $0[idx] : nil }
-            if let rgb, !rgb.isOff {
-                let c = rgb.swiftUIColor
-                // Anisotropic horizontal streak mimicking fluted glass refraction.
-                let streak = CGRect(
-                    x: r.minX - r.width * 0.42,
-                    y: r.minY - r.height * 0.08,
-                    width: r.width * 1.84,
-                    height: r.height * 1.16
-                )
-                reedGlow.fill(Path(roundedRect: streak, cornerRadius: r.height * 0.35), with: .color(c.opacity(0.75)))
-
-                let core = Path(roundedRect: r.insetBy(dx: -r.width * 0.06, dy: -r.height * 0.04), cornerRadius: r.width * 0.25)
-                ctx.fill(core, with: .color(c.opacity(0.96)))
-                // Bright center hot-spot
-                let hotspot = Path(roundedRect: r.insetBy(dx: r.width * 0.22, dy: r.height * 0.22), cornerRadius: r.width * 0.2)
-                ctx.fill(hotspot, with: .color(Color.white.opacity(0.42)))
-            }
-        }
-    }
-
-    private func drawDotMatrixReedBloom(pixels: [YogoCore.RGBColor], manifest: KeyboardLayoutManifest, in ctx: inout GraphicsContext, size: CGSize) {
-        let glassRect = manifest.dotMatrixGlass.cgRect(in: size)
-        ctx.clip(to: Path(roundedRect: glassRect.insetBy(dx: 1, dy: 1), cornerRadius: max(4, glassRect.width * 0.08), style: .continuous))
-
-        var soft = ctx
-        soft.addFilter(.blur(radius: max(1.6, glassRect.width * 0.032)))
-
-        for idx in 0..<min(36, manifest.pixels.count) {
-            let rgb = pixels.indices.contains(idx) ? pixels[idx] : nil
-            guard let rgb, !rgb.isOff else { continue }
-            let r = manifest.pixels[idx].cgRect(in: size)
-            let c = rgb.swiftUIColor
-            // Horizontal fluted-glass refraction streak passing cleanly through the 24 reeds.
-            let streak = CGRect(
-                x: r.minX - r.width * 0.36,
-                y: r.minY + r.height * 0.12,
-                width: r.width * 1.72,
-                height: r.height * 0.76
+            let inflated = rect.insetBy(dx: inset, dy: inset)
+            let path = Path(
+                roundedRect: inflated,
+                cornerRadius: max(softPass ? 3 : 2.5, rect.height * (softPass ? 0.16 : 0.14)),
+                style: .continuous
             )
-            soft.fill(Path(roundedRect: streak, cornerRadius: r.height * 0.35), with: .color(c.opacity(0.58)))
-
-            let core = CGRect(
-                x: r.minX + r.width * 0.08,
-                y: r.minY + r.height * 0.10,
-                width: r.width * 0.84,
-                height: r.height * 0.80
-            )
-            ctx.fill(Path(roundedRect: core, cornerRadius: r.width * 0.24), with: .color(c.opacity(0.45)))
-        }
-
-        // Subtle horizontal dark reed interference bands so individual glass flutes stay crisp over bright LEDs.
-        let reedLines = 24
-        for k in 1..<reedLines {
-            let y = glassRect.minY + glassRect.height * CGFloat(k) / CGFloat(reedLines)
-            var line = Path()
-            line.move(to: CGPoint(x: glassRect.minX, y: y))
-            line.addLine(to: CGPoint(x: glassRect.maxX, y: y))
-            ctx.stroke(line, with: .color(Color.white.opacity(0.09)), lineWidth: 0.45)
+            ctx.fill(path, with: .color(rgb.swiftUIColor.opacity(alpha)))
         }
     }
 
@@ -543,11 +460,13 @@ struct RealisticKeyboardCanvasView: View {
                 let active = isControlHighlighted(control)
                 let isHov = hovered == .control(control)
                 let circle = Path(ellipseIn: target)
-                ctx.fill(circle, with: .color(active ? Color.accentColor : Color.black.opacity(isHov ? 0.65 : 0.48)))
-                ctx.stroke(circle, with: .color(Color.white.opacity(active ? 0.9 : 0.35)), lineWidth: 0.9)
+                var shadowed = ctx
+                shadowed.addFilter(.shadow(color: Color.black.opacity(0.32), radius: 3, y: 1.5))
+                shadowed.fill(circle, with: .color(active ? Color.accentColor : Color.black.opacity(isHov ? 0.72 : 0.54)))
+                ctx.stroke(circle, with: .color(Color.white.opacity(active ? 0.95 : (isHov ? 0.65 : 0.35))), lineWidth: active ? 1.4 : 1.0)
                 let glyph = Text(Image(systemName: clockwise ? "arrow.clockwise" : "arrow.counterclockwise"))
-                    .font(.system(size: max(7, target.width * 0.5), weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.95))
                 ctx.draw(glyph, at: CGPoint(x: target.midX, y: target.midY), anchor: .center)
             }
         }
@@ -575,13 +494,13 @@ struct RealisticKeyboardCanvasView: View {
 
     // MARK: - Hit-Testing & Status
 
+    /// Fixed-size comfortable left/right rotation picker buttons flanking the rotary dial.
     private func rotateTargetRect(clockwise: Bool, manifest: KeyboardLayoutManifest, size: CGSize) -> CGRect {
         let dial = manifest.dial.cgRect(in: size)
-        let glass = manifest.dotMatrixGlass.cgRect(in: size)
-        let d = max(14, dial.width * 0.44)
-        let cy = (glass.maxY + dial.minY) / 2
-        let cx = dial.midX + (clockwise ? dial.width * 0.36 : -dial.width * 0.36)
-        return CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)
+        let d: CGFloat = 22
+        let offsetX = dial.width * 0.5 + d * 0.5 + 4
+        let cx = dial.midX + (clockwise ? offsetX : -offsetX)
+        return CGRect(x: cx - d / 2, y: dial.midY - d / 2, width: d, height: d)
     }
 
     private func hitTest(_ pt: CGPoint, size: CGSize, manifest: KeyboardLayoutManifest) -> YogoBoardElement? {
@@ -654,7 +573,7 @@ struct RealisticKeyboardCanvasView: View {
         case nil:
             if let statusOverride { return statusOverride }
             return mode == .controlPicker
-                ? "点击旋钮、旋钮上方的 ↺ / ↻ 或黑白双侧键选择要配置的控件"
+                ? "点击旋钮、旋钮左右两侧的 ↺ / ↻ 或黑白双侧键选择要配置的控件"
                 : "实景键盘镜像（三层贴图合成 · 实时只读镜像，不抢 HID 锁）"
         }
     }

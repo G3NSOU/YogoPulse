@@ -543,7 +543,7 @@ struct LightingStudioView: View {
         showingRealisticDot: Bool
     ) -> some View {
         SectionCard(
-            showingRealisticDot ? "点阵屏预览" : "6×6 点阵像素画板",
+            "点阵屏预览",
             systemImage: showingRealisticDot ? "rectangle.split.3x1" : "square.grid.3x3"
         ) {
             HStack(spacing: 6) {

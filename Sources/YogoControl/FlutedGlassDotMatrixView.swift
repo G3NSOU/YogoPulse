@@ -19,6 +19,9 @@ struct FlutedGlassDotMatrixView: View {
     let pixels: [YogoCore.RGBColor]?
     var size: CGFloat = 196
     var showsHint: Bool = false
+    /// When true, renders edge-to-edge inside a full keyboard's `dotMatrixGlass` rect
+    /// (omitting outer card border/shadow and aligning the 4 Cycles hex bolts to the glass aperture).
+    var embedded: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var bezelImage: NSImage?
@@ -35,6 +38,58 @@ struct FlutedGlassDotMatrixView: View {
     )
 
     var body: some View {
+        Group {
+            if embedded {
+                embeddedBody
+            } else {
+                standaloneBody
+            }
+        }
+        .onAppear {
+            KeyboardAssetStore.shared.retain()
+            reloadAssets()
+        }
+        .onDisappear {
+            bezelImage = nil
+            KeyboardAssetStore.shared.release()
+        }
+        .onChange(of: colorScheme) { _, _ in
+            reloadAssets()
+        }
+    }
+
+    private var embeddedBody: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let relCavity = normalizedCavityInGlass
+            let glassScaleW = max(0.001, glassRect.width)
+            let glassScaleH = max(0.001, glassRect.height)
+
+            ZStack {
+                FlutedGlassMetalRepresentable(
+                    pixels: pixels,
+                    isDarkMode: colorScheme == .dark,
+                    cavityBounds: relCavity,
+                    hoverUV: SIMD3<Float>(0.5, 0.5, 0.0)
+                )
+                .frame(width: w, height: h)
+
+                if let bezelImage {
+                    Image(nsImage: bezelImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: w / glassScaleW, height: h / glassScaleH)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: max(3, w * 0.078), style: .continuous))
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var standaloneBody: some View {
         ZStack(alignment: .bottomLeading) {
             GeometryReader { proxy in
                 let side = min(proxy.size.width, proxy.size.height)
@@ -107,17 +162,6 @@ struct FlutedGlassDotMatrixView: View {
                 .padding(8)
                 .allowsHitTesting(false)
             }
-        }
-        .onAppear {
-            KeyboardAssetStore.shared.retain()
-            reloadAssets()
-        }
-        .onDisappear {
-            bezelImage = nil
-            KeyboardAssetStore.shared.release()
-        }
-        .onChange(of: colorScheme) { _, _ in
-            reloadAssets()
         }
     }
 
@@ -213,11 +257,46 @@ private struct FlutedGlassMetalRepresentable: NSViewRepresentable {
     }
 }
 
+/// Shared Metal device + command queue + compiled fluted-glass pipeline state so every
+/// `FlutedGlassDotMatrixView` (embedded on the full board or standalone in Studio/AI)
+/// shares a single compiled shader with zero duplicate compilation or extra pipeline memory.
+@MainActor
+private final class FlutedGlassMetalPipeline {
+    static let shared = FlutedGlassMetalPipeline()
+
+    let device: MTLDevice?
+    let commandQueue: MTLCommandQueue?
+    let pipelineState: MTLRenderPipelineState?
+
+    private init() {
+        let dev = MTLCreateSystemDefaultDevice()
+        self.device = dev
+        self.commandQueue = dev?.makeCommandQueue()
+        if let dev {
+            do {
+                let library = try dev.makeLibrary(source: MetalFlutedRenderer.flutedGlassMSL, options: nil)
+                if let vertexFn = library.makeFunction(name: "flutedVertex"),
+                   let fragmentFn = library.makeFunction(name: "flutedFragment") {
+                    let desc = MTLRenderPipelineDescriptor()
+                    desc.vertexFunction = vertexFn
+                    desc.fragmentFunction = fragmentFn
+                    desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+                    self.pipelineState = try dev.makeRenderPipelineState(descriptor: desc)
+                } else {
+                    self.pipelineState = nil
+                }
+            } catch {
+                self.pipelineState = nil
+            }
+        } else {
+            self.pipelineState = nil
+        }
+    }
+}
+
 @MainActor
 private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
-    let device: MTLDevice?
-    private var commandQueue: MTLCommandQueue?
-    private var pipelineState: MTLRenderPipelineState?
+    var device: MTLDevice? { FlutedGlassMetalPipeline.shared.device }
 
     private var lastPixelHash: Int = 0
     private var lastDarkMode: Bool?
@@ -228,37 +307,15 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
     private var uniforms = FlutedGlassUniforms(
         cavityRect: SIMD4<Float>(0.159, 0.159, 0.841, 0.841),
         hoverState: SIMD4<Float>(0.5, 0.5, 0.0, 1.0),
-        glassParams: SIMD4<Float>(24.0, 0.0175, 2.0, 0.0)
+        glassParams: SIMD4<Float>(24.0, 0.0125, 2.0, 0.0)
     )
 
     override init() {
-        self.device = MTLCreateSystemDefaultDevice()
         super.init()
-        setupPipeline()
-    }
-
-    private func setupPipeline() {
-        guard let device else { return }
-        commandQueue = device.makeCommandQueue()
-        do {
-            let library = try device.makeLibrary(source: Self.flutedGlassMSL, options: nil)
-            guard let vertexFn = library.makeFunction(name: "flutedVertex"),
-                  let fragmentFn = library.makeFunction(name: "flutedFragment") else {
-                return
-            }
-            let desc = MTLRenderPipelineDescriptor()
-            desc.vertexFunction = vertexFn
-            desc.fragmentFunction = fragmentFn
-            desc.colorAttachments[0].pixelFormat = .bgra8Unorm
-            pipelineState = try device.makeRenderPipelineState(descriptor: desc)
-        } catch {
-            pipelineState = nil
-        }
     }
 
     func teardown() {
-        pipelineState = nil
-        commandQueue = nil
+        // Pipeline & queue are shared across instances in FlutedGlassMetalPipeline.shared.
     }
 
     @discardableResult
@@ -320,8 +377,9 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
-        guard let pipelineState,
-              let commandQueue,
+        let shared = FlutedGlassMetalPipeline.shared
+        guard let pipelineState = shared.pipelineState,
+              let commandQueue = shared.commandQueue,
               let drawable = view.currentDrawable,
               let passDescriptor = view.currentRenderPassDescriptor,
               let cmdBuffer = commandQueue.makeCommandBuffer(),
@@ -346,7 +404,7 @@ private final class MetalFlutedRenderer: NSObject, MTKViewDelegate {
 
     // MARK: - Inline Metal Shading Language (Zero External metallib Dependency)
 
-    private static let flutedGlassMSL = """
+    static let flutedGlassMSL = """
     #include <metal_stdlib>
     using namespace metal;
 
