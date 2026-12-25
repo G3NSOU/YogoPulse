@@ -40,6 +40,7 @@ struct AIAndWidgetsView: View {
 
     @State private var showCustomAnimationBindings = false
     @State private var showSimulationDrawer = false
+    @State private var showCodexTrustGuide = false
 
     private static let matrixStageSize: CGFloat = 176
 
@@ -50,10 +51,22 @@ struct AIAndWidgetsView: View {
 
             AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
                 knobAIRoutingCard
-                dualHooksCard
+                hooksManagementCard
             }
 
             offlineDemoDrawer
+        }
+        .onAppear {
+            if case .pendingTrust = coordinator.hookStatus.codex.state {
+                showCodexTrustGuide = true
+            }
+        }
+        .onChange(of: coordinator.hookStatus.codex.state) { _, newState in
+            if case .pendingTrust = newState {
+                showCodexTrustGuide = true
+            } else if newState == .enabled {
+                showCodexTrustGuide = false
+            }
         }
         .onChange(of: coordinator.inputMethodSnapshot.state) { _, _ in
             previewInputMethodState = nil
@@ -829,8 +842,15 @@ struct AIAndWidgetsView: View {
         .liquidGlassTile(isActive: false, cornerRadius: 10)
     }
 
-    private var dualHooksCard: some View {
-        SectionCard("双源 Hook 安全管理", systemImage: "checkmark.shield") {
+    private struct HookTileExtraAction {
+        let title: String
+        let systemImage: String
+        let isExpanded: Bool
+        let action: () -> Void
+    }
+
+    private var hooksManagementCard: some View {
+        SectionCard("Hooks管理", systemImage: "checkmark.shield") {
             Button("刷新状态") { coordinator.refreshHookStatus() }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -867,16 +887,32 @@ struct AIAndWidgetsView: View {
                     healthy: true,
                     shieldText: "已保护 \(coordinator.hookStatus.codex.existingEntryCount) 个非 Yogo 条目",
                     noticeText: {
-                        if case .pendingTrust = coordinator.hookStatus.codex.state {
-                            return "新版 Codex 需人工审阅 Hook：在终端运行 codex 并输入 /hooks 放行后点「刷新状态」；放行前已自动通过会话日志兜底监听"
+                        if case .pendingTrust = coordinator.hookStatus.codex.state, !showCodexTrustGuide {
+                            return "需在终端运行 codex 输入 /hooks 放行"
                         }
                         return nil
                     }(),
                     primaryActionTitle: "启用",
                     primaryAction: { Task { await coordinator.enableCodexHook() } },
                     disableAction: nil,
-                    uninstallAction: { Task { await coordinator.uninstallCodexHook() } }
-                )
+                    uninstallAction: { Task { await coordinator.uninstallCodexHook() } },
+                    extraAction: HookTileExtraAction(
+                        title: "信任指引",
+                        systemImage: "terminal",
+                        isExpanded: showCodexTrustGuide,
+                        action: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showCodexTrustGuide.toggle()
+                            }
+                        }
+                    )
+                ) {
+                    if showCodexTrustGuide {
+                        Divider().opacity(0.32)
+                            .padding(.vertical, 2)
+                        CodexHookTrustGuideView(state: coordinator.hookStatus.codex.state)
+                    }
+                }
             }
         }
     }
@@ -893,7 +929,43 @@ struct AIAndWidgetsView: View {
         primaryActionTitle: String,
         primaryAction: @escaping () -> Void,
         disableAction: (() -> Void)?,
-        uninstallAction: @escaping () -> Void
+        uninstallAction: @escaping () -> Void,
+        extraAction: HookTileExtraAction? = nil
+    ) -> some View {
+        hookTile(
+            title: title,
+            path: path,
+            status: status,
+            chipColor: chipColor,
+            chipFilled: chipFilled,
+            healthy: healthy,
+            shieldText: shieldText,
+            noticeText: noticeText,
+            primaryActionTitle: primaryActionTitle,
+            primaryAction: primaryAction,
+            disableAction: disableAction,
+            uninstallAction: uninstallAction,
+            extraAction: extraAction
+        ) {
+            EmptyView()
+        }
+    }
+
+    private func hookTile<Footer: View>(
+        title: String,
+        path: String,
+        status: String,
+        chipColor: Color? = nil,
+        chipFilled: Bool? = nil,
+        healthy: Bool,
+        shieldText: String,
+        noticeText: String? = nil,
+        primaryActionTitle: String,
+        primaryAction: @escaping () -> Void,
+        disableAction: (() -> Void)?,
+        uninstallAction: @escaping () -> Void,
+        extraAction: HookTileExtraAction? = nil,
+        @ViewBuilder footer: () -> Footer
     ) -> some View {
         let resolvedColor = chipColor ?? (status.contains("已启用") ? .green : .secondary)
         let resolvedFilled = chipFilled ?? status.contains("已启用")
@@ -938,7 +1010,21 @@ struct AIAndWidgetsView: View {
                 Button("卸载", role: .destructive, action: uninstallAction)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                if let extraAction {
+                    Button(action: extraAction.action) {
+                        HStack(spacing: 4) {
+                            Image(systemName: extraAction.systemImage)
+                            Text(extraAction.title)
+                            Image(systemName: extraAction.isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
+
+            footer()
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .topLeading)
