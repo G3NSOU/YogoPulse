@@ -2,14 +2,14 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、AI Agent 桌面信号灯与灯效工作室。**
 
-![Version](https://img.shields.io/badge/Release-v1.2.0-0A84FF)
+![Version](https://img.shields.io/badge/Release-v1.2.1-0A84FF)
 ![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Hardware](https://img.shields.io/badge/Hardware-ATK%20YOGO%2075%20PRO%20(FW%201.26)-7A5AF8)
 
-> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.2.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.1.0` / `v1.0.0`）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
+> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.2.1-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.2.0` / `v1.1.0` / `v1.0.0`）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
@@ -21,6 +21,25 @@
   <img src="docs/screenshots/01-welcome.png" alt="YogoPulse 首次使用欢迎页" width="59%" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse 菜单栏液态玻璃控制中心" width="31%" />
+</p>
+
+---
+
+## v1.2.1 核心更新
+
+- **「系统指令」拓展至 4 大分组 13 项原生指令 + 自定义路径动作**：保留原有 `Mac 休眠` 与 `打开 App 应用中心` 100% 向后兼容，新增：
+  - **桌面与窗口**：`调度中心`、`当前应用所有窗口`、`显示桌面`（原生调用 `Mission Control.app`，免额外快捷键权限）、`打开 App 应用中心`。
+  - **效率与工具**：`截图与录屏工具栏`（`Screenshot.app`）、`静音 / 取消静音`（原生 CoreAudio 切换默认输出设备）、`打开系统设置`。
+  - **文件夹与路径**：`下载 / 桌面 / 文稿` 常用目录，以及全新 `KeyboardAction.openPath(path:)`（支持 `~` 路径缩写与原生 `NSOpenPanel` 选择任意文件夹/文件）。
+  - **电源与锁屏**：`立即息屏`、`锁定屏幕`（已授权辅助功能发送 `⌃⌘Q`，否则安全回退立即息屏）、`Mac 休眠`。
+- **「系统指令」改回分组原生下拉框 & 快捷键菜单体验精修**：将「系统指令」由胶囊滑块改回带 `Section` 分组的原生 `Picker` 下拉框（选中「打开指定文件夹 / 文件…」后展开常用目录快捷按钮与路径选择器）；搭配原生按键采集框 `ShortcutRecorderField` 与 5 大类常用快捷键二级菜单预设（macOS 系统 / 办公与通用 / Photoshop / Final Cut Pro / 开发与效率），Debug & Release 测试 **`174/174` 全绿零警告**。
+
+<p align="center">
+  <img src="docs/screenshots/13-v121-system-command-dropdown.png" alt="YogoPulse v1.2.1 系统指令 4 大分组下拉菜单" width="48%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/14-v121-shortcut-presets-submenu.png" alt="YogoPulse v1.2.1 快捷键采集框与 Final Cut Pro 二级预设菜单" width="48%" />
+  <br />
+  <sub>左：「系统指令」改回分组原生下拉框（13 项原生指令 + 打开指定文件夹/文件） · 右：按键采集框与 5 大类常用快捷键分级二级菜单（展开 Final Cut Pro 示例）</sub>
 </p>
 
 ---
@@ -67,6 +86,7 @@
 
 ## 目录
 
+- [v1.2.1 核心更新](#v121-核心更新)
 - [v1.2.0 核心更新](#v120-核心更新)
 - [v1.1.0 核心更新](#v110-核心更新)
 - [项目定位与硬件边界](#项目定位与硬件边界)
