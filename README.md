@@ -2,14 +2,14 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、AI Agent 桌面信号灯与灯效工作室。**
 
-![Version](https://img.shields.io/badge/Release-v1.1.0-0A84FF)
+![Version](https://img.shields.io/badge/Release-v1.2.0-0A84FF)
 ![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Hardware](https://img.shields.io/badge/Hardware-ATK%20YOGO%2075%20PRO%20(FW%201.26)-7A5AF8)
 
-> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.1.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.0.0`）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
+> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.2.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.1.0` / `v1.0.0`）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
@@ -21,6 +21,36 @@
   <img src="docs/screenshots/01-welcome.png" alt="YogoPulse 首次使用欢迎页" width="59%" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse 菜单栏液态玻璃控制中心" width="31%" />
+</p>
+
+---
+
+## v1.2.0 核心更新
+
+- **零断流 `0x30` 电量读取与 15 分钟低频节能采集**：针对固件 `1.26` 新增 `HIDRequest.responseBody(from:minimumPayloadCount:)` 专门解析 `0x30 power_info`；活跃灯效推流期直接复用已打开 `HIDSession` 串行读电量（不断流、零闪灯、不抢锁），空闲态经 `DeviceOperationLock` 短连释放，遇忙/休眠/待恢复自动跳过不重试。按 **上线/切通道/唤醒延迟 1.5s → 后台每 15 分钟（900s）→ 打开控制中心仅无缓存补采 → 手动刷新 2s 防抖** 运行。
+- **等宽菜单栏低电量红底图标 & 无底板光学居中刷新按钮**：顶部菜单栏维持 `NSStatusItem.squareLength`（不显示数字、不增加宽度），未充电且电量 ≤ 15% 时在圆角矩形底部内缘绘制醒目的红色见底指示条（外观缓存，零 KVO）。控制中心头部与概览顶部新增电量状态与去底板的纯 `arrow.clockwise` 手动刷新按钮，并按回环圆心垂直光学居中（10pt `y: -1.0` / 11pt `y: -1.1`）。
+- **58 字段板载硬件只读状态 & 中文模式名**：「设置与诊断」新增「板载硬件状态（只读）」卡片，展示档位、电量、背光/点阵开关与中文模式名、亮度/速度、全键无冲 (NKRO)、低延迟扫描、系统模式、锁 Win / WASD 互换与无线休眠时长；「概览 → 设备与固件」同步中文化。
+- **侧键与旋钮图文引导 & 实机已验证的一键板载配置**：首次使用引导升级为 **7 步**（第 6 步新增 M1/M2 与旋钮 → `Num 0/1/4/5/6` 图文指引），「按键与场景」同步内置可折叠指引卡片；支持二次确认的一键配置与一键还原原厂（先停灯恢复 → 备份 384B 普通层至 `backups/` → 分片写 `0x1B` → `0x1A` 回读校验 → 异常自动回滚 → 同步主机绑定），已实测通过并撤掉「实验性 / 候选」标注。
+- **动作编辑重排、系统指令、按键采集框与分类快捷键预设**：
+  - 移除常驻快捷预设行，动作类型排序调整为 **`打开应用 → 系统指令 → 快捷键 → 切换场景 → 点阵亮度`**；新增 `Mac 休眠`（`pmset sleepnow`）与 `打开 App 应用中心`（优先 macOS 26 `Apps.app`，兼容回退 macOS 15 `Launchpad.app`）。
+  - 用原生 **按键采集框（`ShortcutRecorderField`）** 替代原下拉框，点击即可录入任意单键（如 `[` `]` `←` `→` `Space` `Esc`）或组合键并防误触发（底层 `MacKeyCodeCatalog` 提供双向 `virtualKeyCode ↔ HID Usage` 映射，预留 `v1.4` 板载改键复用）。
+  - 新增 5 大类 **`ShortcutPresetCatalog` 常用快捷键预设**：**macOS 系统**、**办公与通用**、**Photoshop**（画笔大小/硬度、画布旋转/抓手/缩放、新建图层、自由变换）、**Final Cut Pro**（播放/暂停、指针 ±1/±10 帧、时间轴缩放/适合窗口、剪切、刀片/选择/标记）与 **开发与效率**。
+- **只读 CLI 探针与跨机 Hook 路径解析**：`yogopulse-cli` 新增 `battery [wired|wireless]` 与 `onboard-dump [wired|wireless] [--out <file.json>]`（单会话容错导出全块只读数据与槽 `46/47/112–114` 巡检），优化 `HookConfigManager` 优先解析当前 `Bundle.main` 内 `yogopulse-cli` 路径。Debug & Release 测试 **`173/173` 全绿零警告**。
+
+<p align="center">
+  <img src="docs/screenshots/09-v120-menubar-battery.png" alt="YogoPulse v1.2.0 菜单栏控制中心电量与光学居中刷新按钮" width="32%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/12-v120-onboarding-sidekey-guide.png" alt="YogoPulse v1.2.0 首次使用引导第 6 步：侧键与旋钮映射图文指引" width="60%" />
+  <br />
+  <sub>左：332pt 液态玻璃控制中心新增电量胶囊与无底板光学居中刷新按钮 · 右：7 步引导新增侧边双键与旋钮（Num 0/1/4/5/6）图文指引及一键配置/还原</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/10-v120-controls-shortcut-recorder.png" alt="YogoPulse v1.2.0 按键与场景：动作类型重排、按键采集框与分类快捷键预设" width="49%" />
+  &nbsp;
+  <img src="docs/screenshots/11-v120-settings-onboard-readonly.png" alt="YogoPulse v1.2.0 设置与诊断：板载硬件状态只读卡片与实时电量采集" width="49%" />
+  <br />
+  <sub>左：按键动作编辑重排、原生按键采集框与 5 大类常用快捷键预设菜单 · 右：设置页「板载硬件状态（只读）」卡片、实时充电电量与结构化低频采集日志</sub>
 </p>
 
 ---
@@ -37,6 +67,7 @@
 
 ## 目录
 
+- [v1.2.0 核心更新](#v120-核心更新)
 - [v1.1.0 核心更新](#v110-核心更新)
 - [项目定位与硬件边界](#项目定位与硬件边界)
 - [完整功能矩阵](#完整功能矩阵)
