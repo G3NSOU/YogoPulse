@@ -101,6 +101,29 @@ public struct HookConfigManager: Sendable {
     public let backupDirectoryURL: URL
     public let yogoctlPath: String
 
+    public static func resolveDefaultYogoctlPath(
+        bundleURL: URL = Bundle.main.bundleURL,
+        executableURL: URL? = Bundle.main.executableURL,
+        fileManager: FileManager = .default
+    ) -> String {
+        let bundledCandidate = bundleURL
+            .appendingPathComponent("Contents/MacOS/yogopulse-cli")
+            .path
+        if fileManager.isExecutableFile(atPath: bundledCandidate) {
+            return bundledCandidate
+        }
+        if let executableURL {
+            let siblingCandidate = executableURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("yogopulse-cli")
+                .path
+            if fileManager.isExecutableFile(atPath: siblingCandidate) {
+                return siblingCandidate
+            }
+        }
+        return defaultYogoctlPath
+    }
+
     public init(
         agyHooksURL: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".gemini/config/hooks.json"),
@@ -108,7 +131,7 @@ public struct HookConfigManager: Sendable {
             .appendingPathComponent(".codex/hooks.json"),
         backupDirectoryURL: URL = HookEventIngestion.defaultSupportDirectoryURL()
             .appendingPathComponent("backups", isDirectory: true),
-        yogoctlPath: String = HookConfigManager.defaultYogoctlPath
+        yogoctlPath: String = HookConfigManager.resolveDefaultYogoctlPath()
     ) {
         self.agyHooksURL = agyHooksURL
         self.codexHooksURL = codexHooksURL

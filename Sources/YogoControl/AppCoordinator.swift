@@ -86,6 +86,13 @@ public final class AppCoordinator {
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
     public private(set) var deviceSnapshot: YogoDeviceSnapshot?
+    public private(set) var batteryStatus: YogoBatteryStatus?
+    public private(set) var isRefreshingBattery = false
+    public private(set) var isBatteryRefreshCoolingDown = false
+    public private(set) var isOnboardKeymapBusy = false
+    public private(set) var hasOnboardBackup = false
+    public private(set) var lastOnboardBackupPath: String?
+    public private(set) var onboardKeymapStatusMessage: String?
     public private(set) var isBusy = false
     public private(set) var statusMessage: String?
     public private(set) var recentLogs: [YogoLogEntry] = []
@@ -134,13 +141,20 @@ public final class AppCoordinator {
     private var statusObservationTask: Task<Void, Never>?
     private var aiSnapshotObservationTask: Task<Void, Never>?
     private var inputMethodObservationTask: Task<Void, Never>?
+    private var batteryPollTask: Task<Void, Never>?
+    private var batteryCooldownTask: Task<Void, Never>?
     private var workspaceObserver: (any NSObjectProtocol)?
+    private var wakeObserver: (any NSObjectProtocol)?
     private var activeSceneAmbientAnimationID: UUID?
     private var activeSceneAmbientTransport: YogoTransport?
     private var triggerHighlightClearTask: Task<Void, Never>?
     private var autoFallbackTask: Task<Void, Never>?
     private var autoFellBackToWireless = false
     private var lastNonZeroDotMatrixBrightness: Double = 1.0
+
+    private static let batteryPollInterval: Duration = .seconds(BatteryPollingPolicy.pollIntervalSeconds)
+    private static let batteryAttachDelay: Duration = .seconds(BatteryPollingPolicy.attachDelaySeconds)
+    private static let batteryManualDebounce: Duration = .seconds(BatteryPollingPolicy.manualDebounceSeconds)
 
     public init(
         supportDirectoryURL: URL? = nil,
@@ -276,6 +290,8 @@ public final class AppCoordinator {
 
         updateActiveSceneName()
         observeWorkspaceActivation()
+        observeSystemWake()
+        refreshOnboardBackupPresence()
 
         selectedTransport = configuration.preferences.preferredTransport
         disturbancePolicy = configuration.preferences.disturbancePolicy
@@ -388,8 +404,14 @@ public final class AppCoordinator {
         configuration.preferences.preferredTransport = transport
         selectedTransport = transport
         persistConfiguration(context: "保存目标接口偏好")
+        batteryStatus = nil
         await lightingEngine.setSelectedTransport(transport)
         await syncActiveSceneAmbientLayer(force: true)
+        if availableTransports.contains(transport) {
+            scheduleBatteryPolling(initialDelay: Self.batteryAttachDelay)
+        } else {
+            cancelBatteryPolling(clearCache: true)
+        }
         await diagnosticsLog.log("切换目标接口为：\(transport.label)", category: .config, level: .info)
         await refreshLogs()
     }
@@ -578,7 +600,18 @@ public final class AppCoordinator {
         let target = selectedTransport
         do {
             let snapshot = try await lightingEngine.readReadOnlySnapshot(transport: target)
-            deviceSnapshot = snapshot
+            if let battery = (try? await lightingEngine.readBattery(transport: target)) ?? snapshot.battery {
+                batteryStatus = battery
+                deviceSnapshot = YogoDeviceSnapshot(
+                    transport: snapshot.transport,
+                    info: snapshot.info,
+                    configuration: snapshot.configuration,
+                    battery: battery,
+                    onboardSettings: snapshot.onboardSettings
+                )
+            } else {
+                deviceSnapshot = snapshot
+            }
             statusMessage = "只读读取成功：固件 \(snapshot.info.firmwareVersion)，协议 \(snapshot.info.protocolVersion)。"
             await diagnosticsLog.log(
                 "只读读取设备信息成功（\(target.label)，固件 \(snapshot.info.firmwareVersion)）",
@@ -594,6 +627,226 @@ public final class AppCoordinator {
             )
         }
         await refreshLogs()
+    }
+
+    // MARK: - v1.2.0 Battery Polling & Manual Refresh
+
+    public func backfillBatteryIfNeeded() async {
+        guard BatteryPollingPolicy.shouldBackfillOnPopoverOpen(
+            cachedBattery: batteryStatus,
+            isOnline: availableTransports.contains(selectedTransport),
+            isRefreshing: isRefreshingBattery
+        ) else {
+            return
+        }
+        await sampleBattery(reason: "打开控制中心补采", logSuccess: false)
+    }
+
+    public func refreshBatteryManually() async {
+        guard availableTransports.contains(selectedTransport),
+              !isRefreshingBattery,
+              !isBatteryRefreshCoolingDown else {
+            return
+        }
+        isBatteryRefreshCoolingDown = true
+        batteryCooldownTask?.cancel()
+        batteryCooldownTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.batteryManualDebounce)
+            guard let self, !Task.isCancelled else { return }
+            self.isBatteryRefreshCoolingDown = false
+        }
+        await sampleBattery(reason: "手动刷新", logSuccess: true)
+    }
+
+    public func applyExperimentalSideAndKnobMapping() async {
+        guard !isOnboardKeymapBusy, !isBusy else { return }
+        let target = selectedTransport
+        guard availableTransports.contains(target) else {
+            onboardKeymapStatusMessage = "未检测到在线的 \(target.label)，请先连接键盘。"
+            statusMessage = onboardKeymapStatusMessage
+            return
+        }
+
+        isOnboardKeymapBusy = true
+        defer { isOnboardKeymapBusy = false }
+
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        do {
+            let result = try await lightingEngine.performOnboardKeymapTransaction(transport: target) {
+                try YogoDeviceReader.writeOnboardNormalLayerSlots(
+                    transport: target,
+                    patches: OnboardNormalLayerCodec.yogoPulseRecommendedPatches,
+                    backupDirectory: backupDir,
+                    reason: "yogopulse-experimental-side-knob-remap"
+                )
+            }
+
+            hasOnboardBackup = true
+            lastOnboardBackupPath = result.latestBackupURL.path
+
+            let recommended = OnboardNormalLayerCodec.yogoPulseHostTriggers
+            let replacedControls = Set(recommended.map(\.control))
+            let replacedTriggers = Set(recommended.map(\.trigger))
+            var updated = configuration
+            updated.triggers.removeAll { replacedControls.contains($0.control) || replacedTriggers.contains($0.trigger) }
+            updated.triggers.append(contentsOf: recommended)
+            let validated = try YogoConfiguration(
+                preferences: updated.preferences,
+                triggers: updated.triggers,
+                animations: updated.animations,
+                scenes: updated.scenes,
+                defaultSceneID: updated.defaultSceneID
+            )
+            configuration = validated
+            persistConfiguration(context: "同步侧键与旋钮触发键绑定")
+            await inputPipeline?.updateConfiguration(validated)
+            syncTriggerKeySuppression()
+
+            let msg = "已写入侧键与旋钮映射（Num 0/1/4/5/6）并完成回读校验；原 384B 普通层已备份至 \(result.backupURL.lastPathComponent)。"
+            onboardKeymapStatusMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .hid, level: .info)
+        } catch {
+            let msg = "一键配置侧键与旋钮失败：\(error.localizedDescription)"
+            onboardKeymapStatusMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func restoreFactorySideAndKnobMapping() async {
+        guard !isOnboardKeymapBusy, !isBusy else { return }
+        let target = selectedTransport
+        guard availableTransports.contains(target) else {
+            onboardKeymapStatusMessage = "未检测到在线的 \(target.label)，请先连接键盘。"
+            statusMessage = onboardKeymapStatusMessage
+            return
+        }
+
+        isOnboardKeymapBusy = true
+        defer { isOnboardKeymapBusy = false }
+
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        do {
+            let loadedBackup = try? OnboardNormalLayerCodec.loadLatestBackup(from: backupDir)
+            if let loadedBackup {
+                try await lightingEngine.performOnboardKeymapTransaction(transport: target) {
+                    try YogoDeviceReader.restoreOnboardNormalLayer(
+                        transport: target,
+                        originalBytes: loadedBackup.backup.originalBytes
+                    )
+                }
+                let msg = "已从备份（\(loadedBackup.url.lastPathComponent)）完整还原 384B 普通层键位并通过回读校验。"
+                onboardKeymapStatusMessage = msg
+                statusMessage = msg
+                await diagnosticsLog.log(msg, category: .hid, level: .info)
+            } else {
+                let result = try await lightingEngine.performOnboardKeymapTransaction(transport: target) {
+                    try YogoDeviceReader.writeOnboardNormalLayerSlots(
+                        transport: target,
+                        patches: OnboardNormalLayerCodec.factoryDefaultPatches,
+                        backupDirectory: backupDir,
+                        reason: "yogopulse-factory-slot-restore"
+                    )
+                }
+                hasOnboardBackup = true
+                lastOnboardBackupPath = result.latestBackupURL.path
+                let msg = "未发现历史备份，已将 5 个目标槽位恢复为原厂默认值并通过回读校验。"
+                onboardKeymapStatusMessage = msg
+                statusMessage = msg
+                await diagnosticsLog.log(msg, category: .hid, level: .info)
+            }
+        } catch {
+            let msg = "还原原厂侧键与旋钮失败：\(error.localizedDescription)"
+            onboardKeymapStatusMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    private func sampleBattery(reason: String, logSuccess: Bool) async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isRefreshingBattery, !isPreparedForTermination else { return }
+        isRefreshingBattery = true
+        defer { isRefreshingBattery = false }
+
+        do {
+            if let result = try await lightingEngine.readBattery(transport: target) {
+                guard selectedTransport == target, availableTransports.contains(target) else { return }
+                batteryStatus = result
+                if logSuccess {
+                    statusMessage = "键盘电量：\(result.detailText)（\(target.label)）"
+                }
+                await diagnosticsLog.log(
+                    "电量采集（\(reason) · \(target.label)）：\(result.detailText) [raw=\(result.rawLevel), state=\(result.rawChargeState)]",
+                    category: .hid,
+                    level: .info
+                )
+            }
+        } catch {
+            if logSuccess {
+                statusMessage = "读取电量失败：\(error.localizedDescription)"
+            }
+            await diagnosticsLog.log(
+                "电量采集失败（\(reason) · \(target.label)）：\(error.localizedDescription)",
+                category: .hid,
+                level: .notice
+            )
+        }
+        if logSuccess {
+            await refreshLogs()
+        }
+    }
+
+    private func scheduleBatteryPolling(initialDelay: Duration) {
+        batteryPollTask?.cancel()
+        batteryPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: initialDelay)
+            while !Task.isCancelled && !self.isPreparedForTermination {
+                if self.availableTransports.contains(self.selectedTransport) {
+                    await self.sampleBattery(reason: "定时低频采集", logSuccess: false)
+                }
+                try? await Task.sleep(for: Self.batteryPollInterval)
+            }
+        }
+    }
+
+    private func cancelBatteryPolling(clearCache: Bool) {
+        batteryPollTask?.cancel()
+        batteryPollTask = nil
+        if clearCache {
+            batteryStatus = nil
+        }
+    }
+
+    private func observeSystemWake() {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isPreparedForTermination else { return }
+                if self.availableTransports.contains(self.selectedTransport) {
+                    self.scheduleBatteryPolling(initialDelay: Self.batteryAttachDelay)
+                }
+            }
+        }
+    }
+
+    private func refreshOnboardBackupPresence() {
+        let latestURL = supportDirectoryURL
+            .appendingPathComponent("backups", isDirectory: true)
+            .appendingPathComponent(OnboardNormalLayerCodec.latestBackupFileName)
+        let exists = FileManager.default.fileExists(atPath: latestURL.path)
+        hasOnboardBackup = exists
+        lastOnboardBackupPath = exists ? latestURL.path : nil
     }
 
     public func recoverOrRestore() async {
@@ -971,6 +1224,8 @@ public final class AppCoordinator {
         case .adjustDotMatrixBrightness(let delta):
             let percent = Int((delta * 100.0).rounded())
             return percent >= 0 ? "点阵亮度 +\(percent)%" : "点阵亮度 \(percent)%"
+        case .systemCommand(let command):
+            return command.label
         }
     }
 
@@ -1364,9 +1619,16 @@ public final class AppCoordinator {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             workspaceObserver = nil
         }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
 
         triggerHighlightClearTask?.cancel()
         triggerHighlightClearTask = nil
+        cancelBatteryPolling(clearCache: false)
+        batteryCooldownTask?.cancel()
+        batteryCooldownTask = nil
         statusObservationTask?.cancel()
         autoFallbackTask?.cancel()
         autoFallbackTask = nil
@@ -1932,6 +2194,7 @@ public final class AppCoordinator {
         let previousTransports = availableTransports
         let hadTransports = !previousTransports.isEmpty
 
+        let wasSelectedOnline = previousTransports.contains(selectedTransport)
         engineStatus = status
         availableTransports = status.availableTransports
         if status.availableTransports.isEmpty {
@@ -1941,6 +2204,13 @@ public final class AppCoordinator {
         }
         selectedTransport = status.selectedTransport
         disturbancePolicy = status.policy
+
+        let isSelectedOnline = status.availableTransports.contains(status.selectedTransport)
+        if !isSelectedOnline {
+            cancelBatteryPolling(clearCache: true)
+        } else if !wasSelectedOnline || batteryPollTask == nil {
+            scheduleBatteryPolling(initialDelay: Self.batteryAttachDelay)
+        }
 
         if hadTransports != !availableTransports.isEmpty {
             syncTriggerKeySuppression()

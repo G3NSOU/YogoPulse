@@ -123,6 +123,10 @@ struct MenuBarControlCenterView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
+
+                    if isSelectedTransportOnline {
+                        batteryBadgeAndRefresh
+                    }
                 }
             }
 
@@ -582,6 +586,50 @@ struct MenuBarControlCenterView: View {
         }
     }
 
+    private var batteryBadgeAndRefresh: some View {
+        let battery = coordinator.batteryStatus
+        let tint = BatteryPresentation.tintColor(for: battery)
+        let isLow = battery?.isLowBattery ?? false
+        let isCharging = battery?.isCharging ?? false
+        return HStack(spacing: 4) {
+            HStack(spacing: 3) {
+                Image(systemName: BatteryPresentation.symbolName(for: battery))
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(battery?.displayText ?? "--%")
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+            }
+            .foregroundStyle(isLow ? Color.white : tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule()
+                    .fill(
+                        isLow
+                            ? Color.red.opacity(0.9)
+                            : (isCharging ? Color.green.opacity(0.16) : Color.primary.opacity(0.07))
+                    )
+            )
+            .help(battery.map { "键盘电量：\($0.detailText)" } ?? "等待读取键盘电量")
+
+            Button {
+                Task { await coordinator.refreshBatteryManually() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(
+                        (coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
+                            ? Color.secondary.opacity(0.45)
+                            : Color.secondary
+                    )
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color.primary.opacity(0.06)))
+            }
+            .buttonStyle(.plain)
+            .disabled(coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown || !isSelectedTransportOnline)
+            .help("手动刷新电量")
+        }
+    }
+
     private func openConsole(section: ConsoleSection) {
         onDismiss()
         onOpenConsole(section)
@@ -611,7 +659,7 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var iconPollTask: Task<Void, Never>?
-    private var lastIconState: MenuBarIconState?
+    private var lastIconKey: MenuBarIconCacheKey?
 
     static let outerCornerRadius: CGFloat = 26
 
@@ -645,6 +693,9 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         installDismissMonitors()
+        Task { @MainActor [weak self] in
+            await self?.coordinator.backfillBatteryIfNeeded()
+        }
         // Re-measure once after SwiftUI layout settles in case dynamic strips changed height.
         DispatchQueue.main.async { [weak self, weak panel] in
             guard let self, let panel, panel.isVisible else { return }
@@ -715,9 +766,11 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     private func refreshStatusIcon(force: Bool) {
         guard let button = statusItem.button else { return }
         let state = currentIconState
-        guard force || state != lastIconState else { return }
-        lastIconState = state
-        button.image = MenuBarTemplateIconRenderer.image(for: state)
+        let isLowBattery = coordinator.batteryStatus?.isLowBattery ?? false
+        let key = MenuBarIconCacheKey(state: state, isLowBattery: isLowBattery && state != .error)
+        guard force || key != lastIconKey else { return }
+        lastIconKey = key
+        button.image = MenuBarTemplateIconRenderer.image(for: state, isLowBattery: isLowBattery)
     }
 
     // MARK: - Native macOS 26 Liquid Glass Panel

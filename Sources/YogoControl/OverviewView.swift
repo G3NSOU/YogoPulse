@@ -72,6 +72,39 @@ struct OverviewView: View {
                     color: (coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly) ? .orange : .secondary,
                     filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
                 )
+
+                if coordinator.availableTransports.contains(coordinator.selectedTransport) {
+                    let battery = coordinator.batteryStatus
+                    HStack(spacing: 5) {
+                        StatusChip(
+                            text: battery?.detailText ?? "电量待读取",
+                            systemImage: BatteryPresentation.symbolName(for: battery),
+                            color: battery.map { $0.isCharging ? .green : ($0.isLowBattery ? .red : .secondary) } ?? .secondary,
+                            filled: battery.map { $0.isCharging || $0.isLowBattery } ?? false
+                        )
+
+                        Button {
+                            Task { await coordinator.refreshBatteryManually() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(
+                                    (coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
+                                        ? Color.secondary.opacity(0.45)
+                                        : Color.secondary
+                                )
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    Circle()
+                                        .fill(Color.primary.opacity(0.06))
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
+                        .help("手动刷新电量")
+                    }
+                }
             }
         }
     }
@@ -248,10 +281,26 @@ struct OverviewView: View {
                     value: online ? "\(coordinator.selectedTransport.label) · 在线" : "未连接",
                     valueColor: online ? .green : .secondary
                 )
+                InfoRow(
+                    label: "键盘电量",
+                    value: online ? (coordinator.batteryStatus?.detailText ?? "待读取") : "-",
+                    valueColor: {
+                        guard let battery = coordinator.batteryStatus else { return .secondary }
+                        if battery.isCharging { return .green }
+                        if battery.isLowBattery { return .red }
+                        return .primary
+                    }()
+                )
                 if let snapshot = coordinator.deviceSnapshot {
                     InfoRow(label: "固件版本", value: "v\(snapshot.info.firmwareVersion)（协议 \(snapshot.info.protocolVersion)）", monospaced: true)
-                    InfoRow(label: "原厂背光模式", value: snapshot.keyLightMode.map { "模式 #\($0)" } ?? "-")
-                    InfoRow(label: "原厂点阵模式", value: snapshot.dotDisplayMode.map { "模式 #\($0)" } ?? "-")
+                    InfoRow(
+                        label: "原厂背光模式",
+                        value: snapshot.keyLightMode.map { "\(YogoOnboardSettings.backlightModeLabel($0)) (\($0))" } ?? "-"
+                    )
+                    InfoRow(
+                        label: "原厂点阵模式",
+                        value: snapshot.dotDisplayMode.map { "\(YogoOnboardSettings.dotMatrixModeLabel($0)) (\($0))" } ?? "-"
+                    )
                 } else {
                     Text("尚未获取只读设备快照，空闲时可点击工具栏或下方按钮刷新。")
                         .font(.caption)

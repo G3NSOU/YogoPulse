@@ -13,6 +13,7 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
     case shortcutCreationFailed
     case confirmationBlockedForCustomSource
     case confirmationBlockedNotFrontmost(expected: [String], actual: String?)
+    case systemCommandFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -26,7 +27,27 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
             "自定义来源任务未绑定 AI 应用窗口，已阻止发送确认按键。"
         case .confirmationBlockedNotFrontmost(let expected, let actual):
             "当前前台应用（\(actual ?? "未知")）不是目标 AI 窗口（\(expected.joined(separator: " / "))），已阻止发送确认按键。"
+        case .systemCommandFailed(let detail):
+            "执行系统指令失败：\(detail)"
         }
+    }
+}
+
+/// Resolves macOS 26 Apps launcher with automatic fallback to macOS 15 Launchpad.
+public enum AppLauncherResolver {
+    public static let macOS26BundleID = AppLauncherTargetResolver.macOS26BundleID
+    public static let macOS26AppPath = AppLauncherTargetResolver.macOS26AppPath
+    public static let macOS15BundleID = AppLauncherTargetResolver.macOS15BundleID
+    public static let macOS15AppPath = AppLauncherTargetResolver.macOS15AppPath
+
+    public static func resolveURL(
+        lookupByBundleID: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL? {
+        AppLauncherTargetResolver.resolveURL(
+            lookupByBundleID: lookupByBundleID,
+            fileExists: fileExists
+        )
     }
 }
 
@@ -107,13 +128,16 @@ public struct CoreAudioVolumeReader: SystemLevelReading {
 public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivating, AIConfirmationSending, @unchecked Sendable {
     private let sceneSwitchHandler: @Sendable (String) async -> Void
     private let brightnessAdjustHandler: @Sendable (Double) async -> Void
+    private let systemCommandHandler: (@Sendable (SystemCommand) async throws -> Void)?
 
     public init(
         sceneSwitchHandler: @escaping @Sendable (String) async -> Void,
-        brightnessAdjustHandler: @escaping @Sendable (Double) async -> Void = { _ in }
+        brightnessAdjustHandler: @escaping @Sendable (Double) async -> Void = { _ in },
+        systemCommandHandler: (@Sendable (SystemCommand) async throws -> Void)? = nil
     ) {
         self.sceneSwitchHandler = sceneSwitchHandler
         self.brightnessAdjustHandler = brightnessAdjustHandler
+        self.systemCommandHandler = systemCommandHandler
     }
 
     public func execute(_ action: KeyboardAction) async throws {
@@ -126,7 +150,51 @@ public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivatin
             await sceneSwitchHandler(identifier)
         case .adjustDotMatrixBrightness(let delta):
             await brightnessAdjustHandler(delta)
+        case .systemCommand(let command):
+            if let systemCommandHandler {
+                try await systemCommandHandler(command)
+            } else {
+                try await executeSystemCommand(command)
+            }
         }
+    }
+
+    private func executeSystemCommand(_ command: SystemCommand) async throws {
+        switch command {
+        case .sleepMac:
+            try await sleepMac()
+        case .openAppLauncher:
+            try await openAppLauncher()
+        }
+    }
+
+    private func sleepMac() async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+            process.arguments = ["sleepnow"]
+            let stderrPipe = Pipe()
+            process.standardError = stderrPipe
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw SystemActionError.systemCommandFailed(
+                    errText.isEmpty ? "pmset sleepnow 退出码 \(process.terminationStatus)" : errText
+                )
+            }
+        }.value
+    }
+
+    @MainActor
+    private func openAppLauncher() async throws {
+        guard let url = AppLauncherResolver.resolveURL() else {
+            throw SystemActionError.applicationNotFound(AppLauncherResolver.macOS26BundleID)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
     @MainActor

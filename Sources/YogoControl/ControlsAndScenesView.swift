@@ -8,6 +8,7 @@ struct ControlsAndScenesView: View {
         case shortcut
         case switchScene
         case dotMatrixBrightness
+        case systemCommand
 
         var id: String { rawValue }
         var label: String {
@@ -16,6 +17,7 @@ struct ControlsAndScenesView: View {
             case .shortcut: "快捷键"
             case .switchScene: "切换场景"
             case .dotMatrixBrightness: "点阵亮度"
+            case .systemCommand: "系统指令"
             }
         }
     }
@@ -47,6 +49,7 @@ struct ControlsAndScenesView: View {
     @State private var useShift = true
     @State private var targetSceneID = YogoConfiguration.defaultSceneID
     @State private var brightnessDeltaStep: Double = 0.10
+    @State private var selectedSystemCommand: SystemCommand = .sleepMac
     @State private var selectedSceneID = YogoConfiguration.defaultSceneID
     @State private var newSceneName = ""
     @State private var newBundleIDDraft = ""
@@ -66,6 +69,8 @@ struct ControlsAndScenesView: View {
                     selectedControl = control
                 }
             )
+
+            SideKeyKnobGuideCard(coordinator: coordinator, style: .controlsPanel)
 
             AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 16) {
                 controlEditorCard
@@ -289,6 +294,44 @@ struct ControlsAndScenesView: View {
                     }
                 }
 
+                // Quick action presets
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("常用快捷预设")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        Button("打开 Codex") {
+                            actionKind = .openApplication
+                            targetAppDisplayName = "Codex"
+                            targetBundleID = "com.openai.codex"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Button("打开 Antigravity") {
+                            actionKind = .openApplication
+                            targetAppDisplayName = "Antigravity"
+                            targetBundleID = "com.google.antigravity"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Button("Mac 休眠") {
+                            actionKind = .systemCommand
+                            selectedSystemCommand = .sleepMac
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Button("打开 App 应用中心") {
+                            actionKind = .systemCommand
+                            selectedSystemCommand = .openAppLauncher
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+
                 // Action payload controls
                 actionDetailControls
 
@@ -443,6 +486,21 @@ struct ControlsAndScenesView: View {
                 Text("点阵亮度 -20%").tag(-0.20)
             }
             .controlSize(.small)
+
+        case .systemCommand:
+            VStack(alignment: .leading, spacing: 5) {
+                Picker("系统指令", selection: $selectedSystemCommand) {
+                    ForEach(SystemCommand.allCases, id: \.self) { command in
+                        Text(command.label).tag(command)
+                    }
+                }
+                .controlSize(.small)
+                Text(selectedSystemCommand == .sleepMac
+                     ? "调用原生 /usr/bin/pmset sleepnow 立即进入睡眠。"
+                     : "优先打开 macOS 26 Apps 应用中心，自动兼容回退 macOS 15 启动台。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -673,6 +731,9 @@ struct ControlsAndScenesView: View {
         case .adjustDotMatrixBrightness(let delta):
             actionKind = .dotMatrixBrightness
             brightnessDeltaStep = delta >= 0 ? (delta >= 0.15 ? 0.20 : 0.10) : (delta <= -0.15 ? -0.20 : -0.10)
+        case .systemCommand(let command):
+            actionKind = .systemCommand
+            selectedSystemCommand = command
         }
     }
 
@@ -694,6 +755,8 @@ struct ControlsAndScenesView: View {
             return .switchScene(identifier: validID)
         case .dotMatrixBrightness:
             return .adjustDotMatrixBrightness(delta: brightnessDeltaStep)
+        case .systemCommand:
+            return .systemCommand(selectedSystemCommand)
         }
     }
 

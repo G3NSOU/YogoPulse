@@ -161,6 +161,27 @@ final class HIDSession: HIDTransportSession, @unchecked Sendable {
         }
 
         func requestOnRunLoop(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8] {
+            let (request, response) = try sendAndWaitOnRunLoop(command: command, offset: offset, length: length, payload: payload)
+            return try request.responsePayload(from: response)
+        }
+
+        func requestRawOnRunLoop(
+            command: UInt8,
+            offset: Int,
+            length: Int,
+            payload: [UInt8],
+            minimumPayloadCount: Int
+        ) throws -> [UInt8] {
+            let (request, response) = try sendAndWaitOnRunLoop(command: command, offset: offset, length: length, payload: payload)
+            return try request.responseBody(from: response, minimumPayloadCount: minimumPayloadCount)
+        }
+
+        private func sendAndWaitOnRunLoop(
+            command: UInt8,
+            offset: Int,
+            length: Int,
+            payload: [UInt8]
+        ) throws -> (HIDRequest, [UInt8]) {
             guard let device, !removed else { throw YogoHIDError.unavailable(transport) }
             let request = HIDRequest(command: command, offset: offset, length: length, sequence: sequence, payload: payload)
             sequence &+= 1
@@ -181,7 +202,7 @@ final class HIDSession: HIDTransportSession, @unchecked Sendable {
             }
             guard !removed else { throw YogoHIDError.unavailable(transport) }
             guard let response else { throw YogoHIDError.timeout(command) }
-            return try request.responsePayload(from: response)
+            return (request, response)
         }
 
         func readOnRunLoop(command: UInt8, count: Int) throws -> [UInt8] {
@@ -256,6 +277,25 @@ final class HIDSession: HIDTransportSession, @unchecked Sendable {
         }
     }
 
+    func requestRaw(
+        command: UInt8,
+        offset: Int = 0,
+        length: Int = 0,
+        payload: [UInt8] = [],
+        minimumPayloadCount: Int
+    ) throws -> [UInt8] {
+        let resources = self.resources
+        return try runSync {
+            try resources.requestRawOnRunLoop(
+                command: command,
+                offset: offset,
+                length: length,
+                payload: payload,
+                minimumPayloadCount: minimumPayloadCount
+            )
+        }
+    }
+
     func read(command: UInt8, count: Int) throws -> [UInt8] {
         let resources = self.resources
         return try runSync {
@@ -289,11 +329,186 @@ public enum YogoDeviceReader {
         }
     }
 
-    /// Reads device information and configuration through the selected endpoint.
+    /// Reads device information, configuration, and battery status through the selected endpoint.
     public static func snapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
         try DeviceOperationLock.withLock {
             try readSnapshot(transport: transport)
         }
+    }
+
+    /// Reads command `0x30 power_info` over a short serialized session and immediately releases the lock.
+    public static func readBattery(transport: YogoTransport) throws -> YogoBatteryStatus {
+        try DeviceOperationLock.withLock {
+            let session = HIDSession(transport: transport)
+            try session.open()
+            defer { session.close() }
+            try session.request(command: 0x10)
+            do {
+                let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+                guard info.matchesKeyboard(on: transport) else {
+                    throw YogoHIDError.mismatchedDevice
+                }
+                let body = try session.requestRaw(
+                    command: 0x30,
+                    offset: 0,
+                    length: 0,
+                    payload: [],
+                    minimumPayloadCount: 2
+                )
+                let battery = try YogoBatteryStatus(responseBytes: body, transport: transport)
+                try session.request(command: 0x11)
+                return battery
+            } catch {
+                _ = try? session.request(command: 0x11)
+                throw error
+            }
+        }
+    }
+
+    /// Fault-tolerant single-session read-only dump for firmware verification and backup.
+    /// Never sends any write command (`0x15`, `0x1B`, `0x23`, `0x2D`, `0x31`, `0x3B`).
+    public static func readOnboardDump(transport: YogoTransport) throws -> YogoOnboardReadOnlyDump {
+        try DeviceOperationLock.withLock {
+            let session = HIDSession(transport: transport)
+            try session.open()
+            defer { session.close() }
+
+            var rawBlocks: [String: String] = [:]
+            var errors: [String: String] = [:]
+            var info: YogoDeviceInfo?
+            var battery: YogoBatteryStatus?
+            var settings: YogoOnboardSettings?
+            var inspectedSlots: [OnboardSlotInspection] = []
+
+            func toHex(_ bytes: [UInt8]) -> String {
+                bytes.map { String(format: "%02x", $0) }.joined()
+            }
+
+            try session.request(command: 0x10)
+            defer { _ = try? session.request(command: 0x11) }
+
+            do {
+                let infoBytes = try session.read(command: 0x12, count: 39)
+                rawBlocks["cmd12_deviceInfo"] = toHex(infoBytes)
+                let decoded = try YogoDeviceInfo(payload: infoBytes)
+                guard decoded.matchesKeyboard(on: transport) else {
+                    throw YogoHIDError.mismatchedDevice
+                }
+                info = decoded
+            } catch {
+                errors["cmd12_deviceInfo"] = error.localizedDescription
+                throw error
+            }
+
+            do {
+                let configBytes = try session.read(command: 0x14, count: transport.configurationSize)
+                rawBlocks["cmd14_settings"] = toHex(configBytes)
+                settings = try? YogoOnboardSettings(rawBytes: configBytes)
+            } catch {
+                errors["cmd14_settings"] = error.localizedDescription
+            }
+
+            if transport == .wired {
+                do {
+                    let tail = try session.request(command: 0x14, offset: 56, length: 8, payload: [])
+                    rawBlocks["cmd14_wiredTail8BProbe"] = toHex(tail)
+                } catch {
+                    errors["cmd14_wiredTail8BProbe"] = error.localizedDescription
+                }
+            }
+
+            do {
+                let body = try session.requestRaw(
+                    command: 0x30,
+                    offset: 0,
+                    length: 0,
+                    payload: [],
+                    minimumPayloadCount: 2
+                )
+                rawBlocks["cmd30_battery"] = toHex(body)
+                battery = try YogoBatteryStatus(responseBytes: body, transport: transport)
+            } catch {
+                errors["cmd30_battery"] = error.localizedDescription
+            }
+
+            let layerReads: [(key: String, command: UInt8, count: Int)] = [
+                ("cmd16_defaultNormalLayer", 0x16, OnboardNormalLayerCodec.layerByteCount),
+                ("cmd17_defaultFnLayer", 0x17, OnboardNormalLayerCodec.layerByteCount),
+                ("cmd1A_normalLayer", 0x1A, OnboardNormalLayerCodec.layerByteCount),
+                ("cmd1C_fnLayer", 0x1C, OnboardNormalLayerCodec.layerByteCount),
+                ("cmd22_customLighting", 0x22, 384),
+                ("cmd3A_dotMatrixFrame", 0x3A, 108),
+                ("cmd34_ledChannelsCandidate", 0x34, 252)
+            ]
+
+            for entry in layerReads {
+                do {
+                    let data = try session.read(command: entry.command, count: entry.count)
+                    rawBlocks[entry.key] = toHex(data)
+                    if entry.command == 0x1A {
+                        inspectedSlots = OnboardNormalLayerCodec.inspectTargetSlots(from: data)
+                    }
+                } catch {
+                    errors[entry.key] = error.localizedDescription
+                }
+            }
+
+            do {
+                let firstChunkLength = min(transport.payloadCapacity, 16)
+                let header = try session.request(command: 0x2C, offset: 0, length: firstChunkLength, payload: [])
+                if header.count >= 4, header[0] == 0xAA, header[1] == 0x55 {
+                    let totalLength = min(1024, max(firstChunkLength, Int(header[2]) | (Int(header[3]) << 8)))
+                    var fullMacro = header
+                    var offset = header.count
+                    while offset < totalLength {
+                        let len = min(transport.payloadCapacity, totalLength - offset)
+                        fullMacro += try session.request(command: 0x2C, offset: offset, length: len, payload: [])
+                        offset += len
+                    }
+                    rawBlocks["cmd2C_macro"] = toHex(fullMacro)
+                } else {
+                    rawBlocks["cmd2C_macro"] = toHex(header)
+                }
+            } catch {
+                errors["cmd2C_macro"] = error.localizedDescription
+            }
+
+            return YogoOnboardReadOnlyDump(
+                transport: transport,
+                deviceInfo: info,
+                battery: battery,
+                onboardSettings: settings,
+                rawBlocksHex: rawBlocks,
+                targetNormalSlots: inspectedSlots,
+                errors: errors
+            )
+        }
+    }
+
+    /// Writes targeted normal-layer (`0x1A / 0x1B`) slots inside a caller-locked serialized transaction.
+    /// Caller must hold `DeviceOperationLock` (typically via `LightingEngine.performOnboardKeymapTransaction`).
+    public static func writeOnboardNormalLayerSlots(
+        transport: YogoTransport,
+        patches: [OnboardSlotPatch],
+        backupDirectory: URL,
+        reason: String = "yogopulse-side-knob-remap"
+    ) throws -> OnboardKeymapWriteResult {
+        let session = HIDSession(transport: transport)
+        return try OnboardKeymapTransaction.apply(
+            session: session,
+            patches: patches,
+            backupDirectory: backupDirectory,
+            reason: reason
+        )
+    }
+
+    /// Restores a full 384-byte normal layer (`0x1A / 0x1B`) snapshot inside a caller-locked transaction.
+    public static func restoreOnboardNormalLayer(
+        transport: YogoTransport,
+        originalBytes: [UInt8]
+    ) throws {
+        let session = HIDSession(transport: transport)
+        try OnboardKeymapTransaction.restore(session: session, originalBytes: originalBytes)
     }
 
     private static func readSnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
@@ -307,11 +522,114 @@ public enum YogoDeviceReader {
                 throw YogoHIDError.mismatchedDevice
             }
             let configuration = try session.read(command: 0x14, count: transport.configurationSize)
+            let battery: YogoBatteryStatus? = (try? session.requestRaw(
+                command: 0x30,
+                offset: 0,
+                length: 0,
+                payload: [],
+                minimumPayloadCount: 2
+            )).flatMap { try? YogoBatteryStatus(responseBytes: $0, transport: transport) }
             try session.request(command: 0x11)
-            return YogoDeviceSnapshot(transport: transport, info: info, configuration: configuration)
+            return YogoDeviceSnapshot(transport: transport, info: info, configuration: configuration, battery: battery)
         } catch {
             _ = try? session.request(command: 0x11)
             throw error
+        }
+    }
+}
+
+/// Deterministic, mock-testable `0x1A / 0x1B` 384-byte normal-layer transaction engine.
+/// Always backs up the current 384B table atomically before writing, verifies exact read-back,
+/// and attempts rollback to the original 384B on any verification mismatch.
+public enum OnboardKeymapTransaction {
+    public static func apply(
+        session: HIDTransportSession,
+        patches: [OnboardSlotPatch],
+        backupDirectory: URL,
+        reason: String = "yogopulse-side-knob-remap",
+        now: Date = Date()
+    ) throws -> OnboardKeymapWriteResult {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let original = try session.read(command: 0x1A, count: OnboardNormalLayerCodec.layerByteCount)
+        guard original.count == OnboardNormalLayerCodec.layerByteCount else {
+            throw OnboardKeymapError.invalidLayerLength(
+                expected: OnboardNormalLayerCodec.layerByteCount,
+                actual: original.count
+            )
+        }
+
+        let backup = try OnboardKeymapBackup(
+            createdAt: now,
+            transport: session.transport,
+            firmwareVersion: info.firmwareVersion,
+            layerCommand: 0x1A,
+            originalBytes: original,
+            reason: reason
+        )
+        let saved = try OnboardNormalLayerCodec.saveBackup(backup, in: backupDirectory)
+
+        let updated = try OnboardNormalLayerCodec.apply(patches: patches, to: original)
+        try writeFragments(command: 0x1B, payload: updated, on: session)
+
+        let readBack = try session.read(command: 0x1A, count: OnboardNormalLayerCodec.layerByteCount)
+        if readBack != updated {
+            let mismatchSlot = OnboardNormalLayerCodec.firstMismatchingSlot(expected: updated, actual: readBack)
+            try? writeFragments(command: 0x1B, payload: original, on: session)
+            throw OnboardKeymapError.readBackMismatch(slot: mismatchSlot)
+        }
+
+        return OnboardKeymapWriteResult(
+            backupURL: saved.timestampedURL,
+            latestBackupURL: saved.latestURL,
+            originalBytes: original,
+            appliedBytes: updated,
+            patchedSlots: patches.map(\.slot)
+        )
+    }
+
+    public static func restore(
+        session: HIDTransportSession,
+        originalBytes: [UInt8]
+    ) throws {
+        guard originalBytes.count == OnboardNormalLayerCodec.layerByteCount else {
+            throw OnboardKeymapError.invalidLayerLength(
+                expected: OnboardNormalLayerCodec.layerByteCount,
+                actual: originalBytes.count
+            )
+        }
+
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let before = try session.read(command: 0x1A, count: OnboardNormalLayerCodec.layerByteCount)
+        try writeFragments(command: 0x1B, payload: originalBytes, on: session)
+        let readBack = try session.read(command: 0x1A, count: OnboardNormalLayerCodec.layerByteCount)
+        if readBack != originalBytes {
+            let mismatchSlot = OnboardNormalLayerCodec.firstMismatchingSlot(expected: originalBytes, actual: readBack)
+            try? writeFragments(command: 0x1B, payload: before, on: session)
+            throw OnboardKeymapError.readBackMismatch(slot: mismatchSlot)
+        }
+    }
+
+    private static func writeFragments(command: UInt8, payload: [UInt8], on session: HIDTransportSession) throws {
+        for req in HIDRequest.fragments(command: command, payload: payload, transport: session.transport, startingSequence: 0) {
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
         }
     }
 }

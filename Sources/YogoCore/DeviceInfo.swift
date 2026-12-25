@@ -36,17 +36,38 @@ public struct YogoDeviceInfo: Codable, Equatable, Sendable {
         vendorID == YogoTransport.vendorID && productID == YogoTransport.wired.productID && hasDotDisplay
     }
 
+    // Extended capability fields from 39-byte command 0x12 response (read-only, Codable-safe).
+    public var keyboardID: UInt8 { raw.count > 10 ? raw[10] : 0 }
+    public var backlightModeCount: Int { raw.count > 15 ? Int(raw[15]) : 0 }
+    public var backlightMaxBrightness: Int { raw.count > 16 ? Int(raw[16]) : 0 }
+    public var backlightMaxSpeed: Int { raw.count > 17 ? Int(raw[17]) : 0 }
+    public var backlightCustomSlotCount: Int { raw.count > 18 ? Int(raw[18]) : 0 }
+    public var hasLogoLight: Bool { raw.count > 19 ? raw[19] == 1 : false }
+    public var hasSideLight: Bool { raw.count > 25 ? raw[25] == 1 : false }
+    public var dotMatrixModeCount: Int { raw.count > 32 ? Int(raw[32]) : 0 }
+    public var hasRotaryEncoder: Bool { raw.count > 37 ? raw[37] == 1 : false }
+    public var hasLCD: Bool { raw.count > 38 ? raw[38] == 1 : false }
 }
 
 public struct YogoDeviceSnapshot: Equatable, Sendable {
     public let transport: YogoTransport
     public let info: YogoDeviceInfo
     public let configuration: [UInt8]?
+    public let battery: YogoBatteryStatus?
+    public let onboardSettings: YogoOnboardSettings?
 
-    public init(transport: YogoTransport, info: YogoDeviceInfo, configuration: [UInt8]?) {
+    public init(
+        transport: YogoTransport,
+        info: YogoDeviceInfo,
+        configuration: [UInt8]?,
+        battery: YogoBatteryStatus? = nil,
+        onboardSettings: YogoOnboardSettings? = nil
+    ) {
         self.transport = transport
         self.info = info
         self.configuration = configuration
+        self.battery = battery
+        self.onboardSettings = onboardSettings ?? configuration.flatMap { try? YogoOnboardSettings(rawBytes: $0) }
     }
 
     public var keyLightMode: UInt8? { configuration.flatMap { $0.count > 2 ? $0[2] : nil } }

@@ -622,6 +622,69 @@ public actor LightingEngine {
         return try performReadOnlySnapshot(transport: transport)
     }
 
+    /// Reads keyboard battery status without lock contention or stream flicker:
+    /// - When streaming is active on `transport`, reuses the already-open `HIDSession` inline inside the actor.
+    /// - When idle, opens a short serialized session via `deviceLock` and releases immediately.
+    /// - Returns `nil` (skips without retrying) when asleep, recovery-pending, locked by another operation, or streaming on another transport.
+    public func readBattery(transport: YogoTransport) async throws -> YogoBatteryStatus? {
+        if suspendedForSleep || hasPendingRecovery || phase == .recoveryPending {
+            return nil
+        }
+        if let machine = activeMachine {
+            guard activeTransport == transport else {
+                return nil
+            }
+            return try machine.readBattery(now: nowProvider())
+        }
+        do {
+            return try performBatteryRead(transport: transport)
+        } catch YogoHIDError.busy {
+            return nil
+        }
+    }
+
+    /// Serializes a persistent onboard keymap transaction (`0x1A / 0x1B`):
+    /// stops and restores any active lighting session first, aborts if recovery is pending,
+    /// holds `deviceLock` for the caller's operation, then reconciles lighting layers afterward.
+    public func performOnboardKeymapTransaction<T: Sendable>(
+        transport: YogoTransport,
+        operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        guard !suspendedForSleep, !hasPendingRecovery, phase != .recoveryPending else {
+            throw YogoHIDError.recoveryPending
+        }
+        if let machine = activeMachine {
+            cancelScheduler()
+            do {
+                try machine.endAndRestore()
+            } catch {
+                machine.handleDisconnect()
+                resetActiveSessionState()
+                updateStateAfterSessionFailure(error: error)
+                emitStatus(at: nowProvider())
+                throw error
+            }
+            resetActiveSessionState()
+            phase = .idle
+            emitStatus(at: nowProvider())
+        }
+        guard !hasPendingRecovery else {
+            throw YogoHIDError.recoveryPending
+        }
+
+        let token = try deviceLock.acquire()
+        let result: Result<T, Error>
+        do {
+            result = .success(try operation())
+        } catch {
+            result = .failure(error)
+        }
+        token.release()
+
+        await reconcile()
+        return try result.get()
+    }
+
     public func handleLifecycleEvent(_ event: SystemLifecycleEvent) async {
         switch event {
         case .willSleep:
@@ -1267,6 +1330,36 @@ public actor LightingEngine {
             sleepAction: { Thread.sleep(forTimeInterval: $0) }
         )
         return try machine.recoverPending(allowCrossTransport: allowCrossTransport)
+    }
+
+    private func performBatteryRead(transport: YogoTransport) throws -> YogoBatteryStatus {
+        let token = try deviceLock.acquire()
+        defer { token.release() }
+
+        let session = sessionFactory(transport)
+        try session.open()
+        defer { session.close() }
+
+        try session.request(command: 0x10)
+        do {
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.matchesKeyboard(on: transport) else {
+                throw YogoHIDError.mismatchedDevice
+            }
+            let body = try session.requestRaw(
+                command: 0x30,
+                offset: 0,
+                length: 0,
+                payload: [],
+                minimumPayloadCount: 2
+            )
+            let battery = try YogoBatteryStatus(responseBytes: body, transport: transport, sampledAt: nowProvider())
+            try session.request(command: 0x11)
+            return battery
+        } catch {
+            _ = try? session.request(command: 0x11)
+            throw error
+        }
     }
 
     private func performReadOnlySnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {

@@ -83,6 +83,20 @@ public struct HIDRequest: Sendable, Equatable {
         return Array(bytes[8..<(8 + length)])
     }
 
+    /// Parses responses whose firmware leaves header byte 4 (`length`) echoed from the request
+    /// (for example command `0x30 power_info` sent with `length = 0`) while placing payload bytes
+    /// starting at offset 8.
+    public func responseBody(from raw: [UInt8], minimumPayloadCount: Int) throws -> [UInt8] {
+        guard minimumPayloadCount >= 0 else { throw YogoProtocolError.invalidRequest }
+        let bytes = raw.count >= 9 && raw[0] != 0xAA && raw[1] == 0xAA ? Array(raw.dropFirst()) : raw
+        guard bytes.count >= 8, bytes[0] == 0xAA else { throw YogoProtocolError.malformedResponse }
+        guard bytes[1] == command, bytes[5] == sequence,
+              Int(bytes[2]) | (Int(bytes[3]) << 8) == offset else { throw YogoProtocolError.unexpectedResponse }
+        guard bytes[7] == 0x55 else { throw YogoProtocolError.rejected(command: command, status: bytes[7]) }
+        guard bytes.count >= 8 + minimumPayloadCount else { throw YogoProtocolError.shortPayload }
+        return Array(bytes[8..<(8 + minimumPayloadCount)])
+    }
+
     public static func fragments(command: UInt8, payload: [UInt8], transport: YogoTransport, startingSequence: UInt8) -> [HIDRequest] {
         stride(from: 0, to: payload.count, by: transport.payloadCapacity).enumerated().map { index, offset in
             let chunk = Array(payload[offset..<min(payload.count, offset + transport.payloadCapacity)])

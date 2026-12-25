@@ -116,6 +116,7 @@ public protocol HIDTransportSession: AnyObject {
     func deviceIdentity(info: YogoDeviceInfo) -> HIDDeviceIdentity
     @discardableResult
     func request(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8]
+    func requestRaw(command: UInt8, offset: Int, length: Int, payload: [UInt8], minimumPayloadCount: Int) throws -> [UInt8]
     func read(command: UInt8, count: Int) throws -> [UInt8]
 }
 
@@ -123,6 +124,14 @@ public extension HIDTransportSession {
     @discardableResult
     func request(command: UInt8) throws -> [UInt8] {
         try request(command: command, offset: 0, length: 0, payload: [])
+    }
+
+    func requestRaw(command: UInt8, offset: Int = 0, length: Int = 0, payload: [UInt8] = [], minimumPayloadCount: Int) throws -> [UInt8] {
+        let bytes = try request(command: command, offset: offset, length: length, payload: payload)
+        guard bytes.count >= minimumPayloadCount else {
+            throw YogoProtocolError.shortPayload
+        }
+        return Array(bytes.prefix(minimumPayloadCount))
     }
 }
 
@@ -332,6 +341,25 @@ public final class LightingSessionStateMachine {
         }
         try session.request(command: 0x10)
         lastKeepaliveTime = now
+    }
+
+    /// Reads command `0x30 power_info` over the already-open lighting session without
+    /// interrupting active streams or acquiring an extra device lock.
+    public func readBattery(now: Date = Date()) throws -> YogoBatteryStatus {
+        guard sessionOpened else {
+            throw LightingSessionError.unavailable(session.transport)
+        }
+        guard !session.isRemoved else {
+            throw LightingSessionError.unavailable(session.transport)
+        }
+        let body = try session.requestRaw(
+            command: 0x30,
+            offset: 0,
+            length: 0,
+            payload: [],
+            minimumPayloadCount: 2
+        )
+        return try YogoBatteryStatus(responseBytes: body, transport: session.transport, sampledAt: now)
     }
 
     /// Stops active streams, restores hardware configuration if firmware altered

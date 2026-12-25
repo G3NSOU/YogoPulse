@@ -167,6 +167,32 @@ extension YogoCore.RGBColor {
     }
 }
 
+// MARK: - Battery Presentation Helpers
+
+enum BatteryPresentation {
+    static func symbolName(for battery: YogoBatteryStatus?) -> String {
+        guard let battery else { return "battery.50percent" }
+        if battery.isCharging {
+            return "battery.100percent.bolt"
+        }
+        switch battery.percentage {
+        case 88...100: return "battery.100percent"
+        case 63..<88: return "battery.75percent"
+        case 38..<63: return "battery.50percent"
+        case 16..<38: return "battery.25percent"
+        default: return "battery.0percent"
+        }
+    }
+
+    static func tintColor(for battery: YogoBatteryStatus?) -> Color {
+        guard let battery else { return .secondary }
+        if battery.isCharging { return .green }
+        if battery.isLowBattery { return .red }
+        if battery.percentage <= 25 { return .orange }
+        return .primary
+    }
+}
+
 // MARK: - Menu Bar 3×3 Template Icon Renderer
 
 enum MenuBarIconState: Equatable, Hashable, Sendable {
@@ -176,18 +202,25 @@ enum MenuBarIconState: Equatable, Hashable, Sendable {
     case error
 }
 
+struct MenuBarIconCacheKey: Equatable, Hashable, Sendable {
+    let state: MenuBarIconState
+    let isLowBattery: Bool
+}
+
 enum MenuBarTemplateIconRenderer {
-    @MainActor private static var cachedImages: [MenuBarIconState: NSImage] = [:]
+    @MainActor private static var cachedImages: [MenuBarIconCacheKey: NSImage] = [:]
 
     @MainActor
-    static func image(for state: MenuBarIconState) -> NSImage {
-        if let cached = cachedImages[state] {
+    static func image(for state: MenuBarIconState, isLowBattery: Bool = false) -> NSImage {
+        let effectiveLowBattery = isLowBattery && state != .error
+        let key = MenuBarIconCacheKey(state: state, isLowBattery: effectiveLowBattery)
+        if let cached = cachedImages[key] {
             return cached
         }
 
         let size = NSSize(width: 18, height: 18)
         let image: NSImage
-        if state == .awaitingUser {
+        if state == .awaitingUser || effectiveLowBattery {
             // Dynamically resolve light/dark ink per display via NSAppearance.currentDrawing()
             // without observing NSStatusBarButton.effectiveAppearance (avoids macOS 27.3 KVO loop).
             image = NSImage(size: size, flipped: false) { _ in
@@ -196,7 +229,7 @@ enum MenuBarTemplateIconRenderer {
                 let inkColor = isDark
                     ? CGColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
                     : CGColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 1.0)
-                drawIcon(into: cg, state: state, inkColor: inkColor)
+                drawIcon(into: cg, state: state, isLowBattery: effectiveLowBattery, inkColor: inkColor)
                 return true
             }
             image.isTemplate = false
@@ -220,18 +253,28 @@ enum MenuBarTemplateIconRenderer {
             NSGraphicsContext.saveGraphicsState()
             let nsCtx = NSGraphicsContext(bitmapImageRep: rep)!
             NSGraphicsContext.current = nsCtx
-            drawIcon(into: nsCtx.cgContext, state: state, inkColor: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))
+            drawIcon(
+                into: nsCtx.cgContext,
+                state: state,
+                isLowBattery: false,
+                inkColor: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+            )
             NSGraphicsContext.restoreGraphicsState()
 
             image.addRepresentation(rep)
             image.isTemplate = true
         }
 
-        cachedImages[state] = image
+        cachedImages[key] = image
         return image
     }
 
-    private static func drawIcon(into cg: CGContext, state: MenuBarIconState, inkColor: CGColor) {
+    private static func drawIcon(
+        into cg: CGContext,
+        state: MenuBarIconState,
+        isLowBattery: Bool,
+        inkColor: CGColor
+    ) {
         cg.setAllowsAntialiasing(true)
         cg.setShouldAntialias(true)
 
@@ -262,8 +305,23 @@ enum MenuBarTemplateIconRenderer {
             cg.setLineWidth(strokeW)
             cg.strokePath()
 
-            let inner = outer.insetBy(dx: 3.0, dy: 3.0)
-            let gap: CGFloat = 1.4
+            if isLowBattery {
+                // Red bottom inner indicator bar (phone-style low battery gauge inside the same square width).
+                let barRect = CGRect(
+                    x: outer.minX + 2.0,
+                    y: outer.minY + 1.9,
+                    width: outer.width - 4.0,
+                    height: 2.3
+                )
+                cg.setFillColor(CGColor(srgbRed: 1.0, green: 0.24, blue: 0.22, alpha: 1.0))
+                cg.addPath(CGPath(roundedRect: barRect, cornerWidth: 1.1, cornerHeight: 1.1, transform: nil))
+                cg.fillPath()
+            }
+
+            let inner = isLowBattery
+                ? CGRect(x: outer.minX + 3.6, y: outer.minY + 5.1, width: outer.width - 7.2, height: outer.height - 7.2)
+                : outer.insetBy(dx: 3.0, dy: 3.0)
+            let gap: CGFloat = isLowBattery ? 1.15 : 1.4
             let cell = (inner.width - gap * 2) / 3.0
 
             for r in 0..<3 {

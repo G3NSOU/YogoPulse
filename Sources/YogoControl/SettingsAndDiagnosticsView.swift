@@ -36,6 +36,7 @@ struct SettingsAndDiagnosticsView: View {
             dotMatrixBrightnessCard
             backlightCalibrationCard
             generalSystemCard
+            onboardHardwareCard
             diagnosticsCard
             aboutCard
         }
@@ -465,6 +466,107 @@ struct SettingsAndDiagnosticsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: - 3.5 Read-Only Onboard Hardware Status (58 fields from 0x14)
+
+    private var onboardHardwareCard: some View {
+        let online = coordinator.availableTransports.contains(coordinator.selectedTransport)
+        let snapshot = coordinator.deviceSnapshot
+        let settings = snapshot?.onboardSettings
+
+        return SectionCard("板载硬件状态（只读）", systemImage: "cpu.fill") {
+            HStack(spacing: 6) {
+                Button {
+                    Task { await coordinator.refreshBatteryManually() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!online || coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
+                .help("手动刷新电量")
+
+                Button("刷新完整状态") {
+                    Task { await coordinator.readDeviceSnapshot() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!online || coordinator.isBusy || coordinator.engineStatus.phase == .active)
+            }
+        } content: {
+            if !online {
+                Text("当前未检测到在线的 ATK YOGO 75 PRO，连接有线 USB 或 2.4G 接收器后可查看只读板载状态。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let settings {
+                AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        InfoRow(label: "当前档位 (Profile)", value: "#\(settings.profile)", monospaced: true)
+                        InfoRow(
+                            label: "键盘电量",
+                            value: coordinator.batteryStatus.map { "\($0.detailText) · raw \($0.rawLevel)/\($0.rawChargeState)" } ?? "待读取",
+                            valueColor: BatteryPresentation.tintColor(for: coordinator.batteryStatus)
+                        )
+                        InfoRow(
+                            label: "主背光",
+                            value: "\(settings.backlightEnabled ? "开" : "关") · \(settings.backlightModeName) (\(settings.backlightMode))"
+                        )
+                        InfoRow(
+                            label: "背光亮度 / 速度",
+                            value: "\(settings.backlightBrightness) / 速度 \(settings.backlightSpeedDisplay)",
+                            monospaced: true
+                        )
+                        InfoRow(
+                            label: "点阵屏",
+                            value: "\(settings.dotMatrixEnabled ? "开" : "关") · \(settings.dotMatrixModeName) (\(settings.dotMatrixMode))"
+                        )
+                    }
+                    VStack(alignment: .leading, spacing: 7) {
+                        InfoRow(
+                            label: "点阵亮度 / 速度",
+                            value: "\(settings.dotMatrixBrightness) / 速度 \(settings.dotMatrixSpeedDisplay)",
+                            monospaced: true
+                        )
+                        InfoRow(label: "防冲模式", value: settings.rolloverLabel)
+                        InfoRow(
+                            label: "低延迟扫描",
+                            value: settings.isLowLatencyEnabled ? "开启（0ms 档）" : "关闭（raw \(settings.scanDelayRaw)）"
+                        )
+                        InfoRow(label: "系统模式", value: settings.systemModeLabel)
+                        InfoRow(
+                            label: "锁定与互换",
+                            value: "锁 Win \(settings.winKeyLocked ? "开" : "关") · WASD 互换 \(settings.wasdSwapped ? "开" : "关")"
+                        )
+                        InfoRow(label: "无线休眠时长", value: settings.sleepTimeoutLabel)
+                    }
+                }
+                if let info = snapshot?.info {
+                    Divider().opacity(0.3)
+                    Text("固件 v\(info.firmwareVersion) · 协议 \(info.protocolVersion) · 背光模式数 \(info.backlightModeCount) · 点阵 \(info.dotMatrixRows)×\(info.dotMatrixColumns) · 编码器 \(info.hasRotaryEncoder ? "有" : "无") · LCD \(info.hasLCD ? "有" : "无")")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    InfoRow(
+                        label: "键盘电量",
+                        value: coordinator.batteryStatus?.detailText ?? "待读取",
+                        valueColor: BatteryPresentation.tintColor(for: coordinator.batteryStatus)
+                    )
+                    Text(
+                        coordinator.engineStatus.phase == .active
+                            ? "当前灯效会话推流中，点击上方刷新按钮可零闪灯读取电量；如需读取完整 58 字段板载配置，请先停止推流。"
+                            : "尚未读取板载 0x14 只读配置，点击右上角「刷新完整状态」即可获取全部 58 字段解码结果（纯只读，不会写入键盘）。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

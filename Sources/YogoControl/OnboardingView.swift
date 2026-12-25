@@ -12,7 +12,7 @@ struct OnboardingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var currentPage: Int = 0
 
-    private let totalPages = 6
+    private let totalPages = 7
 
     private var bundledAppIcon: NSImage? {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
@@ -42,6 +42,7 @@ struct OnboardingView: View {
                     case 2: aiSignalsPage
                     case 3: studioAndWidgetsPage
                     case 4: permissionsPage
+                    case 5: sideKeyKnobPage
                     default: finishPage
                     }
                 }
@@ -637,7 +638,22 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Page 6: Finish & Attribution
+    // MARK: - Page 6: Side Keys & Rotary Knob Mapping Guide
+
+    private var sideKeyKnobPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            pageHeading(
+                title: "可选步骤：映射侧边双键与旋钮",
+                subtitle: "将 M1/M2 与旋钮映射为 Num 0/1/4/5/6 后即可绑定双击、长按与 AI 消警。您也可以先点「下一步」跳过，稍后在「按键与场景」随时配置。"
+            )
+
+            SideKeyKnobGuideCard(coordinator: coordinator, style: .onboarding)
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Page 7: Finish & Attribution
 
     private var finishPage: some View {
         VStack(alignment: .leading, spacing: 16) {

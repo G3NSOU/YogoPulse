@@ -19,11 +19,24 @@ public enum ActionModifier: String, Codable, Hashable, Sendable {
     case command, control, option, shift
 }
 
+public enum SystemCommand: String, Codable, CaseIterable, Hashable, Sendable {
+    case sleepMac
+    case openAppLauncher
+
+    public var label: String {
+        switch self {
+        case .sleepMac: "Mac 休眠"
+        case .openAppLauncher: "打开 App 应用中心"
+        }
+    }
+}
+
 public enum KeyboardAction: Codable, Equatable, Sendable {
     case openApplication(bundleIdentifier: String)
     case shortcut(keyCode: UInt16, modifiers: Set<ActionModifier>)
     case switchScene(identifier: String)
     case adjustDotMatrixBrightness(delta: Double)
+    case systemCommand(SystemCommand)
 }
 
 public struct ActionRule: Codable, Equatable, Identifiable, Sendable {
@@ -85,7 +98,7 @@ public struct ActionMapping: Codable, Equatable, Sendable {
             switch rule.action {
             case .openApplication(let bundleIdentifier): try Self.validateIdentifier(bundleIdentifier)
             case .switchScene(let identifier): try Self.validateIdentifier(identifier)
-            case .shortcut, .adjustDotMatrixBrightness: break
+            case .shortcut, .adjustDotMatrixBrightness, .systemCommand: break
             }
         }
         version = Self.currentVersion

@@ -230,9 +230,78 @@ do {
         print(DeviceInputMonitor.isAuthorized ? "输入监控已授权" : "尚未授予输入监控")
     } else if arguments == ["list"] {
         for transport in YogoDeviceReader.availableTransports() { print(transport.rawValue + "\t" + transport.label) }
+    } else if arguments.first == "battery", arguments.count <= 2 {
+        let transport: YogoTransport
+        if arguments.count == 2 {
+            guard let parsed = YogoTransport(rawValue: arguments[1]) else {
+                FileHandle.standardError.write(Data("无效通道：\(arguments[1])（请使用 wired 或 wireless）\n".utf8))
+                exit(2)
+            }
+            transport = parsed
+        } else {
+            let online = YogoDeviceReader.availableTransports()
+            guard let picked = online.contains(.wired) ? .wired : online.first else {
+                FileHandle.standardError.write(Data("未检测到在线的 YOGO 75 PRO 设备\n".utf8))
+                exit(1)
+            }
+            transport = picked
+        }
+        let battery = try YogoDeviceReader.readBattery(transport: transport)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(battery)
+        if let json = String(data: data, encoding: .utf8) { print(json) }
+    } else if arguments.first == "onboard-dump" {
+        var requestedTransport: YogoTransport?
+        var outPath: String?
+        var idx = 1
+        while idx < arguments.count {
+            let arg = arguments[idx]
+            if arg == "--out", idx + 1 < arguments.count {
+                outPath = arguments[idx + 1]
+                idx += 2
+            } else if let parsed = YogoTransport(rawValue: arg) {
+                requestedTransport = parsed
+                idx += 1
+            } else {
+                FileHandle.standardError.write(Data("Usage: yogopulse-cli onboard-dump [wired|wireless] [--out <file.json>]\n".utf8))
+                exit(2)
+            }
+        }
+        let transport: YogoTransport
+        if let requestedTransport {
+            transport = requestedTransport
+        } else {
+            let online = YogoDeviceReader.availableTransports()
+            guard let picked = online.contains(.wired) ? .wired : online.first else {
+                FileHandle.standardError.write(Data("未检测到在线的 YOGO 75 PRO 设备\n".utf8))
+                exit(1)
+            }
+            transport = picked
+        }
+        let dump = try YogoDeviceReader.readOnboardDump(transport: transport)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(dump)
+        if let outPath {
+            let outURL = URL(fileURLWithPath: outPath)
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: outURL, options: .atomic)
+            print("已导出只读板载快照：\(outURL.path)（错误项：\(dump.errors.count)）")
+        } else if let json = String(data: data, encoding: .utf8) {
+            print(json)
+        }
     } else if arguments.count == 2, arguments[0] == "info", let transport = YogoTransport(rawValue: arguments[1]) {
         let device = try YogoDeviceReader.snapshot(transport: transport)
         print("\(transport.label) · 固件 \(device.info.firmwareVersion) · 协议 \(device.info.protocolVersion)")
+        if let battery = device.battery {
+            print("电量 \(battery.detailText)（rawLevel=\(battery.rawLevel), rawChargeState=\(battery.rawChargeState)）")
+        }
+        if let settings = device.onboardSettings {
+            print("板载模式：背光 \(settings.backlightModeName)(\(settings.backlightMode)) 亮度 \(settings.backlightBrightness) · 点阵 \(settings.dotMatrixModeName)(\(settings.dotMatrixMode)) 亮度 \(settings.dotMatrixBrightness) · \(settings.rolloverLabel) · \(settings.systemModeLabel) · 低延迟 \(settings.isLowLatencyEnabled ? "开" : "关") · 休眠 \(settings.sleepTimeoutLabel)")
+        }
         if let config = device.configuration {
             print("配置 \(config.map { String(format: "%02x", $0) }.joined())")
         }
@@ -256,7 +325,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogopulse-cli event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogopulse-cli event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | battery [wired|wireless] | onboard-dump [wired|wireless] [--out <path>] | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
