@@ -1,0 +1,68 @@
+# 更新日志（Changelog）
+
+本文件按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 记录 **YogoPulse** 的所有重要变更。
+
+## [1.2.2] - 2026-12-25
+
+### 新增（Added）
+- **Codex `[hooks.state]` 信任状态只读检测**：新增 `HookConfigManager.parseCodexHookTrustEntries(at:)` 与 `CodexHookInstallState.pendingTrust(trustedCount:installedCount:)`（严守 Codex 人工审阅安全边界，绝不自动写入或伪造 `trusted_hash`）；`yogopulse-cli hooks status` 支持 `--codex-config <path>`，UI 在未信任时以橙色状态胶囊与 `/hooks` 指引清晰提示。
+- **Codex 信任图文引导与原生 Terminal 示意图**：新增零外部图片、纯原生 SwiftUI 组件 `CodexHookTrustGuideView`，内嵌 3 步流程、固定深色 macOS Terminal `/hooks` 示意图（含红黄绿交通灯、动态 `待信任 / 已信任` 胶囊、`Trust all pending hooks` 高亮选中条）以及一键「复制 codex」「打开终端」按钮；`pendingTrust` 态自动展开，`enabled` 态默认收起并可通过「信任指引」按钮随时展开。
+- **回归单测扩展**：新增 5 项离线单测覆盖 `config.toml` 信任态解析、AGY `Stop(continuationActive)` 与迟到 `PostToolUse` 去噪、Codex `SubagentStop` 状态保持及同对话单槽收敛（Debug & Release 共 **179/179** 全绿，零编译警告）。
+
+### 变更（Changed）
+- **「Hooks管理」卡片命名升级**：将「AI 与小组件」页中的「双源 Hook 安全管理」更名为「Hooks管理」，为后续扩展更多 Agent Hook 预留统一入口。
+- **同一对话单槽收敛**：在 `AIMonitorService` 中新增 `sessionGroupKey(for:)` 与 `supersedePriorTurnsInSameSession(for:now:)`，同一 Codex 会话新 `turn_id` 或同一 Antigravity 会话新 `#run-N` 到达时自动清理该会话旧轮次（含残留 `working` / `.failed` / `.completed`），并拒绝过期乱序回放，彻底解决单对话多轮次亮起一排灯的问题（不同对话并发完全独立保留）。
+
+### 修复（Fixed）
+- 修复 Codex `SubagentStop` 误将主轮次标记为 `.completed` 并提前锁死终态的问题，现保持 `.working` 直至真正的 `Stop`。
+- 修复 Antigravity `Stop` 在 `continuationActive == true` 时被误判为 `.working` 导致 `/goal` 等续跑会话无法收口的问题，统一按 `terminationReason` 与错误字段闭合。
+- 修复 Antigravity 终态后迟到的 `PostToolUse` 再次写入冗余 `working` 事件，以及续跑后非零 `invocationNum` 的 `PreInvocation` 未递增轮次编号的问题。
+
+## [1.2.1] - 2026-12-25
+
+### 新增（Added）
+- **「系统指令」拓展至 4 大分组 13 项原生指令**：覆盖桌面与窗口（调度中心、当前应用所有窗口、显示桌面、打开 App 应用中心）、效率与工具（截图与录屏工具栏、CoreAudio 静音/取消静音、打开系统设置）、文件夹与路径（下载 / 桌面 / 文稿）及电源与锁屏（立即息屏、锁定屏幕、Mac 休眠）。
+- **自定义路径动作**：新增 `KeyboardAction.openPath(path:)`，支持 `~` 缩写与原生 `NSOpenPanel` 选择任意文件夹/文件。
+
+### 变更（Changed）
+- 将「系统指令」由胶囊滑块改回带 `Section` 分组的原生 `Picker` 下拉框，并完善 5 大类常用快捷键二级菜单预设（Debug & Release 测试 **174/174** 全绿零警告）。
+
+## [1.2.0] - 2026-12-25
+
+### 新增（Added）
+- **零断流 `0x30` 电量读取与 15 分钟低频采集**：新增 `HIDRequest.responseBody(from:minimumPayloadCount:)` 解析 `0x30 power_info`；推流期直接复用已打开 `HIDSession` 串行读电量（不断流、零闪灯、不抢锁），空闲态经 `DeviceOperationLock` 短连释放，按上线/切通道/唤醒 1.5s → 后台 900s → 控制中心仅无缓存补采 → 手动刷新 2s 防抖运行。
+- **菜单栏低电量红底图标与光学居中刷新按钮**：维持 `NSStatusItem.squareLength` 等宽图标，未充电且 ≤ 15% 时绘制红色见底指示条；控制中心与概览页新增去底板的纯 `arrow.clockwise` 刷新按钮并按回环圆心垂直光学居中。
+- **58 字段板载硬件只读状态卡片**：「设置与诊断」新增板载硬件只读解码视图与中文模式名，「概览 → 设备与固件」同步中文化。
+- **侧键/旋钮图文引导与实机验证的一键板载配置**：首次引导升级至 7 步，新增 M1/M2 与旋钮 → `Num 0/1/4/5/6` 图文指引；支持备份 384B、分片写 `0x1B`、`0x1A` 回读校验与异常自动回滚的一键配置与一键还原原厂（已实机验证通过）。
+- **原生按键采集框与分类快捷键预设**：新增 `ShortcutRecorderField`、`MacKeyCodeCatalog`（双向 `virtualKeyCode ↔ HID Usage`）及 5 大类 `ShortcutPresetCatalog`（macOS 系统、办公与通用、Photoshop、Final Cut Pro、开发与效率）。
+- **CLI 只读探针与跨机 Hook 路径解析**：`yogopulse-cli` 新增 `battery` 与 `onboard-dump`；`HookConfigManager` 优先解析当前 `Bundle.main` 内 `yogopulse-cli`（Debug & Release 测试 **173/173** 全绿零警告）。
+
+### 变更（Changed）
+- 移除动作编辑区常驻快捷预设行，动作类型排序调整为「打开应用 → 系统指令 → 快捷键 → 切换场景 → 点阵亮度」。
+
+## [1.1.0] - 2026-12-23
+
+### 新增（Added）
+- **三层正交 V3 实景键盘与共享 Metal 24 棱乳白长虹玻璃**：概览页与按键与场景页固定采用实景键盘，键井硬裁剪实时 RGB 发光层消除移动黑影，右上角内嵌原生 `MTKView` 长虹玻璃折射着色器，深浅色外观切换自动释放另一套贴图缓存。
+- **V3 比例 2D 画板与单图 `YOGO 75` 标志**：对齐官方 V3 建模几何重绘右侧控件列，右下角使用纯白透明底单图 `yogo75-badge.png`。
+- **单点阵「AI 与小组件」工作台**：整合为唯一 `176×176` 点阵屏预览，主导航「实时 / AI 样式 / 输入法」提至右上角强调色胶囊，配色块对称排布为 `3×3`。
+- **统一液态玻璃胶囊滑块**：新增 `CapsuleSegmentedControl`（`.primaryNav` / `.regular` / `.compact`），清零全应用 12 处旧分段控件。
+
+### 变更（Changed）
+- 灯效工作室顶部整机画布锁定 `2000/760` 固定宽高比与常驻 `24pt` 状态栏，下方点阵内框锁定 `196×196`，切换 `画板 ↔ 实景` 零像素位移。
+- 全部背光动画统一为全黑起止平滑淡入淡出（测试 **162/162** 全绿）。
+
+## [1.0.0] - 2026-12-23
+
+### 新增（Added）
+- 首个开源正式版：**YogoPulse**（原 YogoControl 全面重命名，零第三方依赖，Swift 6.4 严格并发，macOS 15.0+ Apple Silicon）。
+- **三层设备隔离**：严格校验 VID `0x373B` / PID `0x119B` & `0x11FF` / `0xFF60:0x61` 与 `0x12` 6×6 点阵能力位，拒绝接管非 PRO / 减配型号。
+- **实时灯光引擎与跨通道恢复**：支持有线 USB / 2.4G 双通道原子切换与 `56B ↔ 64B` 恢复快照保护、粉孤岛轴背光白平衡校准、6×6 点阵与 84 键动画工作室及素材库。
+- **AI Agent 状态联动与输入法角标**：内置 Codex / Antigravity 双源状态聚合、`centeredIcon` 6×5 赛博波纹（30 FPS）、`ai-events.ndjson` 2 MB 原子轮转、旋钮 AI 联动及 Carbon HIToolbox 输入法「中/英」角标。
+- **体验与交付基础设施**：菜单栏液态玻璃控制中心、5 大固定分区主控制台、6 页首次使用图文引导、MIT 开源署名及 `scripts/uninstall-app.sh` 安全卸载脚本。
+
+[1.2.2]: https://github.com/G3NSOU/YogoPulse/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/G3NSOU/YogoPulse/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/G3NSOU/YogoPulse/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/G3NSOU/YogoPulse/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/G3NSOU/YogoPulse/releases/tag/v1.0.0
