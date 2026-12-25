@@ -93,12 +93,9 @@ struct OverviewView: View {
                                         ? Color.secondary.opacity(0.45)
                                         : Color.secondary
                                 )
-                                .frame(width: 24, height: 24)
-                                .background(
-                                    Circle()
-                                        .fill(Color.primary.opacity(0.06))
-                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
-                                )
+                                .offset(y: -1.1)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)

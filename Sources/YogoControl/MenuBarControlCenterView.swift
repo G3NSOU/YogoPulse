@@ -621,8 +621,9 @@ struct MenuBarControlCenterView: View {
                             ? Color.secondary.opacity(0.45)
                             : Color.secondary
                     )
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
+                    .offset(y: -1.0)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown || !isSelectedTransportOnline)
