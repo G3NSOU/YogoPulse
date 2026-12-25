@@ -138,7 +138,9 @@ import YogoCore
 
     // Stop variants:
     let stopContinue = #"{"hookEventName":"Stop","conversationId":"conv-c","continuationActive":true,"terminationReason":"NO_TOOL_CALL","error":""}"#
-    #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopContinue.utf8), fallbackTimestamp: fallback)?.event.state == .working)
+    let stopContinueRes = try #require(AntigravityEventAdapter.parseHookEvent(from: Data(stopContinue.utf8), fallbackTimestamp: fallback))
+    #expect(stopContinueRes.event.state == .completed)
+    #expect(stopContinueRes.continuationActive == true)
 
     let stopCancelled = #"{"hookEventName":"Stop","conversationId":"conv-c","terminationReason":"USER_CANCELED","error":""}"#
     #expect(AntigravityEventAdapter.parseHookEvent(from: Data(stopCancelled.utf8), fallbackTimestamp: fallback)?.event.state == .cancelled)

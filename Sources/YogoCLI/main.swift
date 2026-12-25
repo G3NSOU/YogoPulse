@@ -95,10 +95,11 @@ private struct HookCLIOptions {
     var scope: HookTargetScope = .all
     var agyHooksURL: URL?
     var codexHooksURL: URL?
+    var codexConfigURL: URL?
     var backupDirectoryURL: URL?
 }
 
-private let hooksUsage = "Usage: yogopulse-cli hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>]"
+private let hooksUsage = "Usage: yogopulse-cli hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--codex-config <path>] [--backup-dir <path>]"
 
 private func parseHookCLIOptions(_ args: ArraySlice<String>, allowSource: Bool) -> HookCLIOptions? {
     var options = HookCLIOptions()
@@ -116,6 +117,8 @@ private func parseHookCLIOptions(_ args: ArraySlice<String>, allowSource: Bool) 
             options.agyHooksURL = URL(fileURLWithPath: value)
         case "--codex-hooks":
             options.codexHooksURL = URL(fileURLWithPath: value)
+        case "--codex-config":
+            options.codexConfigURL = URL(fileURLWithPath: value)
         case "--backup-dir":
             options.backupDirectoryURL = URL(fileURLWithPath: value, isDirectory: true)
         default:
@@ -140,6 +143,7 @@ private func formatCodexState(_ state: CodexHookInstallState) -> String {
     switch state {
     case .notInstalled: "未安装"
     case .enabled: "已启用 (yogopulse-cli event)"
+    case .pendingTrust(let trusted, let installed): "待 Codex 信任 (\(trusted)/\(installed))（请在终端运行 codex 后输入 /hooks 放行；放行前由 JSONL 自动兜底）"
     case .partial(let installed, let expected): "部分启用 (\(installed)/\(expected))"
     case .missingConfigFile: "配置文件不存在"
     }
@@ -164,6 +168,7 @@ private func runHooksCommand(arguments: [String]) throws {
     let manager = HookConfigManager(
         agyHooksURL: options.agyHooksURL ?? defaultManager.agyHooksURL,
         codexHooksURL: options.codexHooksURL ?? defaultManager.codexHooksURL,
+        codexConfigURL: options.codexConfigURL ?? defaultManager.codexConfigURL,
         backupDirectoryURL: options.backupDirectoryURL ?? defaultManager.backupDirectoryURL,
         yogoctlPath: defaultManager.yogoctlPath
     )

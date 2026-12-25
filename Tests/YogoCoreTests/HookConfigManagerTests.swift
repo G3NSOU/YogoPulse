@@ -58,6 +58,7 @@ private func makeHookTestTempDir() throws -> URL {
     let manager = HookConfigManager(
         agyHooksURL: agyURL,
         codexHooksURL: codexURL,
+        codexConfigURL: dir.appendingPathComponent("codex/config.toml"),
         backupDirectoryURL: backupDir
     )
 
@@ -151,6 +152,7 @@ private func makeHookTestTempDir() throws -> URL {
     let manager = HookConfigManager(
         agyHooksURL: agyURL,
         codexHooksURL: codexURL,
+        codexConfigURL: dir.appendingPathComponent("codex/config.toml"),
         backupDirectoryURL: backupDir
     )
 
@@ -213,6 +215,7 @@ private func makeHookTestTempDir() throws -> URL {
     let manager = HookConfigManager(
         agyHooksURL: agyURL,
         codexHooksURL: codexURL,
+        codexConfigURL: dir.appendingPathComponent("codex/config.toml"),
         backupDirectoryURL: backupDir
     )
 
@@ -232,4 +235,125 @@ private func makeHookTestTempDir() throws -> URL {
     #expect(status.agy.hasBackup == false)
     #expect(status.codex.state == .enabled)
     #expect(status.codex.hasBackup == false)
+}
+
+@Test func codexHookStatusDetectsConfigTomlTrustState() throws {
+    let dir = try makeHookTestTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let agyURL = dir.appendingPathComponent("gemini/hooks.json")
+    let codexURL = dir.appendingPathComponent("codex/hooks.json")
+    let configURL = dir.appendingPathComponent("codex/config.toml")
+    let backupDir = dir.appendingPathComponent("backups")
+    try FileManager.default.createDirectory(at: codexURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+    let orcaEntry: [String: Any] = [
+        "hooks": [
+            [
+                "type": "command",
+                "command": "/bin/sh /Users/test/.orca/agent-hooks/codex-hook.sh",
+                "timeout": 10,
+                "statusMessage": "Reporting status to Orca"
+            ]
+        ]
+    ]
+    let initialCodex: [String: Any] = [
+        "hooks": [
+            "UserPromptSubmit": [orcaEntry],
+            "Stop": [orcaEntry]
+        ]
+    ]
+    var initialData = try JSONSerialization.data(
+        withJSONObject: initialCodex,
+        options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    )
+    initialData.append(0x0A)
+    try initialData.write(to: codexURL)
+
+    let manager = HookConfigManager(
+        agyHooksURL: agyURL,
+        codexHooksURL: codexURL,
+        codexConfigURL: configURL,
+        backupDirectoryURL: backupDir
+    )
+    try manager.enableCodex()
+
+    // 1. No config.toml -> falls back to .enabled (10/10 trusted).
+    let noConfigStatus = manager.status().codex
+    #expect(noConfigStatus.state == .enabled)
+    #expect(noConfigStatus.trustedEntryCount == 10)
+    #expect(noConfigStatus.existingEntryCount == 2)
+
+    let fakeHash = "sha256:" + String(repeating: "a", count: 64)
+    let eventSnakePairs: [(String, Int)] = [
+        ("user_prompt_submit", 1),
+        ("pre_tool_use", 0),
+        ("post_tool_use", 0),
+        ("permission_request", 0),
+        ("interrupt", 0),
+        ("stop", 1),
+        ("session_start", 0),
+        ("session_end", 0),
+        ("subagent_start", 0),
+        ("subagent_stop", 0)
+    ]
+
+    // 2. config.toml exists with 0/10 trusted Yogo entries (only Orca entry trusted).
+    let zeroTrustedTOML = """
+    [hooks.state]
+
+    [hooks.state."\(codexURL.path):stop:0:0"]
+    enabled = true
+    trusted_hash = "\(fakeHash)"
+    """
+    try zeroTrustedTOML.write(to: configURL, atomically: true, encoding: .utf8)
+    let zeroStatus = manager.status().codex
+    #expect(zeroStatus.state == .pendingTrust(trustedCount: 0, installedCount: 10))
+    #expect(zeroStatus.trustedEntryCount == 0)
+    #expect(zeroStatus.existingEntryCount == 2)
+
+    // 3. Partial trust (3/10).
+    let partialSections = eventSnakePairs.prefix(3).map { name, idx in
+        """
+        [hooks.state."\(codexURL.path):\(name):\(idx):0"]
+        enabled = true
+        trusted_hash = "\(fakeHash)" # inline comment
+        """
+    }.joined(separator: "\n\n")
+    try partialSections.write(to: configURL, atomically: true, encoding: .utf8)
+    let partialStatus = manager.status().codex
+    #expect(partialStatus.state == .pendingTrust(trustedCount: 3, installedCount: 10))
+    #expect(partialStatus.trustedEntryCount == 3)
+
+    // 4. All 10/10 trusted and enabled -> .enabled.
+    let allTrustedSections = eventSnakePairs.map { name, idx in
+        """
+        [hooks.state."\(codexURL.path):\(name):\(idx):0"]
+        enabled = true
+        trusted_hash = "\(fakeHash)"
+        """
+    }.joined(separator: "\n\n")
+    try allTrustedSections.write(to: configURL, atomically: true, encoding: .utf8)
+    let allStatus = manager.status().codex
+    #expect(allStatus.state == .enabled)
+    #expect(allStatus.trustedEntryCount == 10)
+
+    // 5. One entry explicitly disabled -> .pendingTrust(9, 10).
+    let oneDisabledSections = eventSnakePairs.enumerated().map { offset, pair in
+        let enabledFlag = (offset == 0) ? "false" : "true"
+        return """
+        [hooks.state."\(codexURL.path):\(pair.0):\(pair.1):0"]
+        enabled = \(enabledFlag)
+        trusted_hash = "\(fakeHash)"
+        """
+    }.joined(separator: "\n\n")
+    try oneDisabledSections.write(to: configURL, atomically: true, encoding: .utf8)
+    let oneDisabledStatus = manager.status().codex
+    #expect(oneDisabledStatus.state == .pendingTrust(trustedCount: 9, installedCount: 10))
+    #expect(oneDisabledStatus.trustedEntryCount == 9)
+
+    // Verify non-Yogo entries remain untouched and config.toml is never mutated.
+    let configAfter = try String(contentsOf: configURL, encoding: .utf8)
+    #expect(configAfter == oneDisabledSections)
+    #expect(oneDisabledStatus.existingEntryCount == 2)
 }

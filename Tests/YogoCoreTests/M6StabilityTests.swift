@@ -205,6 +205,7 @@ struct M6StabilityTests {
         let manager = HookConfigManager(
             agyHooksURL: agyURL,
             codexHooksURL: codexURL,
+            codexConfigURL: tempDir.appendingPathComponent("codex-config.toml"),
             backupDirectoryURL: backupDir,
             yogoctlPath: "/Applications/YogoPulse.app/Contents/MacOS/yogopulse-cli"
         )

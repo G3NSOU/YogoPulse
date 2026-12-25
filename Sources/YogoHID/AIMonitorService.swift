@@ -443,6 +443,9 @@ public actor AIMonitorService {
 
     private func ingestEventWithCorrelation(_ rawEvent: AIEvent, now: Date) {
         guard rawEvent.task.source == .codex else {
+            guard supersedePriorTurnsInSameSession(for: rawEvent, now: now) else {
+                return
+            }
             let accepted = aggregator.ingest(rawEvent, now: now)
             updatePendingApprovalEscalation(for: rawEvent, accepted: accepted)
             return
@@ -481,6 +484,9 @@ public actor AIMonitorService {
                 return
             }
 
+            guard supersedePriorTurnsInSameSession(for: rawEvent, now: now) else {
+                return
+            }
             aggregator.ingest(rawEvent, now: now)
 
         case .canonicalTurn(let sessionPrefix):
@@ -490,6 +496,9 @@ public actor AIMonitorService {
                 incomingEvent: rawEvent,
                 now: now
             )
+            guard supersedePriorTurnsInSameSession(for: rawEvent, now: now) else {
+                return
+            }
             let accepted = aggregator.ingest(rawEvent, now: now)
             if accepted || !rawEvent.state.isTerminal {
                 if rawEvent.state.isTerminal {
@@ -508,8 +517,71 @@ public actor AIMonitorService {
             }
 
         case .bareSession:
+            guard supersedePriorTurnsInSameSession(for: rawEvent, now: now) else {
+                return
+            }
             aggregator.ingest(rawEvent, now: now)
         }
+    }
+
+    private func sessionGroupKey(for task: AITaskID) -> String? {
+        guard !task.identifier.hasPrefix("sim-") else { return nil }
+        switch task.source {
+        case .codex:
+            switch classifyCodexTask(task) {
+            case .syntheticHookRun(let sessionPrefix),
+                 .canonicalTurn(let sessionPrefix),
+                 .bareSession(let sessionPrefix):
+                return sessionPrefix
+            }
+        case .antigravity:
+            if let hashIndex = task.identifier.firstIndex(of: "#") {
+                return String(task.identifier[..<hashIndex])
+            }
+            return task.identifier
+        case .custom:
+            return nil
+        }
+    }
+
+    private func supersedePriorTurnsInSameSession(for incoming: AIEvent, now: Date) -> Bool {
+        guard !incoming.id.isEmpty,
+              !incoming.task.identifier.isEmpty,
+              incoming.occurredAt.timeIntervalSinceReferenceDate.isFinite,
+              incoming.occurredAt <= now,
+              now.timeIntervalSince(incoming.occurredAt) <= aggregator.policy.historyRetention else {
+            return false
+        }
+        guard let groupKey = sessionGroupKey(for: incoming.task) else {
+            return true
+        }
+        let sameSessionOthers = aggregator.visibleTasks(now: now).filter { existing in
+            existing.task.source == incoming.task.source
+                && existing.task != incoming.task
+                && sessionGroupKey(for: existing.task) == groupKey
+        }
+        guard !sameSessionOthers.isEmpty else {
+            return true
+        }
+        if sameSessionOthers.contains(where: { $0.occurredAt > incoming.occurredAt }) {
+            return false
+        }
+
+        for existing in sameSessionOthers {
+            aggregator.removeTask(existing.task)
+            acknowledgedEventIDs.removeValue(forKey: existing.task)
+            pendingApprovalEscalations.removeValue(forKey: existing.task)
+            if focusedTaskID == existing.task {
+                focusedTaskID = incoming.task
+            }
+            if activeCodexTurnBySession[groupKey] == existing.task {
+                activeCodexTurnBySession.removeValue(forKey: groupKey)
+            }
+            if recentTerminalCodexTurnBySession[groupKey] == existing.task {
+                recentTerminalCodexTurnBySession.removeValue(forKey: groupKey)
+            }
+        }
+        return true
     }
 
     private func migrateSyntheticCodexTasks(

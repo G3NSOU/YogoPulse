@@ -149,3 +149,11 @@ import YogoCore
     let stopQuota = #"{"hook_event_name":"Stop","session_id":"sess-q","turn_id":"t-q4","stop_reason":"rate_limit_exceeded"}"#
     #expect(CodexEventAdapter.hookEvent(from: Data(stopQuota.utf8), fallbackTimestamp: fallback)?.state == .failed)
 }
+
+@Test func codexSubagentStopRemainsWorkingWithoutCompletingMainTurn() throws {
+    let fallback = Date(timeIntervalSince1970: 1_797_831_200)
+    let subagentStop = #"{"hook_event_name":"SubagentStop","session_id":"sess-sub","turn_id":"turn-main","subagent_id":"sub-1","stop_hook_active":true}"#
+    let event = try #require(CodexEventAdapter.hookEvent(from: Data(subagentStop.utf8), fallbackTimestamp: fallback))
+    #expect(event.state == .working)
+    #expect(event.task == AITaskID(source: .codex, identifier: "sess-sub:turn-main"))
+}

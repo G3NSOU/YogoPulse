@@ -237,3 +237,88 @@ private func makeTempDir() throws -> URL {
     #expect(customResult.emittedEvent?.state == .working)
     #expect(customResult.emittedEvent?.title == "Deploying")
 }
+
+@Test func agyContinuationStopClosesTurnSuppressesLatePostToolUseAndAdvancesOnNextInvocation() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let ndjsonURL = dir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = dir.appendingPathComponent("hook-run-state.json")
+    let baseDate = Date(timeIntervalSince1970: 1_797_835_000)
+
+    // 1. Turn 1 starts.
+    let r1 = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreInvocation","conversationId":"conv-goal","invocationNum":0}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, eventName: "PreInvocation", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate }
+    )
+    #expect(r1.emittedEvent?.task.identifier == "conv-goal#run-1")
+    #expect(r1.emittedEvent?.state == .working)
+
+    // 2. Stop with continuationActive: true MUST complete and mark turn terminal.
+    let r2 = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"Stop","conversationId":"conv-goal","continuationActive":true,"terminationReason":"NO_TOOL_CALL","error":""}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, eventName: "Stop", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.1) }
+    )
+    #expect(r2.emittedEvent?.task.identifier == "conv-goal#run-1")
+    #expect(r2.emittedEvent?.state == .completed)
+
+    // 3. Late PostToolUse arriving after Stop MUST be suppressed (no stray working on closed turn).
+    let latePost = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PostToolUse","conversationId":"conv-goal","stepIdx":99,"error":""}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, eventName: "PostToolUse", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.15) }
+    )
+    #expect(latePost.emittedEvent == nil)
+    #expect(latePost.stdoutResponse == "{}\n")
+
+    // 4. Subsequent PreInvocation with non-zero invocationNum (goal continuation) advances cleanly to #run-2.
+    let r3 = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreInvocation","conversationId":"conv-goal","invocationNum":3}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, eventName: "PreInvocation", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.2) }
+    )
+    #expect(r3.emittedEvent?.task.identifier == "conv-goal#run-2")
+    #expect(r3.emittedEvent?.state == .working)
+}
+
+@Test func codexSubagentStopKeepsMainTurnActiveUntilStop() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let ndjsonURL = dir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = dir.appendingPathComponent("hook-run-state.json")
+    let baseDate = Date(timeIntervalSince1970: 1_797_836_000)
+
+    let start = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"s-sub","transcript_path":"/Users/u/.codex/sessions/rollout-sub.jsonl","turn_id":"t-main"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate }
+    )
+    #expect(start.emittedEvent?.task.identifier == "rollout-sub.jsonl:t-main")
+    #expect(start.emittedEvent?.state == .working)
+
+    let subStop = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SubagentStop","session_id":"s-sub","subagent_id":"sub-7"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SubagentStop", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.1) }
+    )
+    #expect(subStop.emittedEvent?.task.identifier == "rollout-sub.jsonl:t-main")
+    #expect(subStop.emittedEvent?.state == .working)
+
+    let stop = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Stop","session_id":"s-sub"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "Stop", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.2) }
+    )
+    #expect(stop.emittedEvent?.task.identifier == "rollout-sub.jsonl:t-main")
+    #expect(stop.emittedEvent?.state == .completed)
+
+    let endAfterStop = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SessionEnd","session_id":"s-sub"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SessionEnd", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.3) }
+    )
+    #expect(endAfterStop.emittedEvent == nil)
+}

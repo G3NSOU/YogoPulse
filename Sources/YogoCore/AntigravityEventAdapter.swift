@@ -479,9 +479,6 @@ public enum AntigravityEventAdapter {
             }
             return .awaitingUser
         case "Stop":
-            if payload.continuationActive == true {
-                return .working
-            }
             if let reason = normalized(payload.terminationReason)?.uppercased() {
                 if cancelledTerminationReasons.contains(reason) {
                     return .cancelled

@@ -147,6 +147,7 @@ public enum CodexEventAdapter {
         let finishReason: String?
         let reason: String?
         let success: Bool?
+        let stopHookActive: Bool?
         let error: PresenceValue?
         let errorMessage: PresenceValue?
         let timestamp: FlexibleTimestamp?
@@ -163,6 +164,7 @@ public enum CodexEventAdapter {
             case finish_reason, finishReason
             case reason
             case success
+            case stop_hook_active, stopHookActive
             case error
             case error_message, errorMessage
             case timestamp
@@ -188,6 +190,7 @@ public enum CodexEventAdapter {
             finishReason = Self.firstString(in: container, keys: [.finish_reason, .finishReason])
             reason = try container.decodeIfPresent(String.self, forKey: .reason)
             success = try container.decodeIfPresent(Bool.self, forKey: .success)
+            stopHookActive = Self.firstBool(in: container, keys: [.stop_hook_active, .stopHookActive])
             error = try container.decodeIfPresent(PresenceValue.self, forKey: .error)
             errorMessage = (try? container.decodeIfPresent(PresenceValue.self, forKey: .error_message))
                 ?? (try? container.decodeIfPresent(PresenceValue.self, forKey: .errorMessage))
@@ -203,6 +206,18 @@ public enum CodexEventAdapter {
                 if let value = try? container.decodeIfPresent(String.self, forKey: key),
                    let trimmed = CodexEventAdapter.normalized(value) {
                     return trimmed
+                }
+            }
+            return nil
+        }
+
+        private static func firstBool(
+            in container: KeyedDecodingContainer<DynamicKey>,
+            keys: [DynamicKey]
+        ) -> Bool? {
+            for key in keys {
+                if let value = try? container.decodeIfPresent(Bool.self, forKey: key) {
+                    return value
                 }
             }
             return nil
@@ -431,13 +446,13 @@ public enum CodexEventAdapter {
         switch eventName {
         case "SessionStart", "PostCompact":
             return nil
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart":
+        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop":
             return .working
         case "PermissionRequest":
             return .awaitingUser
         case "Interrupt", "SessionEnd":
             return .cancelled
-        case "Stop", "SubagentStop":
+        case "Stop":
             let keywordValues = [payload.status, payload.stopReason, payload.finishReason, payload.reason]
                 .compactMap { normalized($0)?.lowercased() }
             if keywordValues.contains(where: { cancelledStatusKeywords.contains($0) }) {

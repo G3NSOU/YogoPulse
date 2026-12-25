@@ -373,7 +373,7 @@ struct AIMonitorServiceTests {
         try appendLine(try encodeCanonical(hookPrompt2), to: h.ndjsonURL)
         try appendLine(try encodeCanonical(hookPerm2), to: h.ndjsonURL)
         snap = await h.service.pollNow()
-        #expect(snap.visibleTasks.count == 2)
+        #expect(snap.visibleTasks.count == 1)
 
         let syntheticTask2 = AITaskID(source: .codex, identifier: "rollout-2026-12-21.jsonl#hook-run-2")
         _ = await h.service.focusTask(syntheticTask2)
@@ -385,7 +385,7 @@ struct AIMonitorServiceTests {
         snap = await h.service.pollNow()
 
         let canonicalTask2 = AITaskID(source: .codex, identifier: "rollout-2026-12-21.jsonl:turn-beta")
-        #expect(snap.visibleTasks.count == 2) // turn-alpha (completed) + turn-beta (awaitingUser), NO #hook-run-2!
+        #expect(snap.visibleTasks.count == 1) // turn-beta supersedes turn-alpha and migrates #hook-run-2!
         #expect(!snap.visibleTasks.contains(where: { $0.task == syntheticTask2 }))
         let migratedRow = try #require(snap.visibleTasks.first(where: { $0.task == canonicalTask2 }))
         #expect(migratedRow.state == .awaitingUser)
@@ -610,6 +610,100 @@ struct AIMonitorServiceTests {
         _ = await h.service.injectSyntheticEvent(waiting)
         let engineStatus = await h.engine.status()
         #expect(engineStatus.activeKeyLayerID == AIMonitorService.urgentAlertLayerID)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
+
+    @Test func sameSessionNewTurnSupersedesPriorTurnWhileKeepingDistinctSessionsSeparate() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        let t0 = h.clock.now
+        let codexSessionA = h.codexDir.appendingPathComponent("rollout-session-a.jsonl")
+        let codexSessionB = h.codexDir.appendingPathComponent("rollout-session-b.jsonl")
+
+        // 1. Codex session A turn-4 fails, then turn-5 starts -> only turn-5 remains.
+        let t4Fail = #"{"type":"event_msg","timestamp":"\#(formatISO(t0))","payload":{"type":"task_complete","turn_id":"turn-4","error":{"codex_error_info":"error"}}}"#
+        try appendLine(t4Fail, to: codexSessionA)
+        var snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 1)
+        #expect(snap.visibleTasks[0].task.identifier == "rollout-session-a.jsonl:turn-4")
+        #expect(snap.visibleTasks[0].state == .failed)
+
+        h.clock.advance(by: 1.0)
+        let t5Start = #"{"type":"event_msg","timestamp":"\#(formatISO(t0.addingTimeInterval(1.0)))","payload":{"type":"task_started","turn_id":"turn-5"}}"#
+        try appendLine(t5Start, to: codexSessionA)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 1)
+        #expect(snap.visibleTasks[0].task.identifier == "rollout-session-a.jsonl:turn-5")
+        #expect(snap.visibleTasks[0].state == .working)
+
+        // 2. Distinct Codex session B runs concurrently without evicting session A.
+        h.clock.advance(by: 0.5)
+        let bStart = #"{"type":"event_msg","timestamp":"\#(formatISO(t0.addingTimeInterval(1.5)))","payload":{"type":"task_started","turn_id":"turn-1"}}"#
+        try appendLine(bStart, to: codexSessionB)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 2)
+
+        // 3. Antigravity conversation A has stale working #run-1, then #run-2 starts -> only #run-2 remains.
+        let agyA1 = AIEvent(
+            id: "agy-a-r1",
+            task: AITaskID(source: .antigravity, identifier: "conv-a#run-1"),
+            state: .working,
+            occurredAt: t0.addingTimeInterval(1.6)
+        )
+        let agyB1 = AIEvent(
+            id: "agy-b-r1",
+            task: AITaskID(source: .antigravity, identifier: "conv-b#run-1"),
+            state: .working,
+            occurredAt: t0.addingTimeInterval(1.7)
+        )
+        h.clock.advance(by: 0.3)
+        try appendLine(try encodeCanonical(agyA1), to: h.ndjsonURL)
+        try appendLine(try encodeCanonical(agyB1), to: h.ndjsonURL)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 4)
+
+        let agyA2 = AIEvent(
+            id: "agy-a-r2",
+            task: AITaskID(source: .antigravity, identifier: "conv-a#run-2"),
+            state: .working,
+            occurredAt: t0.addingTimeInterval(2.0)
+        )
+        h.clock.advance(by: 0.3)
+        try appendLine(try encodeCanonical(agyA2), to: h.ndjsonURL)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 4)
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "conv-a#run-2" })
+        #expect(!snap.visibleTasks.contains { $0.task.identifier == "conv-a#run-1" })
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "conv-b#run-1" })
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "rollout-session-a.jsonl:turn-5" })
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "rollout-session-b.jsonl:turn-1" })
+
+        // 4. Stale replay from earlier turn must NOT resurrect or overwrite newer turn.
+        let staleA1 = AIEvent(
+            id: "agy-a-r1-late",
+            task: AITaskID(source: .antigravity, identifier: "conv-a#run-1"),
+            state: .awaitingUser,
+            occurredAt: t0.addingTimeInterval(1.8)
+        )
+        let staleCodexT4 = AIEvent(
+            id: "codex-a-t4-late",
+            task: AITaskID(source: .codex, identifier: "rollout-session-a.jsonl:turn-4"),
+            state: .failed,
+            occurredAt: t0.addingTimeInterval(0.5)
+        )
+        try appendLine(try encodeCanonical(staleA1), to: h.ndjsonURL)
+        try appendLine(try encodeCanonical(staleCodexT4), to: h.ndjsonURL)
+        snap = await h.service.pollNow()
+        #expect(snap.visibleTasks.count == 4)
+        #expect(!snap.visibleTasks.contains { $0.task.identifier == "conv-a#run-1" })
+        #expect(!snap.visibleTasks.contains { $0.task.identifier == "rollout-session-a.jsonl:turn-4" })
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "conv-a#run-2" })
+        #expect(snap.visibleTasks.contains { $0.task.identifier == "rollout-session-a.jsonl:turn-5" })
 
         await h.service.stop()
         await h.engine.stop()

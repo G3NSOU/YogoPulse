@@ -852,8 +852,26 @@ struct AIAndWidgetsView: View {
                     title: "Codex",
                     path: "~/.codex/hooks.json",
                     status: AppCoordinator.codexHookStateLabel(coordinator.hookStatus.codex.state),
+                    chipColor: {
+                        if case .pendingTrust = coordinator.hookStatus.codex.state {
+                            return .orange
+                        }
+                        return coordinator.hookStatus.codex.state == .enabled ? .green : .secondary
+                    }(),
+                    chipFilled: {
+                        if case .pendingTrust = coordinator.hookStatus.codex.state {
+                            return true
+                        }
+                        return coordinator.hookStatus.codex.state == .enabled
+                    }(),
                     healthy: true,
                     shieldText: "已保护 \(coordinator.hookStatus.codex.existingEntryCount) 个非 Yogo 条目",
+                    noticeText: {
+                        if case .pendingTrust = coordinator.hookStatus.codex.state {
+                            return "新版 Codex 需人工审阅 Hook：在终端运行 codex 并输入 /hooks 放行后点「刷新状态」；放行前已自动通过会话日志兜底监听"
+                        }
+                        return nil
+                    }(),
                     primaryActionTitle: "启用",
                     primaryAction: { Task { await coordinator.enableCodexHook() } },
                     disableAction: nil,
@@ -867,22 +885,27 @@ struct AIAndWidgetsView: View {
         title: String,
         path: String,
         status: String,
+        chipColor: Color? = nil,
+        chipFilled: Bool? = nil,
         healthy: Bool,
         shieldText: String,
+        noticeText: String? = nil,
         primaryActionTitle: String,
         primaryAction: @escaping () -> Void,
         disableAction: (() -> Void)?,
         uninstallAction: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let resolvedColor = chipColor ?? (status.contains("已启用") ? .green : .secondary)
+        let resolvedFilled = chipFilled ?? status.contains("已启用")
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 6)
                 StatusChip(
                     text: status,
-                    color: status.contains("已启用") ? .green : .secondary,
-                    filled: status.contains("已启用")
+                    color: resolvedColor,
+                    filled: resolvedFilled
                 )
             }
 
@@ -895,6 +918,13 @@ struct AIAndWidgetsView: View {
             Label(shieldText, systemImage: healthy ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
                 .font(.caption2)
                 .foregroundStyle(healthy ? Color.green : Color.red)
+
+            if let noticeText {
+                Label(noticeText, systemImage: "info.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 Button(primaryActionTitle, action: primaryAction)

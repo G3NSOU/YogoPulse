@@ -1614,6 +1614,7 @@ public final class AppCoordinator {
         switch state {
         case .notInstalled: "未安装"
         case .enabled: "已启用（10/10）"
+        case .pendingTrust(let trusted, let installed): "待 Codex 信任（\(trusted)/\(installed)）"
         case .partial(let installedCount, let expectedCount): "部分安装（\(installedCount)/\(expectedCount)）"
         case .missingConfigFile: "配置文件缺失"
         }

@@ -430,6 +430,7 @@ public enum HookEventIngestion {
         guard let conversationID = metadata.conversationID else { return nil }
         let stateKey = "agy:\(conversationID)"
         var resolvedRunIndex = 1
+        var shouldSuppressEvent = false
 
         mutateRunState(at: stateURL, now: now) { states in
             let prev = states[stateKey]
@@ -450,17 +451,21 @@ public enum HookEventIngestion {
             case "PreInvocation":
                 if prev == nil {
                     next.runIndex = 1
-                } else if metadata.invocationNum == 0 && (next.hasInvocation || next.isTurnTerminal) {
+                } else if next.isTurnTerminal || (metadata.invocationNum == 0 && next.hasInvocation) {
                     next.runIndex += 1
                 }
                 next.runIndex = max(1, next.runIndex)
                 next.hasInvocation = true
                 next.isTurnTerminal = false
+            case "PostToolUse":
+                if next.isTurnTerminal {
+                    shouldSuppressEvent = true
+                } else {
+                    next.runIndex = max(1, next.runIndex)
+                }
             case "Stop":
                 next.runIndex = max(1, next.runIndex)
-                if metadata.continuationActive != true {
-                    next.isTurnTerminal = true
-                }
+                next.isTurnTerminal = true
             case "SessionEnd":
                 next.runIndex = max(1, next.runIndex)
                 next.isTurnTerminal = true
@@ -468,9 +473,15 @@ public enum HookEventIngestion {
                 next.runIndex = max(1, next.runIndex)
             }
 
-            next.updatedAt = now
-            states[stateKey] = next
+            if !shouldSuppressEvent {
+                next.updatedAt = now
+                states[stateKey] = next
+            }
             resolvedRunIndex = next.runIndex
+        }
+
+        if shouldSuppressEvent {
+            return nil
         }
 
         guard let parsed = AntigravityEventAdapter.parseHookEvent(
@@ -589,6 +600,8 @@ public enum HookEventIngestion {
                 next.activeTurnID = nil
             case "SubagentStop":
                 next.runIndex = max(1, next.runIndex)
+                next.hasInvocation = true
+                next.isTurnTerminal = false
                 let turnID = metadata.explicitTurnID ?? next.activeTurnID
                 if let turnID {
                     resolvedTaskIdentifier = "\(prefix):\(turnID)"
