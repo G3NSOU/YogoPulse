@@ -677,7 +677,7 @@ public final class AppCoordinator {
                     transport: target,
                     patches: OnboardNormalLayerCodec.yogoPulseRecommendedPatches,
                     backupDirectory: backupDir,
-                    reason: "yogopulse-experimental-side-knob-remap"
+                    reason: "yogopulse-side-knob-remap"
                 )
             }
 
@@ -1216,9 +1216,7 @@ public final class AppCoordinator {
             default: return "打开 \(bundleID)"
             }
         case .shortcut(let keyCode, let modifiers):
-            let mods = ["command": "⌘", "control": "⌃", "option": "⌥", "shift": "⇧"]
-            let prefix = modifiers.map(\.rawValue).sorted().compactMap { mods[$0] }.joined()
-            return "快捷键 \(prefix)keyCode:\(keyCode)"
+            return "快捷键 \(MacKeyCodeCatalog.formatShortcut(keyCode: keyCode, modifiers: modifiers))"
         case .switchScene(let id):
             return "切换场景：\(id)"
         case .adjustDotMatrixBrightness(let delta):

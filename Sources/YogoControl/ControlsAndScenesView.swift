@@ -5,19 +5,19 @@ import YogoHID
 struct ControlsAndScenesView: View {
     private enum ActionKind: String, CaseIterable, Identifiable {
         case openApplication
+        case systemCommand
         case shortcut
         case switchScene
         case dotMatrixBrightness
-        case systemCommand
 
         var id: String { rawValue }
         var label: String {
             switch self {
             case .openApplication: "打开应用"
+            case .systemCommand: "系统指令"
             case .shortcut: "快捷键"
             case .switchScene: "切换场景"
             case .dotMatrixBrightness: "点阵亮度"
-            case .systemCommand: "系统指令"
             }
         }
     }
@@ -29,10 +29,6 @@ struct ControlsAndScenesView: View {
         ("Codex", "com.openai.codex"),
         ("Antigravity", "com.google.antigravity"),
         ("Antigravity IDE", "com.google.antigravity-ide")
-    ]
-    private let commonKeys: [(label: String, keyCode: UInt16)] = [
-        ("4（截图等）", 21), ("Space", 49), ("K", 40), ("P", 35),
-        ("C", 8), ("V", 9), ("Escape", 53), ("Return", 36)
     ]
 
     let coordinator: AppCoordinator
@@ -294,44 +290,6 @@ struct ControlsAndScenesView: View {
                     }
                 }
 
-                // Quick action presets
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("常用快捷预设")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    FlowLayout(spacing: 6, lineSpacing: 6) {
-                        Button("打开 Codex") {
-                            actionKind = .openApplication
-                            targetAppDisplayName = "Codex"
-                            targetBundleID = "com.openai.codex"
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-
-                        Button("打开 Antigravity") {
-                            actionKind = .openApplication
-                            targetAppDisplayName = "Antigravity"
-                            targetBundleID = "com.google.antigravity"
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-
-                        Button("Mac 休眠") {
-                            actionKind = .systemCommand
-                            selectedSystemCommand = .sleepMac
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-
-                        Button("打开 App 应用中心") {
-                            actionKind = .systemCommand
-                            selectedSystemCommand = .openAppLauncher
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-                }
-
                 // Action payload controls
                 actionDetailControls
 
@@ -426,16 +384,17 @@ struct ControlsAndScenesView: View {
         switch actionKind {
         case .openApplication:
             VStack(alignment: .leading, spacing: 6) {
-                FlowLayout(spacing: 8, lineSpacing: 6) {
-                    Menu("预设：\(targetAppDisplayName)") {
-                        ForEach(presetApps, id: \.bundleID) { app in
-                            Button(app.name) {
-                                targetAppDisplayName = app.name
-                                targetBundleID = app.bundleID
-                            }
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(presetApps, id: \.bundleID) { app in
+                        let selected = (targetBundleID == app.bundleID)
+                        Button(app.name) {
+                            targetAppDisplayName = app.name
+                            targetBundleID = app.bundleID
                         }
+                        .buttonStyle(.bordered)
+                        .tint(selected ? .accentColor : nil)
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
 
                     Button("选择应用…") {
                         if let picked = coordinator.pickApplicationBundleID() {
@@ -454,20 +413,47 @@ struct ControlsAndScenesView: View {
             }
 
         case .shortcut:
-            FlowLayout(spacing: 6, lineSpacing: 6) {
-                Picker("按键", selection: $shortcutKeyCode) {
-                    ForEach(commonKeys, id: \.keyCode) { item in
-                        Text(item.label).tag(item.keyCode)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 126)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    ShortcutRecorderField(
+                        keyCode: $shortcutKeyCode,
+                        modifiers: shortcutModifiersBinding,
+                        includeModifiersInDisplay: false
+                    )
+                    .id("\(selectedControl)-\(selectedGesture.rawValue)")
 
-                Toggle("⌘", isOn: $useCommand).toggleStyle(.button).controlSize(.small)
-                Toggle("⌃", isOn: $useControl).toggleStyle(.button).controlSize(.small)
-                Toggle("⌥", isOn: $useOption).toggleStyle(.button).controlSize(.small)
-                Toggle("⇧", isOn: $useShift).toggleStyle(.button).controlSize(.small)
+                    Toggle("⌘", isOn: $useCommand).toggleStyle(.button).controlSize(.small)
+                    Toggle("⌃", isOn: $useControl).toggleStyle(.button).controlSize(.small)
+                    Toggle("⌥", isOn: $useOption).toggleStyle(.button).controlSize(.small)
+                    Toggle("⇧", isOn: $useShift).toggleStyle(.button).controlSize(.small)
+                }
+
+                HStack(spacing: 8) {
+                    Menu("常用快捷键预设…") {
+                        ForEach(ShortcutPresetCategory.allCases) { category in
+                            Menu(category.title) {
+                                ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
+                                    Button("\(preset.title)（\(preset.shortcutText)）") {
+                                        shortcutKeyCode = preset.keyCode
+                                        useCommand = preset.modifiers.contains(.command)
+                                        useControl = preset.modifiers.contains(.control)
+                                        useOption = preset.modifiers.contains(.option)
+                                        useShift = preset.modifiers.contains(.shift)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+
+                    Spacer(minLength: 4)
+
+                    Text("当前：\(MacKeyCodeCatalog.formatShortcut(keyCode: shortcutKeyCode, modifiers: currentShortcutModifiers))")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
 
         case .switchScene:
@@ -488,13 +474,15 @@ struct ControlsAndScenesView: View {
             .controlSize(.small)
 
         case .systemCommand:
-            VStack(alignment: .leading, spacing: 5) {
-                Picker("系统指令", selection: $selectedSystemCommand) {
-                    ForEach(SystemCommand.allCases, id: \.self) { command in
-                        Text(command.label).tag(command)
-                    }
-                }
-                .controlSize(.small)
+            VStack(alignment: .leading, spacing: 6) {
+                CapsuleSegmentedControl(
+                    selection: $selectedSystemCommand,
+                    options: SystemCommand.allCases.map {
+                        CapsuleSegmentOption(value: $0, label: $0.label)
+                    },
+                    style: .regular,
+                    expandsToFill: true
+                )
                 Text(selectedSystemCommand == .sleepMac
                      ? "调用原生 /usr/bin/pmset sleepnow 立即进入睡眠。"
                      : "优先打开 macOS 26 Apps 应用中心，自动兼容回退 macOS 15 启动台。")
@@ -758,6 +746,27 @@ struct ControlsAndScenesView: View {
         case .systemCommand:
             return .systemCommand(selectedSystemCommand)
         }
+    }
+
+    private var currentShortcutModifiers: Set<ActionModifier> {
+        var mods: Set<ActionModifier> = []
+        if useCommand { mods.insert(.command) }
+        if useControl { mods.insert(.control) }
+        if useOption { mods.insert(.option) }
+        if useShift { mods.insert(.shift) }
+        return mods
+    }
+
+    private var shortcutModifiersBinding: Binding<Set<ActionModifier>> {
+        Binding(
+            get: { currentShortcutModifiers },
+            set: { mods in
+                useCommand = mods.contains(.command)
+                useControl = mods.contains(.control)
+                useOption = mods.contains(.option)
+                useShift = mods.contains(.shift)
+            }
+        )
     }
 
     private var inputActionsBinding: Binding<Bool> {

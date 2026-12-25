@@ -7,7 +7,7 @@ enum SideKeyKnobGuideStyle {
 }
 
 /// Illustrated walkthrough for mapping the YOGO 75 PRO side keys (M1/M2) and rotary knob
-/// to numpad trigger keys (`Num 0/1/4/5/6`), plus explicit user-confirmed experimental
+/// to numpad trigger keys (`Num 0/1/4/5/6`), plus explicit user-confirmed
 /// one-click onboard remapping and factory restoration.
 struct SideKeyKnobGuideCard: View {
     let coordinator: AppCoordinator
@@ -55,7 +55,7 @@ struct SideKeyKnobGuideCard: View {
                                     )
                                 }
                                 Text(allTargetsBound
-                                     ? "点击展开可查看 Num 0/1/4/5/6 映射说明，或执行实验性一键还原/重配。"
+                                     ? "点击展开可查看 Num 0/1/4/5/6 映射说明，或执行一键还原/重配。"
                                      : "原厂侧键与旋钮为媒体键，建议先映射为 Num 0/1/4/5/6 后再使用 YogoPulse 自定义动作。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -84,9 +84,9 @@ struct SideKeyKnobGuideCard: View {
                 isExpanded = !allTargetsBound
             }
         }
-        .alert("确认一键配置侧键与旋钮（实验性）？", isPresented: $showApplyConfirm) {
+        .alert("确认一键配置侧键与旋钮？", isPresented: $showApplyConfirm) {
             Button("取消", role: .cancel) {}
-            Button("备份并写入（实验性）") {
+            Button("备份并写入") {
                 Task { await coordinator.applyExperimentalSideAndKnobMapping() }
             }
         } message: {
@@ -146,7 +146,7 @@ struct SideKeyKnobGuideCard: View {
                     slotLabel: "旋钮逆时针 · 槽 112",
                     target: "Num 4",
                     swatch: .cyan,
-                    note: "候选"
+                    note: nil
                 )
                 mappingRow(
                     symbol: "circle.inset.filled",
@@ -160,7 +160,7 @@ struct SideKeyKnobGuideCard: View {
                     slotLabel: "旋钮顺时针 · 槽 113",
                     target: "Num 6",
                     swatch: .blue,
-                    note: "候选"
+                    note: nil
                 )
                 mappingRow(
                     symbol: "square.fill",
@@ -254,7 +254,7 @@ struct SideKeyKnobGuideCard: View {
             VStack(alignment: .leading, spacing: compact ? 5 : 6) {
                 guideStepRow(number: "1", title: "方式 A：官方 ATK HUB 改键", detail: "在网页驱动中将 M1/M2 与旋钮改为 Num 0/1/4/5/6 并保存。")
                 guideStepRow(number: "2", title: "在 YogoPulse「学习触发键」", detail: "切到「按键与场景」点选对应控件，按下一次即可绑定。")
-                guideStepRow(number: "3", title: "方式 B：下方实验性一键配置", detail: "直接由 YogoPulse 备份后写入 5 个槽位并自动绑定。")
+                guideStepRow(number: "3", title: "方式 B：下方一键配置", detail: "直接由 YogoPulse 备份后写入 5 个槽位并自动绑定。")
             }
         }
     }
@@ -285,7 +285,7 @@ struct SideKeyKnobGuideCard: View {
                     showApplyConfirm = true
                 } label: {
                     Label(
-                        coordinator.isOnboardKeymapBusy ? "正在写入并回读…" : "一键配置侧键与旋钮（实验性）",
+                        coordinator.isOnboardKeymapBusy ? "正在写入并回读…" : "一键配置侧键与旋钮",
                         systemImage: "wand.and.stars"
                     )
                 }
@@ -316,8 +316,8 @@ struct SideKeyKnobGuideCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else if !compact {
                 Text(coordinator.hasOnboardBackup
-                     ? "已存在 384B 普通层备份，随时可一键还原；实验性写入仅在您手动点击并确认后执行。"
-                     : "实验性功能仅在您手动点击并确认后执行，写入前会自动备份当前 384B 普通层。若旋钮方向与预期相反，可在 L3 对调 Num 4/6 绑定。")
+                     ? "已存在 384B 普通层备份，随时可一键还原；板载写入仅在您手动点击并确认后执行。"
+                     : "板载写入仅在您手动点击并确认后执行，写入前会自动备份当前 384B 普通层并在写后执行回读校验。")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -327,10 +327,10 @@ struct SideKeyKnobGuideCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.orange.opacity(0.08))
+                .fill(Color.accentColor.opacity(0.07))
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.22), lineWidth: 0.7)
+                        .strokeBorder(Color.accentColor.opacity(0.20), lineWidth: 0.7)
                 )
         )
     }

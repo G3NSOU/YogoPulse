@@ -295,4 +295,38 @@ struct OnboardHardwareModelsTests {
         )
         #expect(missing == nil)
     }
+
+    @Test("MacKeyCodeCatalog has collision-free bidirectional HID mappings and covers all shortcut presets")
+    func keyCodeCatalogAndShortcutPresets() {
+        var seenKeyCodes = Set<UInt16>()
+        var seenHIDUsages = Set<UInt8>()
+        for entry in MacKeyCodeCatalog.entries {
+            #expect(seenKeyCodes.insert(entry.keyCode).inserted)
+            if let usage = entry.hidUsage {
+                #expect(seenHIDUsages.insert(usage).inserted)
+                #expect(MacKeyCodeCatalog.keyCode(forHIDUsage: usage) == entry.keyCode)
+                #expect(MacKeyCodeCatalog.hidUsage(forKeyCode: entry.keyCode) == usage)
+            }
+        }
+
+        // Spot-check key labels & canonical modifier order
+        #expect(MacKeyCodeCatalog.formatShortcut(keyCode: 21, modifiers: [.command, .shift]) == "⇧⌘4")
+        #expect(MacKeyCodeCatalog.formatShortcut(keyCode: 12, modifiers: [.control, .command]) == "⌃⌘Q")
+        #expect(MacKeyCodeCatalog.formatShortcut(keyCode: 30, modifiers: []) == "]")
+        #expect(MacKeyCodeCatalog.formatShortcut(keyCode: 123, modifiers: [.shift]) == "⇧←")
+        #expect(MacKeyCodeCatalog.formatShortcut(keyCode: 11, modifiers: [.command]) == "⌘B")
+        #expect(MacKeyCodeCatalog.label(for: 250) == "Key 250")
+
+        // Every category has non-empty presets and every preset resolves to a known catalog label
+        for category in ShortcutPresetCategory.allCases {
+            let items = ShortcutPresetCatalog.presets(in: category)
+            #expect(!items.isEmpty)
+            for item in items {
+                #expect(!MacKeyCodeCatalog.label(for: item.keyCode).hasPrefix("Key "))
+            }
+        }
+        #expect(ShortcutPresetCatalog.presets(in: .photoshop).contains { $0.title == "画笔放大" && $0.keyCode == 30 })
+        #expect(ShortcutPresetCatalog.presets(in: .photoshop).contains { $0.title == "画布旋转工具" && $0.keyCode == 15 })
+        #expect(ShortcutPresetCatalog.presets(in: .finalCutPro).contains { $0.title == "在指针处剪切" && $0.keyCode == 11 })
+    }
 }

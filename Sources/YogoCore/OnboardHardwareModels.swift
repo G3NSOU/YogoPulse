@@ -367,8 +367,8 @@ public enum OnboardRemapSlot: Int, CaseIterable, Codable, Identifiable, Sendable
         switch self {
         case .sideUpper: "原厂 30 CB 01"
         case .sideLower: "原厂 30 CF 00"
-        case .rotaryCounterclockwise: "原厂 50 47 00（音量-候选）"
-        case .rotaryClockwise: "原厂 50 48 00（音量+候选）"
+        case .rotaryCounterclockwise: "原厂 50 47 00（音量-）"
+        case .rotaryClockwise: "原厂 50 48 00（音量+）"
         case .rotaryPress: "原厂 30 E2 00（静音）"
         }
     }
