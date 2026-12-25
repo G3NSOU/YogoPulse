@@ -329,4 +329,56 @@ struct OnboardHardwareModelsTests {
         #expect(ShortcutPresetCatalog.presets(in: .photoshop).contains { $0.title == "画布旋转工具" && $0.keyCode == 15 })
         #expect(ShortcutPresetCatalog.presets(in: .finalCutPro).contains { $0.title == "在指针处剪切" && $0.keyCode == 11 })
     }
+
+    @Test("Expanded SystemCommand categories and openPath action round-trip cleanly")
+    func expandedSystemCommandsAndOpenPath() throws {
+        // Every category is non-empty and all commands carry non-empty label & detail
+        for category in SystemCommandCategory.allCases {
+            let cmds = SystemCommand.commands(in: category)
+            #expect(!cmds.isEmpty)
+            for cmd in cmds {
+                #expect(!cmd.label.isEmpty)
+                #expect(!cmd.detailDescription.isEmpty)
+                let encoded = try JSONEncoder().encode(KeyboardAction.systemCommand(cmd))
+                let decoded = try JSONDecoder().decode(KeyboardAction.self, from: encoded)
+                #expect(decoded == .systemCommand(cmd))
+            }
+        }
+
+        // openPath round-trip + empty-path validation rejection
+        let openRule = GestureActionRule(control: .sideUpper, gesture: .singlePress, action: .openPath(path: "~/Downloads"))
+        var config = YogoConfiguration.defaultConfiguration()
+        config.scenes[0].actionRules.append(openRule)
+        let data = try JSONEncoder().encode(config)
+        let decodedConfig = try JSONDecoder().decode(YogoConfiguration.self, from: data)
+        #expect(decodedConfig.scenes[0].actionRules.contains(openRule))
+
+        var badConfig = YogoConfiguration.defaultConfiguration()
+        badConfig.scenes[0].actionRules.append(
+            GestureActionRule(control: .sideUpper, gesture: .singlePress, action: .openPath(path: "   "))
+        )
+        #expect(throws: YogoConfigurationError.invalidIdentifier) {
+            _ = try YogoConfiguration(
+                preferences: badConfig.preferences,
+                triggers: badConfig.triggers,
+                animations: badConfig.animations,
+                scenes: badConfig.scenes,
+                defaultSceneID: badConfig.defaultSceneID
+            )
+        }
+
+        // ActionMapping also rejects blank openPath
+        #expect(throws: ActionMappingError.invalidIdentifier) {
+            _ = try ActionMapping(rules: [
+                ActionRule(control: .sideLower, action: .openPath(path: ""))
+            ])
+        }
+
+        // SystemPathFormatter tilde normalization
+        #expect(SystemPathFormatter.abbreviateHome("/Users/alice/Downloads", homePath: "/Users/alice") == "~/Downloads")
+        #expect(SystemPathFormatter.abbreviateHome("/Users/alice", homePath: "/Users/alice") == "~")
+        #expect(SystemPathFormatter.abbreviateHome("/Volumes/Work", homePath: "/Users/alice") == "/Volumes/Work")
+        #expect(SystemPathFormatter.expandHome("~/Downloads", homePath: "/Users/alice") == "/Users/alice/Downloads")
+        #expect(SystemPathFormatter.expandHome("~", homePath: "/Users/alice") == "/Users/alice")
+    }
 }

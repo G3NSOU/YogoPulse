@@ -14,6 +14,7 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
     case confirmationBlockedForCustomSource
     case confirmationBlockedNotFrontmost(expected: [String], actual: String?)
     case systemCommandFailed(String)
+    case pathNotFound(String)
 
     public var errorDescription: String? {
         switch self {
@@ -29,6 +30,8 @@ public enum SystemActionError: Error, LocalizedError, Sendable {
             "当前前台应用（\(actual ?? "未知")）不是目标 AI 窗口（\(expected.joined(separator: " / "))），已阻止发送确认按键。"
         case .systemCommandFailed(let detail):
             "执行系统指令失败：\(detail)"
+        case .pathNotFound(let path):
+            "未找到指定文件夹或文件：\(path)"
         }
     }
 }
@@ -156,23 +159,60 @@ public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivatin
             } else {
                 try await executeSystemCommand(command)
             }
+        case .openPath(let path):
+            try await openPath(path)
         }
     }
 
     private func executeSystemCommand(_ command: SystemCommand) async throws {
         switch command {
-        case .sleepMac:
-            try await sleepMac()
+        case .missionControl:
+            try await runProcess(
+                executablePath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control",
+                arguments: []
+            )
+        case .showDesktop:
+            try await runProcess(
+                executablePath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control",
+                arguments: ["1"]
+            )
+        case .appExpose:
+            try await runProcess(
+                executablePath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control",
+                arguments: ["2"]
+            )
         case .openAppLauncher:
             try await openAppLauncher()
+        case .openScreenshotTool:
+            try await openPath("/System/Applications/Utilities/Screenshot.app")
+        case .toggleMute:
+            try toggleSystemOutputMute()
+        case .openSystemSettings:
+            try await openSystemSettings()
+        case .openDownloadsFolder:
+            try await openPath("~/Downloads")
+        case .openDesktopFolder:
+            try await openPath("~/Desktop")
+        case .openDocumentsFolder:
+            try await openPath("~/Documents")
+        case .sleepDisplay:
+            try await runProcess(executablePath: "/usr/bin/pmset", arguments: ["displaysleepnow"])
+        case .lockScreen:
+            if AXIsProcessTrusted() {
+                try performShortcut(keyCode: 12, modifiers: [.control, .command])
+            } else {
+                try await runProcess(executablePath: "/usr/bin/pmset", arguments: ["displaysleepnow"])
+            }
+        case .sleepMac:
+            try await runProcess(executablePath: "/usr/bin/pmset", arguments: ["sleepnow"])
         }
     }
 
-    private func sleepMac() async throws {
+    private func runProcess(executablePath: String, arguments: [String]) async throws {
         try await Task.detached(priority: .userInitiated) {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            process.arguments = ["sleepnow"]
+            process.executableURL = URL(fileURLWithPath: executablePath)
+            process.arguments = arguments
             let stderrPipe = Pipe()
             process.standardError = stderrPipe
             try process.run()
@@ -181,10 +221,82 @@ public final class MacOSSystemActionExecutor: ActionExecuting, AIWindowActivatin
                 let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                 let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 throw SystemActionError.systemCommandFailed(
-                    errText.isEmpty ? "pmset sleepnow 退出码 \(process.terminationStatus)" : errText
+                    errText.isEmpty ? "\(URL(fileURLWithPath: executablePath).lastPathComponent) 退出码 \(process.terminationStatus)" : errText
                 )
             }
         }.value
+    }
+
+    private func toggleSystemOutputMute() throws {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var deviceSize = UInt32(MemoryLayout<AudioObjectID>.size)
+        var defaultDeviceAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        let devStatus = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defaultDeviceAddress,
+            0,
+            nil,
+            &deviceSize,
+            &deviceID
+        )
+        guard devStatus == noErr, deviceID != kAudioObjectUnknown else {
+            throw SystemActionError.systemCommandFailed("未检测到可用音频输出设备")
+        }
+
+        var muteAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &muteAddress) else {
+            throw SystemActionError.systemCommandFailed("当前音频输出设备不支持软件静音切换")
+        }
+
+        var isSettable: DarwinBoolean = false
+        guard AudioObjectIsPropertySettable(deviceID, &muteAddress, &isSettable) == noErr, isSettable.boolValue else {
+            throw SystemActionError.systemCommandFailed("当前音频输出设备静音属性为只读")
+        }
+
+        var currentMute: UInt32 = 0
+        var muteSize = UInt32(MemoryLayout<UInt32>.size)
+        let readStatus = AudioObjectGetPropertyData(deviceID, &muteAddress, 0, nil, &muteSize, &currentMute)
+        guard readStatus == noErr else {
+            throw SystemActionError.systemCommandFailed("读取静音状态失败 (\(readStatus))")
+        }
+
+        var nextMute: UInt32 = currentMute == 0 ? 1 : 0
+        let writeStatus = AudioObjectSetPropertyData(deviceID, &muteAddress, 0, nil, muteSize, &nextMute)
+        guard writeStatus == noErr else {
+            throw SystemActionError.systemCommandFailed("切换静音状态失败 (\(writeStatus))")
+        }
+    }
+
+    @MainActor
+    private func openSystemSettings() async throws {
+        guard let url = URL(string: "x-apple.systempreferences:"), NSWorkspace.shared.open(url) else {
+            throw SystemActionError.systemCommandFailed("无法打开系统设置")
+        }
+    }
+
+    @MainActor
+    private func openPath(_ rawPath: String) async throws {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SystemActionError.pathNotFound(rawPath)
+        }
+        let expanded = SystemPathFormatter.expandHome(trimmed)
+        guard FileManager.default.fileExists(atPath: expanded) else {
+            throw SystemActionError.pathNotFound(trimmed)
+        }
+        let url = URL(fileURLWithPath: expanded)
+        guard NSWorkspace.shared.open(url) else {
+            throw SystemActionError.systemCommandFailed("无法打开路径：\(trimmed)")
+        }
     }
 
     @MainActor

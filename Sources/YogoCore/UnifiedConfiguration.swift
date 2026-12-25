@@ -891,6 +891,7 @@ public struct YogoConfiguration: Codable, Equatable, Sendable {
                 switch rule.action {
                 case .openApplication(let bundleID): try Self.validateIdentifier(bundleID)
                 case .switchScene(let identifier): try Self.validateIdentifier(identifier)
+                case .openPath(let path): try Self.validateIdentifier(path)
                 case .shortcut, .adjustDotMatrixBrightness, .systemCommand: break
                 }
             }

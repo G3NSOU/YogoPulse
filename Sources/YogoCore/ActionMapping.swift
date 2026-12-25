@@ -19,15 +19,124 @@ public enum ActionModifier: String, Codable, Hashable, Sendable {
     case command, control, option, shift
 }
 
+public enum SystemCommandCategory: String, CaseIterable, Identifiable, Sendable {
+    case desktopAndWindows
+    case utilities
+    case folders
+    case powerAndLock
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .desktopAndWindows: "桌面与窗口"
+        case .utilities: "效率与工具"
+        case .folders: "文件夹与路径"
+        case .powerAndLock: "电源与锁屏"
+        }
+    }
+}
+
 public enum SystemCommand: String, Codable, CaseIterable, Hashable, Sendable {
-    case sleepMac
+    // 桌面与窗口
+    case missionControl
+    case appExpose
+    case showDesktop
     case openAppLauncher
+    // 效率与工具
+    case openScreenshotTool
+    case toggleMute
+    case openSystemSettings
+    // 常用文件夹
+    case openDownloadsFolder
+    case openDesktopFolder
+    case openDocumentsFolder
+    // 电源与锁屏
+    case sleepDisplay
+    case lockScreen
+    case sleepMac
+
+    public var category: SystemCommandCategory {
+        switch self {
+        case .missionControl, .appExpose, .showDesktop, .openAppLauncher:
+            .desktopAndWindows
+        case .openScreenshotTool, .toggleMute, .openSystemSettings:
+            .utilities
+        case .openDownloadsFolder, .openDesktopFolder, .openDocumentsFolder:
+            .folders
+        case .sleepDisplay, .lockScreen, .sleepMac:
+            .powerAndLock
+        }
+    }
 
     public var label: String {
         switch self {
-        case .sleepMac: "Mac 休眠"
+        case .missionControl: "调度中心"
+        case .appExpose: "当前应用所有窗口"
+        case .showDesktop: "显示桌面"
         case .openAppLauncher: "打开 App 应用中心"
+        case .openScreenshotTool: "截图与录屏工具栏"
+        case .toggleMute: "静音 / 取消静音"
+        case .openSystemSettings: "打开系统设置"
+        case .openDownloadsFolder: "打开「下载」文件夹"
+        case .openDesktopFolder: "打开「桌面」文件夹"
+        case .openDocumentsFolder: "打开「文稿」文件夹"
+        case .sleepDisplay: "立即息屏"
+        case .lockScreen: "锁定屏幕"
+        case .sleepMac: "Mac 休眠"
         }
+    }
+
+    public var detailDescription: String {
+        switch self {
+        case .missionControl: "呼出或收起 macOS 调度中心，免额外快捷键权限。"
+        case .appExpose: "平铺展示当前前台应用的所有窗口。"
+        case .showDesktop: "移开所有窗口以快速查看桌面文件。"
+        case .openAppLauncher: "优先打开 macOS 26 Apps 应用中心，自动兼容回退 macOS 15 启动台。"
+        case .openScreenshotTool: "呼出系统原生截图与录屏工具栏（Screenshot.app）。"
+        case .toggleMute: "通过 CoreAudio 切换默认音频输出设备的静音状态。"
+        case .openSystemSettings: "快速打开 macOS「系统设置」。"
+        case .openDownloadsFolder: "在 Finder 中打开 ~/Downloads 文件夹。"
+        case .openDesktopFolder: "在 Finder 中打开 ~/Desktop 文件夹。"
+        case .openDocumentsFolder: "在 Finder 中打开 ~/Documents 文件夹。"
+        case .sleepDisplay: "调用原生 pmset displaysleepnow 立即关闭显示器。"
+        case .lockScreen: "已授权辅助功能时发送 ⌃⌘Q 锁定屏幕，未授权时安全回退立即息屏。"
+        case .sleepMac: "调用原生 /usr/bin/pmset sleepnow 立即进入睡眠。"
+        }
+    }
+
+    public static func commands(in category: SystemCommandCategory) -> [SystemCommand] {
+        allCases.filter { $0.category == category }
+    }
+}
+
+public enum SystemPathFormatter {
+    public static func abbreviateHome(
+        _ path: String,
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> String {
+        let normalizedHome = homePath.hasSuffix("/") ? String(homePath.dropLast()) : homePath
+        if path == normalizedHome {
+            return "~"
+        }
+        if path.hasPrefix(normalizedHome + "/") {
+            return "~" + String(path.dropFirst(normalizedHome.count))
+        }
+        return path
+    }
+
+    public static func expandHome(
+        _ path: String,
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> String {
+        let normalizedHome = homePath.hasSuffix("/") ? String(homePath.dropLast()) : homePath
+        if path == "~" {
+            return normalizedHome
+        }
+        if path.hasPrefix("~/") {
+            return normalizedHome + String(path.dropFirst(1))
+        }
+        return path
     }
 }
 
@@ -37,6 +146,7 @@ public enum KeyboardAction: Codable, Equatable, Sendable {
     case switchScene(identifier: String)
     case adjustDotMatrixBrightness(delta: Double)
     case systemCommand(SystemCommand)
+    case openPath(path: String)
 }
 
 public struct ActionRule: Codable, Equatable, Identifiable, Sendable {
@@ -98,6 +208,7 @@ public struct ActionMapping: Codable, Equatable, Sendable {
             switch rule.action {
             case .openApplication(let bundleIdentifier): try Self.validateIdentifier(bundleIdentifier)
             case .switchScene(let identifier): try Self.validateIdentifier(identifier)
+            case .openPath(let path): try Self.validateIdentifier(path)
             case .shortcut, .adjustDotMatrixBrightness, .systemCommand: break
             }
         }

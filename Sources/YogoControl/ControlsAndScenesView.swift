@@ -43,9 +43,15 @@ struct ControlsAndScenesView: View {
     @State private var useControl = false
     @State private var useOption = false
     @State private var useShift = true
+    private enum SystemCommandSelection: Hashable {
+        case command(SystemCommand)
+        case customPath
+    }
+
     @State private var targetSceneID = YogoConfiguration.defaultSceneID
     @State private var brightnessDeltaStep: Double = 0.10
-    @State private var selectedSystemCommand: SystemCommand = .sleepMac
+    @State private var selectedSystemCommandSelection: SystemCommandSelection = .command(.missionControl)
+    @State private var targetOpenPath = "~/Downloads"
     @State private var selectedSceneID = YogoConfiguration.defaultSceneID
     @State private var newSceneName = ""
     @State private var newBundleIDDraft = ""
@@ -474,20 +480,60 @@ struct ControlsAndScenesView: View {
             .controlSize(.small)
 
         case .systemCommand:
-            VStack(alignment: .leading, spacing: 6) {
-                CapsuleSegmentedControl(
-                    selection: $selectedSystemCommand,
-                    options: SystemCommand.allCases.map {
-                        CapsuleSegmentOption(value: $0, label: $0.label)
-                    },
-                    style: .regular,
-                    expandsToFill: true
-                )
-                Text(selectedSystemCommand == .sleepMac
-                     ? "调用原生 /usr/bin/pmset sleepnow 立即进入睡眠。"
-                     : "优先打开 macOS 26 Apps 应用中心，自动兼容回退 macOS 15 启动台。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("系统指令", selection: $selectedSystemCommandSelection) {
+                    ForEach(SystemCommandCategory.allCases) { category in
+                        Section(category.title) {
+                            ForEach(SystemCommand.commands(in: category), id: \.self) { command in
+                                Text(command.label).tag(SystemCommandSelection.command(command))
+                            }
+                            if category == .folders {
+                                Text("打开指定文件夹 / 文件…").tag(SystemCommandSelection.customPath)
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+
+                switch selectedSystemCommandSelection {
+                case .command(let command):
+                    Text(command.detailDescription)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .customPath:
+                    VStack(alignment: .leading, spacing: 6) {
+                        FlowLayout(spacing: 6, lineSpacing: 6) {
+                            ForEach([
+                                ("下载", "~/Downloads"),
+                                ("桌面", "~/Desktop"),
+                                ("文稿", "~/Documents"),
+                                ("主目录", "~")
+                            ], id: \.1) { item in
+                                Button(item.0) {
+                                    targetOpenPath = item.1
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(targetOpenPath == item.1 ? .accentColor : nil)
+                                .controlSize(.small)
+                            }
+
+                            Button("选择文件夹 / 文件…") {
+                                if let picked = coordinator.pickPathForAction() {
+                                    targetOpenPath = picked
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        Text("路径：\(targetOpenPath)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
             }
         }
     }
@@ -721,7 +767,11 @@ struct ControlsAndScenesView: View {
             brightnessDeltaStep = delta >= 0 ? (delta >= 0.15 ? 0.20 : 0.10) : (delta <= -0.15 ? -0.20 : -0.10)
         case .systemCommand(let command):
             actionKind = .systemCommand
-            selectedSystemCommand = command
+            selectedSystemCommandSelection = .command(command)
+        case .openPath(let path):
+            actionKind = .systemCommand
+            selectedSystemCommandSelection = .customPath
+            targetOpenPath = SystemPathFormatter.abbreviateHome(path)
         }
     }
 
@@ -744,7 +794,13 @@ struct ControlsAndScenesView: View {
         case .dotMatrixBrightness:
             return .adjustDotMatrixBrightness(delta: brightnessDeltaStep)
         case .systemCommand:
-            return .systemCommand(selectedSystemCommand)
+            switch selectedSystemCommandSelection {
+            case .command(let command):
+                return .systemCommand(command)
+            case .customPath:
+                let cleaned = targetOpenPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .openPath(path: cleaned.isEmpty ? "~" : cleaned)
+            }
         }
     }
 

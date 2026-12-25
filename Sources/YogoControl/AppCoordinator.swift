@@ -1182,6 +1182,18 @@ public final class AppCoordinator {
         return (name, bundleID)
     }
 
+    public func pickPathForAction() -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.title = "选择要快速打开的文件夹或文件"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return SystemPathFormatter.abbreviateHome(url.path)
+    }
+
     public var currentAnimationFPSDescription: String {
         switch selectedTransport {
         case .wired:
@@ -1224,6 +1236,8 @@ public final class AppCoordinator {
             return percent >= 0 ? "点阵亮度 +\(percent)%" : "点阵亮度 \(percent)%"
         case .systemCommand(let command):
             return command.label
+        case .openPath(let path):
+            return "打开路径：\(SystemPathFormatter.abbreviateHome(path))"
         }
     }
 
