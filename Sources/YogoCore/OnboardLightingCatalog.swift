@@ -19,26 +19,26 @@ public struct OnboardBacklightModeInfo: Identifiable, Equatable, Sendable {
 
     public static let all: [OnboardBacklightModeInfo] = [
         .init(id: 0, name: "全灭", category: "全部", supportsBrightness: false, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
-        .init(id: 1, name: "彩虹流光1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 1, name: "彩虹流光1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
         .init(id: 2, name: "彩色呼吸", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
         .init(id: 3, name: "单色呼吸", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 4, name: "彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: true, note: nil),
+        .init(id: 4, name: "彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
         .init(id: 5, name: "单点亮", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: "按键触发点亮并随速度衰减"),
-        .init(id: 6, name: "彩色漩涡1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 7, name: "彩虹流光2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 8, name: "彩虹流光4", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 9, name: "光谱飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 10, name: "光谱飘动2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 11, name: "光谱飘动3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 6, name: "彩色漩涡1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 7, name: "彩虹流光2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 8, name: "彩虹流光4", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 9, name: "光谱飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 10, name: "光谱飘动2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 11, name: "光谱飘动3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
         .init(id: 12, name: "霓虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
         .init(id: 13, name: "彩虹雨滴", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 14, name: "彩色漩涡2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 15, name: "彩带飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 14, name: "彩色漩涡2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 15, name: "彩带飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
         .init(id: 16, name: "光谱扩散1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 17, name: "彩虹雨滴", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: "硬件模式 17（官方同名）"),
+        .init(id: 17, name: "彩虹雨滴", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: "硬件模式 17（官方同名）"),
         .init(id: 18, name: "光谱扩散2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 19, name: "彩虹流光3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 20, name: "动态彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: true, note: nil),
+        .init(id: 19, name: "彩虹流光3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 20, name: "动态彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
         .init(id: 253, name: "自定义", category: "全部", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "支持在顶部 84 键画板逐键涂色，并通过 0x23 烧录到板载槽 1"),
         .init(id: 254, name: "音乐律动", category: "全部", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "该模式需由主机实时音频采样并通过 0x2E 持续推流；当前仅保留协议兼容。")
     ]
@@ -75,25 +75,25 @@ public struct OnboardDotMatrixModeInfo: Identifiable, Equatable, Sendable {
     public var isAllOff: Bool { id == 0xFF }
 
     public static let all: [OnboardDotMatrixModeInfo] = [
-        .init(id: 0, name: "恒星", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 1, name: "幽灵", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 2, name: "扫描", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 3, name: "光芒四射", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 4, name: "雨滴", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 5, name: "终端", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: "默认反应式模式，按键/旋钮输入时自动点亮"),
+        .init(id: 0, name: "恒星", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 1, name: "幽灵", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 2, name: "扫描", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 3, name: "光芒四射", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 4, name: "雨滴", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 5, name: "终端", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: "默认反应式模式，按键/旋钮输入时自动点亮"),
         .init(id: 6, name: "自定义", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, note: "硬件仅存 1 张 108B 静态图；本地提供 5 槽位管理并可一键写入 0x3B"),
-        .init(id: 7, name: "打字", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 8, name: "暗夜烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 9, name: "暗夜烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: "硬件模式 9（心跳）"),
-        .init(id: 10, name: "今日心情", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 11, name: "数据穿梭", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 12, name: "YOGO", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
+        .init(id: 7, name: "打字", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: "反应式模式，按下任意按键在点阵屏上显示对应字符"),
+        .init(id: 8, name: "暗夜烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, note: "内置固定多色烟花动画，不支持更改单色"),
+        .init(id: 9, name: "爱心", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 10, name: "今日心情", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 11, name: "数据穿梭", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, note: nil),
+        .init(id: 12, name: "YOGO", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, note: "内置固定橙黄品牌动画，不支持更改单色"),
         .init(id: 0xFF, name: "全灭", supportsBrightness: false, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, note: "关闭点阵显示（raw = 0xFF）")
     ]
 
-    /// Selectable modes in exact official ATK HUB order (`6 自定义` first; `0xFF 全灭` is controlled by the header switch).
+    /// Selectable modes in exact numeric order `0...12` (`6 · 自定义` between `5 · 终端` and `7 · 打字`; `0xFF 全灭` is controlled by the header switch).
     public static var selectableModes: [OnboardDotMatrixModeInfo] {
-        let order: [UInt8] = [6, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12]
+        let order: [UInt8] = Array(0...12)
         return order.map { info(for: $0) }
     }
 
@@ -415,63 +415,270 @@ public enum OnboardEffectPreviewRenderer {
             }
         }
 
-        let speedFactor = 0.35 + Double(settings.dotMatrixSpeedDisplay - 1) * 0.25
-        let t = phase * speedFactor
+        // Tuned so level 4 (50%) closely matches real hardware cadence recorded in IMG_2499.MOV.
+        let stepRate = 0.55 + Double(settings.dotMatrixSpeedDisplay - 1) * 0.28
+        let t = phase * stepRate
         let base = settings.dotMatrixColor
-        var grid = [RGBColor](repeating: black, count: 36)
+        let rawGrid: [RGBColor]
 
-        for r in 0..<6 {
+        switch settings.dotMatrixMode {
+        case 0: // 恒星: center 2x2 star + 1 planet orbiting clockwise around the 20-cell perimeter
+            var grid = [RGBColor](repeating: black, count: 36)
+            for (r, c) in [(2, 2), (2, 3), (3, 2), (3, 3)] {
+                grid[r * 6 + c] = base
+            }
+            let orbit: [(Int, Int)] = [
+                (0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5),
+                (1, 5), (2, 5), (3, 5), (4, 5), (5, 5),
+                (5, 4), (5, 3), (5, 2), (5, 1), (5, 0),
+                (4, 0), (3, 0), (2, 0), (1, 0)
+            ]
+            let idx = Int(floor(t * 0.72)) % orbit.count
+            let (pr, pc) = orbit[idx >= 0 ? idx : idx + orbit.count]
+            grid[pr * 6 + pc] = scale(base, by: 0.78)
+            rawGrid = grid
+
+        case 1: // 幽灵: full 6x6 Pac-Man ghost with moving eye cutouts and alternating wavy bottom legs
+            let frames: [[String]] = [
+                [".####.", "#.##.#", "#.##.#", "######", "######", "#.##.#"], // look right-center
+                [".####.", "######", "#.##.#", "#.##.#", "######", "##..##"], // look down
+                [".####.", "#.##.#", "#.##.#", "######", "######", "#.##.#"], // look left-center
+                [".####.", "##..##", "##..##", "######", "######", "##..##"], // wide-center blink shift
+                [".####.", ".#..#.", ".#..#.", "######", "######", "#.##.#"], // look up-wide
+                [".####.", "######", ".#..#.", "######", "######", "##..##"]  // short blink
+            ]
+            let frameIdx = Int(floor(t * 0.9)) % frames.count
+            rawGrid = parsePattern(frames[frameIdx >= 0 ? frameIdx : frameIdx + frames.count], color: base)
+
+        case 2: // 扫描: 8-step clockwise rotating radar beam (2x4 edge bars + 3x3 corner quadrants)
+            let frames: [[String]] = [
+                [".####.", ".####.", "......", "......", "......", "......"], // top
+                ["...###", "...###", "....##", "......", "......", "......"], // top-right
+                ["......", "....##", "....##", "....##", "....##", "......"], // right
+                ["......", "......", "......", "....##", "...###", "...###"], // bottom-right
+                ["......", "......", "......", "......", ".####.", ".####."], // bottom
+                ["......", "......", "......", "##....", "###...", "###..."], // bottom-left
+                ["......", "##....", "##....", "##....", "##....", "......"], // left
+                ["###...", "###...", "##....", "......", "......", "......"]  // top-left
+            ]
+            let frameIdx = Int(floor(t * 1.45)) % frames.count
+            rawGrid = parsePattern(frames[frameIdx >= 0 ? frameIdx : frameIdx + frames.count], color: base)
+
+        case 3: // 光芒四射: 14-frame geometric pinwheel / starburst sequence matching 01:07.5-01:21.5
+            let frames: [[String]] = [
+                ["####..", "####..", "......", "......", "......", "......"],
+                ["####..", "###...", "...###", "...###", "...###", "...###"],
+                ["####..", "####..", "...###", "...###", "...###", "......"],
+                ["######", "######", "...###", "...###", "...###", "...###"],
+                ["......", "......", "..##..", "..##..", "......", "......"],
+                ["......", "..##..", ".####.", ".####.", "..##..", "......"],
+                ["..##..", "..##..", "######", "######", "..##..", "..##.."],
+                ["..##..", "..#...", "...#..", "..#...", "...##.", "..##.."],
+                ["####..", "....##", "....##", "....##", "....##", "######"],
+                ["######", "######", "......", "######", "######", "......"],
+                ["##..##", "##..##", "##..##", "##..##", "##..##", "##..##"],
+                ["######", "......", "##..##", "##..##", "......", "######"],
+                ["......", "..##..", ".#..#.", ".#..#.", "..##..", "......"],
+                ["..##..", "......", "#....#", "#....#", "......", "..##.."]
+            ]
+            let frameIdx = Int(floor(t * 1.15)) % frames.count
+            rawGrid = parsePattern(frames[frameIdx >= 0 ? frameIdx : frameIdx + frames.count], color: base)
+
+        case 4: // 雨滴: 6-column staggered falling raindrops (head 1.0, trail1 0.55, trail2 0.22)
+            var grid = [RGBColor](repeating: black, count: 36)
+            let offsets = [0.0, 2.3, 4.7, 1.4, 3.8, 5.5]
+            let speeds = [2.4, 3.1, 2.0, 2.8, 3.4, 2.2]
             for c in 0..<6 {
-                let idx = r * 6 + c
-                let color: RGBColor = settings.dotMatrixColorful
-                    ? hsv(wrap01(Double(c + r) / 10.0 + t * 0.25), 0.92, 1.0)
-                    : base
-                let v: Double
-
-                switch settings.dotMatrixMode {
-                case 0: // Star
-                    let seed = sin(Double(r * 13 + c * 7) + floor(t * 2.5))
-                    v = seed > 0.55 ? (0.4 + 0.6 * (0.5 + 0.5 * sin(t * 4.0 + Double(idx)))) : 0.05
-                case 1: // Ghost
-                    let drift = abs(Double(c) - (2.5 + 1.5 * sin(t * 1.4)))
-                    v = (r >= 1 && r <= 4 && drift < 1.8) ? 0.9 : 0.0
-                case 2: // Scan
-                    let active = Int(floor(t * 4.0)) % 6
-                    v = (c == active) ? 1.0 : max(0.0, 0.35 - Double(abs(c - active)) * 0.14)
-                case 3: // Radiant
-                    let dist = hypot(Double(r) - 2.5, Double(c) - 2.5)
-                    v = max(0.0, 0.5 + 0.5 * sin(dist * 1.8 - t * 3.0))
-                case 4: // Raindrops
-                    let dropY = (t * 3.2 + Double(c) * 1.37).truncatingRemainder(dividingBy: 6.0)
-                    let d = abs(Double(r) - dropY)
-                    v = d < 1.2 ? (1.0 - d / 1.2) : 0.0
-                case 5: // Terminal
-                    let head = Int(floor(t * 4.5)) % 36
-                    v = (idx == head) ? 1.0 : ((idx == (head + 35) % 36 || idx == (head + 34) % 36) ? 0.45 : 0.04)
-                case 7: // Typing
-                    let pulse = sin(t * 5.0 + Double(r * 3 + c))
-                    v = pulse > 0.72 ? 0.95 : 0.06
-                case 8: // Night fireworks
-                    let wave = (t * 2.0).truncatingRemainder(dividingBy: 3.4)
-                    let dist = hypot(Double(r) - 2.5, Double(c) - 2.5)
-                    v = max(0.0, exp(-pow(dist - wave, 2.0) / 0.45))
-                case 9: // Heartbeat
-                    let beat = 0.45 + 0.55 * pow(max(0.0, sin(t * 3.2)), 4.0)
-                    let mask = Set([7, 10, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 26, 27])
-                    v = mask.contains(idx) ? beat : 0.0
-                case 10: // Mood (smile)
-                    let mask = Set([7, 10, 18, 25, 26, 27, 28, 23])
-                    v = mask.contains(idx) ? (0.65 + 0.35 * (0.5 + 0.5 * sin(t * 2.0))) : 0.0
-                case 11: // Data shuttle
-                    let col = Int(floor(t * 6.0)) % 6
-                    v = (r % 2 == 0 ? c == col : c == 5 - col) ? 1.0 : 0.10
-                case 12: // YOGO
-                    let mask = Set([0, 4, 7, 9, 14, 19, 20, 21, 25, 29, 31, 32, 33])
-                    v = mask.contains(idx) ? (0.6 + 0.4 * (0.5 + 0.5 * sin(t * 2.4 + Double(c) * 0.5))) : 0.0
-                default:
-                    v = 0.5
+                let y = (t * speeds[c] + offsets[c]).truncatingRemainder(dividingBy: 9.0)
+                for r in 0..<6 {
+                    let dist = y - Double(r)
+                    if dist >= 0 && dist < 1.0 {
+                        grid[r * 6 + c] = base
+                    } else if dist >= 1.0 && dist < 2.0 {
+                        grid[r * 6 + c] = scale(base, by: 0.55)
+                    } else if dist >= 2.0 && dist < 3.0 {
+                        grid[r * 6 + c] = scale(base, by: 0.22)
+                    }
                 }
-                grid[idx] = scale(color, by: brightness * v)
+            }
+            rawGrid = grid
+
+        case 5: // 终端: horizontal typing bars growing left-to-right with blinking cursor, scrolling line by line
+            var grid = [RGBColor](repeating: black, count: 36)
+            let lineTargets = [4, 6, 3, 5, 4, 6]
+            let totalTick = Int(floor(t * 3.0))
+            let maxLines = 18
+            let progressLine = totalTick / 6
+            let colStep = totalTick % 6
+            let cursorOn = (totalTick % 2) == 0
+
+            for row in 0..<6 {
+                let logicalLine = max(0, progressLine - (5 - row))
+                let targetLen = lineTargets[(logicalLine) % lineTargets.count]
+                if row < 5 {
+                    if progressLine >= (5 - row) {
+                        for c in 0..<targetLen {
+                            grid[row * 6 + c] = scale(base, by: 0.72)
+                        }
+                    }
+                } else {
+                    let filled = min(targetLen, colStep + 1)
+                    for c in 0..<filled {
+                        grid[row * 6 + c] = (c == filled - 1 && cursorOn) ? base : scale(base, by: 0.78)
+                    }
+                }
+            }
+            _ = maxLines
+            rawGrid = grid
+
+        case 7: // 打字: reactive mode preview cycling crisp 6x6 characters with brief dark keystroke gaps
+            let glyphs: [[String]] = [
+                [".####.", "##..##", "######", "##..##", "##..##", "##..##"], // A
+                [".#####", "##....", ".####.", "....##", "#####.", "......"], // S
+                ["#####.", "##..##", "##..##", "##..##", "#####.", "......"], // D
+                ["######", "##....", "#####.", "##....", "##....", "##...."], // F
+                ["....##", "....##", "....##", "##..##", ".####.", "......"], // J
+                ["##..##", "##.##.", "####..", "##.##.", "##..##", "##..##"], // K
+                [".#####", "##....", "##....", "##....", ".#####", "......"], // C
+                [".####.", "....##", ".####.", "....##", ".####.", "......"], // 3
+                ["##..##", "##..##", ".####.", "..##..", "..##..", "..##.."], // Y
+                [".####.", "##..##", "##..##", "##..##", ".####.", "......"], // O
+                [".#####", "##....", "##.###", "##..##", ".####.", "......"], // G
+                ["######", "...##.", "..##..", ".##...", ".##...", ".##..."], // 7
+                ["######", "##....", "#####.", "....##", "#####.", "......"]  // 5
+            ]
+            let sub = t * 1.15
+            let idx = Int(floor(sub)) % glyphs.count
+            let frac = sub - floor(sub)
+            if frac > 0.78 {
+                rawGrid = [RGBColor](repeating: black, count: 36)
+            } else {
+                rawGrid = parsePattern(glyphs[idx >= 0 ? idx : idx + glyphs.count], color: base)
+            }
+
+        case 8: // 暗夜烟花: fixed built-in multi-color 11-frame sequence (ignores dotMatrixColor)
+            let fwPalette: [Character: RGBColor] = [
+                "P": RGBColor(red: 176, green: 56, blue: 255),  // purple
+                "B": RGBColor(red: 36, green: 112, blue: 255),  // blue
+                "K": RGBColor(red: 255, green: 62, blue: 176),  // pink
+                "G": RGBColor(red: 44, green: 235, blue: 108),  // green
+                "O": RGBColor(red: 255, green: 142, blue: 24),  // orange
+                "R": RGBColor(red: 255, green: 58, blue: 58)    // red
+            ]
+            let frames: [[String]] = [
+                ["......", "..P...", ".PPP..", "..P...", "......", "......"],
+                ["..P...", "..B...", "PBPBP.", "..B...", "..P...", "......"],
+                ["..P..O", "..B...", "PBPBP.", "..B.G.", "R.P...", "......"],
+                ["O.P...", "..B...", "PBPBP.", ".G.B..", "..P..R", "......"],
+                ["O...P.", "..G...", "....B.", ".K..P.", "O....R", "..G..."],
+                [".O..B.", "G....O", "..K...", "R...G.", ".B..P.", "......"],
+                ["...B..", "..BBB.", ".K.B.O", "KKK...", ".K.G..", "......"],
+                ["...PP.", "..PPPP", ".O.PP.", "...R..", "..G.B.", "......"],
+                [".B...G", "BBB...", ".B..K.", "R..KKK", "....K.", "......"],
+                [".K..O.", "KKK...", ".K..B.", "G..BBB", "....B.", "......"],
+                ["O.K...", "...G..", ".R..B.", "....O.", ".P..K.", "...R.."]
+            ]
+            let idx = Int(floor(t * 1.1)) % frames.count
+            rawGrid = parseColorPattern(frames[idx >= 0 ? idx : idx + frames.count], palette: fwPalette)
+
+        case 9: // 爱心: 9-frame pulsing heart + orbiting spark + kawaii >_< + cat grin + U + big smile
+            let frames: [[String]] = [
+                [".#.#.#", "######", "######", ".####.", "..##..", "......"], // heart + spark (0,5)
+                [".#.##.", "######", "######", ".####.", "..##..", "......"], // heart + spark (0,4)
+                ["..##..", "######", "######", ".####.", "..##..", "......"], // heart + spark (0,2..3)
+                [".#.#..", "######", "######", ".####.", "..##..", ".#...."], // heart + spark (5,1)
+                ["..#.#.", ".#####", ".#####", "..###.", "...#..", "......"], // small pulse heart
+                ["#....#", ".#..#.", "#.#.#.", ".####.", "......", "......"], // kawaii >_< face
+                [".#..#.", "......", "#.##.#", ".#..#.", "......", "......"], // wide cat grin
+                [".#..#.", "......", ".#..#.", ".#..#.", "..##..", "......"], // cute U face
+                [".#..#.", ".#..#.", "......", "#....#", ".####.", "......"]  // big pixel smile
+            ]
+            let idx = Int(floor(t * 0.9)) % frames.count
+            rawGrid = parsePattern(frames[idx >= 0 ? idx : idx + frames.count], color: base)
+
+        case 10: // 今日心情: 5-frame inverted happy -> inverted sad -> normal happy -> normal sad -> normal neutral
+            let frames: [[String]] = [
+                ["######", "#.##.#", "######", "#.##.#", "##..##", "######"], // inverted happy
+                ["######", "#.##.#", "######", "##..##", "#.##.#", "######"], // inverted sad
+                ["......", ".#..#.", "......", "#....#", ".####.", "......"], // normal happy
+                ["......", ".#..#.", "......", ".####.", "#....#", "......"], // normal sad
+                ["......", ".#..#.", "......", "######", "......", "......"]  // normal neutral flat mouth
+            ]
+            let idx = Int(floor(t * 0.65)) % frames.count
+            rawGrid = parsePattern(frames[idx >= 0 ? idx : idx + frames.count], color: base)
+
+        case 11: // 数据穿梭: crisp 3x5 binary digits cycling 00 -> 10 -> 11 -> 01 -> 10 -> 00 -> 01 -> 11
+            let digit0 = ["###", "#.#", "#.#", "#.#", "###"]
+            let digit1 = [".#.", "##.", ".#.", ".#.", "###"]
+            let pairs: [(Int, Int)] = [(0, 0), (1, 0), (1, 1), (0, 1), (1, 0), (0, 0), (0, 1), (1, 1)]
+            let idx = Int(floor(t * 0.85)) % pairs.count
+            let (left, right) = pairs[idx >= 0 ? idx : idx + pairs.count]
+            let lRows = left == 0 ? digit0 : digit1
+            let rRows = right == 0 ? digit0 : digit1
+            var grid = [RGBColor](repeating: black, count: 36)
+            for r in 0..<5 {
+                for c in 0..<3 {
+                    if lRows[r][lRows[r].index(lRows[r].startIndex, offsetBy: c)] == "#" {
+                        grid[r * 6 + c] = base
+                    }
+                    if rRows[r][rRows[r].index(rRows[r].startIndex, offsetBy: c)] == "#" {
+                        grid[r * 6 + (c + 3)] = base
+                    }
+                }
+            }
+            rawGrid = grid
+
+        case 12: // YOGO: fixed warm orange + yellow 8-frame sequence (ignores dotMatrixColor)
+            let yogoPalette: [Character: RGBColor] = [
+                "O": RGBColor(red: 255, green: 118, blue: 12), // warm orange
+                "Y": RGBColor(red: 255, green: 212, blue: 24)  // warm yellow
+            ]
+            let frames: [[String]] = [
+                ["......", "OOOOOO", ".OOOO.", "..OO..", "......", "......"], // orange down triangle
+                ["......", "..YY..", ".YYYY.", ".YYYY.", "..YY..", "......"], // yellow circle
+                ["......", "..OO..", ".OOOO.", "OOOOOO", "......", "......"], // orange up triangle
+                ["......", "..YY..", ".YYYY.", ".YYYY.", "..YY..", "......"], // yellow circle
+                ["OO..YY", "OOO.YY", "OO..YY", "YY..OO", "YY.OOO", "YY..OO"], // 4-quadrant YOGO tile A
+                ["YY..OO", "YY.OOO", "YY..OO", "OO..YY", "OOO.YY", "OO..YY"], // 4-quadrant tile B (mirrored)
+                ["OO.YY.", "OO.YYY", "OO.YY.", ".YY.OO", "YYY.OO", ".YY.OO"], // 4-quadrant tile C (rotated)
+                ["OO..OO", ".OOOO.", "..OO..", "..OO..", ".OOOO.", "OO..OO"]  // orange diagonal pinwheel/bowtie
+            ]
+            let idx = Int(floor(t * 0.85)) % frames.count
+            rawGrid = parseColorPattern(frames[idx >= 0 ? idx : idx + frames.count], palette: yogoPalette)
+
+        default:
+            rawGrid = [RGBColor](repeating: black, count: 36)
+        }
+
+        return rawGrid.map { scale($0, by: brightness) }
+    }
+
+    private static func parsePattern(_ rows: [String], color: RGBColor, dimColor: RGBColor? = nil) -> [RGBColor] {
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        let dim = dimColor ?? scale(color, by: 0.45)
+        var grid = [RGBColor](repeating: black, count: 36)
+        for r in 0..<min(6, rows.count) {
+            let chars = Array(rows[r])
+            for c in 0..<min(6, chars.count) {
+                switch chars[c] {
+                case "#": grid[r * 6 + c] = color
+                case "+": grid[r * 6 + c] = dim
+                default: break
+                }
+            }
+        }
+        return grid
+    }
+
+    private static func parseColorPattern(_ rows: [String], palette: [Character: RGBColor]) -> [RGBColor] {
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        var grid = [RGBColor](repeating: black, count: 36)
+        for r in 0..<min(6, rows.count) {
+            let chars = Array(rows[r])
+            for c in 0..<min(6, chars.count) {
+                if let color = palette[chars[c]] {
+                    grid[r * 6 + c] = color
+                }
             }
         }
         return grid

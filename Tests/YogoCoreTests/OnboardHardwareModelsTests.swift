@@ -137,6 +137,7 @@ struct OnboardHardwareModelsTests {
         #expect(YogoOnboardSettings.dotMatrixModeLabel(0) == "恒星")
         #expect(YogoOnboardSettings.dotMatrixModeLabel(3) == "光芒四射")
         #expect(YogoOnboardSettings.dotMatrixModeLabel(8) == "暗夜烟花")
+        #expect(YogoOnboardSettings.dotMatrixModeLabel(9) == "爱心")
         #expect(YogoOnboardSettings.dotMatrixModeLabel(10) == "今日心情")
         #expect(YogoOnboardSettings.dotMatrixModeLabel(12) == "YOGO")
     }

@@ -317,7 +317,7 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
         case 6: "自定义"
         case 7: "打字"
         case 8: "暗夜烟花"
-        case 9: "暗夜烟花"
+        case 9: "爱心"
         case 10: "今日心情"
         case 11: "数据穿梭"
         case 12: "YOGO"

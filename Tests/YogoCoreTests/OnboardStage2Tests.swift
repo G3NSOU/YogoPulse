@@ -126,9 +126,13 @@ struct OnboardStage2Tests {
         #expect(OnboardDotMatrixModeInfo.all.count == 14) // 0..12 + 0xFF
         #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 6 && $0.isCustom })
         #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 0xFF && $0.isAllOff })
-        #expect(OnboardDotMatrixModeInfo.selectableModes.count == 13) // 6 first, 0..5, 7..12 (0xFF 全灭 hidden)
-        #expect(OnboardDotMatrixModeInfo.selectableModes.first?.id == 6)
-        #expect(!OnboardDotMatrixModeInfo.selectableModes.contains { $0.id == 0xFF })
+        #expect(OnboardDotMatrixModeInfo.selectableModes.map(\.id) == Array(0...12)) // numeric 0...12 (6 自定义 visible, 0xFF hidden)
+        #expect(OnboardDotMatrixModeInfo.info(for: 6).name == "自定义")
+        #expect(OnboardDotMatrixModeInfo.info(for: 9).name == "爱心")
+        #expect(OnboardDotMatrixModeInfo.info(for: 8).supportsColorPicker == false)
+        #expect(OnboardDotMatrixModeInfo.info(for: 12).supportsColorPicker == false)
+        #expect(OnboardDotMatrixModeInfo.all.allSatisfy { !$0.supportsColorful })
+        #expect(OnboardBacklightModeInfo.all.allSatisfy { !$0.supportsDirection })
 
         // Inherently full-color backlight modes hide colorful/color controls; single-color keeps picker only.
         #expect(OnboardBacklightModeInfo.info(for: 2).supportsColorful == false)
@@ -174,6 +178,20 @@ struct OnboardStage2Tests {
             } else if mode.id == 6 {
                 #expect(pixels[0] == RGBColor(red: 255, green: 120, blue: 0))
             }
+        }
+
+        // Fixed built-in multi-color animations (8 暗夜烟花, 12 YOGO) ignore user dotMatrixColor.
+        let black = RGBColor(red: 0, green: 0, blue: 0)
+        for fixedMode: UInt8 in [8, 12] {
+            let s = try baseSettings.applying(OnboardSettingsPatch(
+                dotMatrixEnabled: true,
+                dotMatrixMode: fixedMode,
+                dotMatrixBrightness: 90,
+                dotMatrixSpeedUI: 4,
+                dotMatrixColor: black
+            ))
+            let rendered = OnboardEffectPreviewRenderer.renderDotMatrixPixels(settings: s, customPixels: [], phase: 0.4)
+            #expect(rendered.contains { $0 != black })
         }
     }
 

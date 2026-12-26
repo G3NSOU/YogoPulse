@@ -377,29 +377,6 @@ struct OnboardLightingStudioView: View {
                     }
                 }
 
-                if displayedModeInfo.supportsDirection {
-                    HStack(spacing: 8) {
-                        Text("方向")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 56, alignment: .leading)
-
-                        CapsuleSegmentedControl(
-                            selection: Binding<UInt8>(
-                                get: { s.backlightDirection },
-                                set: { dir in
-                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightDirection: dir))
-                                }
-                            ),
-                            options: OnboardBacklightModeInfo.directionOptions.map {
-                                CapsuleSegmentOption(value: $0.value, label: $0.value == 0 ? "向右" : "向左")
-                            },
-                            style: .compact
-                        )
-                        Spacer(minLength: 0)
-                    }
-                }
-
                 if displayedModeInfo.supportsColorPicker {
                     colorSwatchPickerRow(
                         label: "颜色",
@@ -612,7 +589,7 @@ struct OnboardLightingStudioView: View {
                         }
                     )) {
                         ForEach(OnboardDotMatrixModeInfo.selectableModes) { item in
-                            Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
+                            Text("\(item.id) · \(item.name)")
                                 .tag(item.id)
                         }
                     }
@@ -674,32 +651,11 @@ struct OnboardLightingStudioView: View {
                     }
                 }
 
-                if displayedModeInfo.supportsColorful {
-                    HStack(spacing: 8) {
-                        Text("全彩模式")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 56, alignment: .leading)
-
-                        Toggle("", isOn: Binding(
-                            get: { s.dotMatrixColorful },
-                            set: { colorful in
-                                coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixColorful: colorful))
-                            }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-
-                        Spacer(minLength: 0)
-                    }
-                }
-
                 if displayedModeInfo.supportsColorPicker {
                     colorSwatchPickerRow(
                         label: "颜色",
                         selectedColor: s.dotMatrixColor,
-                        isDisabled: displayedModeInfo.supportsColorful && s.dotMatrixColorful,
+                        isDisabled: false,
                         onSelectSwatch: { index, color in
                             coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
                                 dotMatrixColorIndex: index,
