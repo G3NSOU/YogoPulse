@@ -109,15 +109,32 @@ struct MainConsoleView: View {
                     )
                     .help("只读读取设备信息与当前灯效模式")
 
-                    if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
+                    if coordinator.engineStatus.hasPendingRecovery {
                         Button {
                             Task { await coordinator.recoverOrRestore() }
                         } label: {
                             Label("恢复原厂", systemImage: "arrow.counterclockwise")
                         }
-                        .tint(coordinator.engineStatus.hasPendingRecovery ? .orange : .primary)
+                        .tint(.orange)
                         .disabled(coordinator.isBusy)
-                        .help("停止软件接管并恢复原厂板载灯效")
+                        .help("恢复上次异常中断前的原厂板载灯效")
+                    } else if coordinator.isLightingStreamingPaused {
+                        Button {
+                            Task { await coordinator.setLightingStreamingPaused(false) }
+                        } label: {
+                            Label("继续推流", systemImage: "play.fill")
+                        }
+                        .tint(.green)
+                        .disabled(coordinator.isBusy)
+                        .help("开始 / 继续软件灯效推流")
+                    } else if coordinator.engineStatus.phase == .active {
+                        Button {
+                            Task { await coordinator.setLightingStreamingPaused(true) }
+                        } label: {
+                            Label("暂停推流", systemImage: "stop.fill")
+                        }
+                        .disabled(coordinator.isBusy)
+                        .help("停止软件灯效推流并恢复原厂板载灯效")
                     }
                 }
             }

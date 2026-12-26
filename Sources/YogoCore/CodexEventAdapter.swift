@@ -5,20 +5,26 @@ public struct CodexParsedLine: Equatable, Sendable {
     public let startedTurnID: String?
     public let endedTurnID: String?
     public let awaitingCallID: String?
+    public let awaitingCallIsAsync: Bool
     public let resolvedCallID: String?
+    public let resolvesAllAsyncAwaiting: Bool
 
     public init(
         event: AIEvent? = nil,
         startedTurnID: String? = nil,
         endedTurnID: String? = nil,
         awaitingCallID: String? = nil,
-        resolvedCallID: String? = nil
+        awaitingCallIsAsync: Bool = false,
+        resolvedCallID: String? = nil,
+        resolvesAllAsyncAwaiting: Bool = false
     ) {
         self.event = event
         self.startedTurnID = startedTurnID
         self.endedTurnID = endedTurnID
         self.awaitingCallID = awaitingCallID
+        self.awaitingCallIsAsync = awaitingCallIsAsync
         self.resolvedCallID = resolvedCallID
+        self.resolvesAllAsyncAwaiting = resolvesAllAsyncAwaiting
     }
 }
 
@@ -55,6 +61,57 @@ public enum CodexEventAdapter {
         "forbidden",
         "timeout"
     ]
+
+    private static let awaitingToolNames: Set<String> = [
+        "request_user_input",
+        "request_user_input_async",
+        "ask_user_question"
+    ]
+
+    private static let awaitingStatusKeywords: Set<String> = [
+        "awaiting_user",
+        "waiting_for_user",
+        "needs_input",
+        "input_required",
+        "elicitation",
+        "plan_approval"
+    ]
+
+    private static func isAwaitingKeyword(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        if awaitingStatusKeywords.contains(lower) {
+            return true
+        }
+        return lower.contains("awaiting_user")
+            || lower.contains("waiting_for_user")
+            || lower.contains("needs_input")
+            || lower.contains("input_required")
+            || lower.contains("plan_approval")
+    }
+
+    /// Scans a message field solely for interactive plan/question protocol markers
+    /// and discards the raw text immediately during decoding.
+    private struct AwaitingUserDirectiveMarker: Decodable {
+        let containsAwaitingDirective: Bool
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) {
+                containsAwaitingDirective = text.contains(":::question_for_user{")
+                    || text.contains("<proposed_plan>")
+            } else {
+                containsAwaitingDirective = false
+            }
+        }
+    }
+
+    private struct ItemTypeOnly: Decodable {
+        let type: String?
+    }
+
+    private struct ToolCallNameOnly: Decodable {
+        let name: String?
+    }
 
     private static func isFailureKeyword(_ value: String) -> Bool {
         let lower = value.lowercased()
@@ -118,6 +175,10 @@ public enum CodexEventAdapter {
         let rootTurnID: String?
         let name: String?
         let callID: String?
+        let role: String?
+        let item: ItemTypeOnly?
+        let lastAgentMessage: AwaitingUserDirectiveMarker?
+        let lastAssistantMessage: AwaitingUserDirectiveMarker?
         let error: PresenceValue?
         let reason: String?
         let codexErrorInfo: PresenceValue?
@@ -129,6 +190,10 @@ public enum CodexEventAdapter {
             case rootTurnID = "root_turn_id"
             case name
             case callID = "call_id"
+            case role
+            case item
+            case lastAgentMessage = "last_agent_message"
+            case lastAssistantMessage = "last_assistant_message"
             case error
             case reason
             case codexErrorInfo = "codex_error_info"
@@ -142,6 +207,9 @@ public enum CodexEventAdapter {
         let transcriptPath: String?
         let turnID: String?
         let subagentID: String?
+        let toolName: String?
+        let lastAssistantMessage: AwaitingUserDirectiveMarker?
+        let lastAgentMessage: AwaitingUserDirectiveMarker?
         let status: String?
         let stopReason: String?
         let finishReason: String?
@@ -159,6 +227,9 @@ public enum CodexEventAdapter {
             case transcript_path, transcriptPath
             case turn_id, turnId, prompt_id, promptId, generation_id, generationId, run_id, runId
             case subagent_id, subagentId, agent_id, agentId
+            case tool_name, toolName, tool_call, toolCall
+            case last_assistant_message, lastAssistantMessage
+            case last_agent_message, lastAgentMessage
             case status
             case stop_reason, stopReason
             case finish_reason, finishReason
@@ -185,6 +256,14 @@ public enum CodexEventAdapter {
             subagentID = Self.firstString(in: container, keys: [
                 .subagent_id, .subagentId, .agent_id, .agentId
             ])
+            let nestedToolName = ((try? container.decodeIfPresent(ToolCallNameOnly.self, forKey: .tool_call))?.name)
+                ?? ((try? container.decodeIfPresent(ToolCallNameOnly.self, forKey: .toolCall))?.name)
+            toolName = Self.firstString(in: container, keys: [.tool_name, .toolName])
+                ?? CodexEventAdapter.normalized(nestedToolName)
+            lastAssistantMessage = (try? container.decodeIfPresent(AwaitingUserDirectiveMarker.self, forKey: .last_assistant_message))
+                ?? (try? container.decodeIfPresent(AwaitingUserDirectiveMarker.self, forKey: .lastAssistantMessage))
+            lastAgentMessage = (try? container.decodeIfPresent(AwaitingUserDirectiveMarker.self, forKey: .last_agent_message))
+                ?? (try? container.decodeIfPresent(AwaitingUserDirectiveMarker.self, forKey: .lastAgentMessage))
             status = try container.decodeIfPresent(String.self, forKey: .status)
             stopReason = Self.firstString(in: container, keys: [.stop_reason, .stopReason])
             finishReason = Self.firstString(in: container, keys: [.finish_reason, .finishReason])
@@ -232,7 +311,9 @@ public enum CodexEventAdapter {
         _ line: Data,
         sessionIdentifier: String,
         activeTurnID: String? = nil,
-        awaitingCallIDs: Set<String> = []
+        awaitingCallIDs: Set<String> = [],
+        asyncAwaitingCallIDs: Set<String> = [],
+        awaitingCallTimestamps: [String: Date] = [:]
     ) -> CodexParsedLine? {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: line),
               let payload = envelope.payload,
@@ -258,9 +339,25 @@ public enum CodexEventAdapter {
                 let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
                 let eventID = "\(task.identifier):\(type):\(envelope.timestamp)"
                 let hasError = (payload.error?.isMeaningful == true) || (payload.codexErrorInfo?.isMeaningful == true)
-                let state: AITaskState = hasError ? .failed : .completed
+                let asksUser = (payload.lastAgentMessage?.containsAwaitingDirective == true)
+                    || (payload.lastAssistantMessage?.containsAwaitingDirective == true)
+                let state: AITaskState = hasError ? .failed : (asksUser ? .awaitingUser : .completed)
                 let event = AIEvent(id: eventID, task: task, state: state, occurredAt: occurredAt)
                 return CodexParsedLine(event: event, endedTurnID: turn)
+            case "item_completed":
+                guard !asyncAwaitingCallIDs.isEmpty,
+                      normalized(payload.item?.type) == "UserMessage",
+                      let resolvedTurn = explicitTurn ?? normalized(activeTurnID) else {
+                    return nil
+                }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
+                let event = AIEvent(
+                    id: "\(task.identifier):user_message_resume:\(envelope.timestamp)",
+                    task: task,
+                    state: .working,
+                    occurredAt: occurredAt
+                )
+                return CodexParsedLine(event: event, resolvesAllAsyncAwaiting: true)
             case "turn_aborted":
                 guard let turn = explicitTurn ?? normalized(activeTurnID) else { return nil }
                 let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(turn)")
@@ -286,24 +383,36 @@ public enum CodexEventAdapter {
         if envelope.type == "response_item" {
             guard let type = normalized(payload.type) else { return nil }
 
-            if type == "function_call", normalized(payload.name) == "request_user_input_async" {
+            if type == "function_call",
+               let toolName = normalized(payload.name),
+               awaitingToolNames.contains(toolName) {
                 let turn = normalized(payload.rootTurnID ?? payload.turnID) ?? normalized(activeTurnID)
                 let callID = normalized(payload.callID)
                 guard let resolvedTurn = turn ?? callID else { return nil }
                 let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
                 let idSuffix = callID ?? envelope.timestamp
                 let event = AIEvent(
-                    id: "\(task.identifier):request_user_input_async:\(idSuffix)",
+                    id: "\(task.identifier):\(toolName):\(idSuffix)",
                     task: task,
                     state: .awaitingUser,
                     occurredAt: occurredAt
                 )
-                return CodexParsedLine(event: event, awaitingCallID: callID)
+                return CodexParsedLine(
+                    event: event,
+                    awaitingCallID: callID,
+                    awaitingCallIsAsync: toolName == "request_user_input_async"
+                )
             }
 
             if type == "function_call_output",
                let callID = normalized(payload.callID),
                awaitingCallIDs.contains(callID) {
+                if asyncAwaitingCallIDs.contains(callID),
+                   let callTimestamp = awaitingCallTimestamps[callID],
+                   occurredAt.timeIntervalSince(callTimestamp) < 1.0 {
+                    // Async enqueue acknowledgement (~50ms); keep awaitingUser until user replies.
+                    return nil
+                }
                 let turn = normalized(payload.rootTurnID ?? payload.turnID) ?? normalized(activeTurnID)
                 let resolvedTurn = turn ?? callID
                 let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
@@ -315,6 +424,21 @@ public enum CodexEventAdapter {
                 )
                 return CodexParsedLine(event: event, resolvedCallID: callID)
             }
+
+            if type == "message",
+               normalized(payload.role) == "user",
+               !asyncAwaitingCallIDs.isEmpty {
+                let turn = normalized(payload.rootTurnID ?? payload.turnID) ?? normalized(activeTurnID)
+                guard let resolvedTurn = turn else { return nil }
+                let task = AITaskID(source: .codex, identifier: "\(sessionIdentifier):\(resolvedTurn)")
+                let event = AIEvent(
+                    id: "\(task.identifier):user_message_resume:\(envelope.timestamp)",
+                    task: task,
+                    state: .working,
+                    occurredAt: occurredAt
+                )
+                return CodexParsedLine(event: event, resolvesAllAsyncAwaiting: true)
+            }
         }
 
         return nil
@@ -325,6 +449,7 @@ public enum CodexEventAdapter {
         let rawSessionID: String?
         let transcriptFilename: String?
         let explicitTurnID: String?
+        let isAwaitingStop: Bool
     }
 
     internal static func extractHookMetadata(from data: Data, fallbackEventName: String? = nil) -> HookMetadata? {
@@ -339,11 +464,13 @@ public enum CodexEventAdapter {
         } else {
             transcriptFilename = nil
         }
+        let mappedStopState = (eventName == "Stop") ? mapHookState(payload: payload, eventName: eventName) : nil
         return HookMetadata(
             eventName: eventName,
             rawSessionID: normalized(payload.sessionID),
             transcriptFilename: transcriptFilename,
-            explicitTurnID: normalized(payload.turnID)
+            explicitTurnID: normalized(payload.turnID),
+            isAwaitingStop: mappedStopState == .awaitingUser
         )
     }
 
@@ -446,7 +573,13 @@ public enum CodexEventAdapter {
         switch eventName {
         case "SessionStart", "PostCompact":
             return nil
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop":
+        case "PreToolUse":
+            if let toolName = normalized(payload.toolName),
+               awaitingToolNames.contains(toolName) {
+                return .awaitingUser
+            }
+            return .working
+        case "UserPromptSubmit", "PostToolUse", "SubagentStart", "SubagentStop":
             return .working
         case "PermissionRequest":
             return .awaitingUser
@@ -463,6 +596,11 @@ public enum CodexEventAdapter {
                 || payload.success == false
                 || keywordValues.contains(where: { isFailureKeyword($0) }) {
                 return .failed
+            }
+            if payload.lastAssistantMessage?.containsAwaitingDirective == true
+                || payload.lastAgentMessage?.containsAwaitingDirective == true
+                || keywordValues.contains(where: { isAwaitingKeyword($0) }) {
+                return .awaitingUser
             }
             return .completed
         default:

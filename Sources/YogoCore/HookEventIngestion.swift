@@ -32,6 +32,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
     public var isTurnTerminal: Bool
     public var activeTurnID: String?
     public var transcriptFilename: String?
+    public var pendingUserFeedback: Bool?
     public var updatedAt: Date
 
     public init(
@@ -40,6 +41,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
         isTurnTerminal: Bool,
         activeTurnID: String? = nil,
         transcriptFilename: String? = nil,
+        pendingUserFeedback: Bool? = nil,
         updatedAt: Date
     ) {
         self.runIndex = runIndex
@@ -47,6 +49,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
         self.isTurnTerminal = isTurnTerminal
         self.activeTurnID = activeTurnID
         self.transcriptFilename = transcriptFilename
+        self.pendingUserFeedback = pendingUserFeedback
         self.updatedAt = updatedAt
     }
 }
@@ -431,6 +434,7 @@ public enum HookEventIngestion {
         let stateKey = "agy:\(conversationID)"
         var resolvedRunIndex = 1
         var shouldSuppressEvent = false
+        var promoteStopToAwaiting = false
 
         mutateRunState(at: stateURL, now: now) { states in
             let prev = states[stateKey]
@@ -438,6 +442,7 @@ public enum HookEventIngestion {
                 runIndex: 1,
                 hasInvocation: false,
                 isTurnTerminal: false,
+                pendingUserFeedback: false,
                 updatedAt: now
             )
 
@@ -448,6 +453,7 @@ public enum HookEventIngestion {
                     next.hasInvocation = false
                     next.isTurnTerminal = false
                 }
+                next.pendingUserFeedback = false
             case "PreInvocation":
                 if prev == nil {
                     next.runIndex = 1
@@ -457,6 +463,14 @@ public enum HookEventIngestion {
                 next.runIndex = max(1, next.runIndex)
                 next.hasInvocation = true
                 next.isTurnTerminal = false
+                next.pendingUserFeedback = false
+            case "PreToolUse":
+                next.runIndex = max(1, next.runIndex)
+                if metadata.requestsUserFeedbackOnStop {
+                    next.pendingUserFeedback = true
+                } else if metadata.clearsUserFeedbackOnStop {
+                    next.pendingUserFeedback = false
+                }
             case "PostToolUse":
                 if next.isTurnTerminal {
                     shouldSuppressEvent = true
@@ -465,9 +479,12 @@ public enum HookEventIngestion {
                 }
             case "Stop":
                 next.runIndex = max(1, next.runIndex)
+                promoteStopToAwaiting = (next.pendingUserFeedback == true)
+                next.pendingUserFeedback = false
                 next.isTurnTerminal = true
             case "SessionEnd":
                 next.runIndex = max(1, next.runIndex)
+                next.pendingUserFeedback = false
                 next.isTurnTerminal = true
             default:
                 next.runIndex = max(1, next.runIndex)
@@ -492,7 +509,18 @@ public enum HookEventIngestion {
         ) else {
             return nil
         }
-        return stripTitle(parsed.event)
+        let baseEvent = stripTitle(parsed.event)
+        if promoteStopToAwaiting && metadata.eventName == "Stop" && baseEvent.state == .completed {
+            return AIEvent(
+                id: baseEvent.id,
+                task: baseEvent.task,
+                state: .awaitingUser,
+                occurredAt: baseEvent.occurredAt,
+                title: nil,
+                awaitingApprovalAfter: baseEvent.awaitingApprovalAfter
+            )
+        }
+        return baseEvent
     }
 
     private static func ingestCodex(
@@ -573,7 +601,23 @@ public enum HookEventIngestion {
                 } else {
                     resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
                 }
-            case "Stop", "Interrupt":
+            case "Stop":
+                next.runIndex = max(1, next.runIndex)
+                let turnID = metadata.explicitTurnID ?? next.activeTurnID
+                if let turnID {
+                    resolvedTaskIdentifier = "\(prefix):\(turnID)"
+                } else {
+                    resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
+                }
+                if metadata.isAwaitingStop {
+                    next.isTurnTerminal = false
+                    next.hasInvocation = true
+                    next.activeTurnID = turnID
+                } else {
+                    next.isTurnTerminal = true
+                    next.activeTurnID = nil
+                }
+            case "Interrupt":
                 next.runIndex = max(1, next.runIndex)
                 let turnID = metadata.explicitTurnID ?? next.activeTurnID
                 if let turnID {

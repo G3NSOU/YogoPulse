@@ -142,7 +142,7 @@ struct SettingsAndDiagnosticsView: View {
         let percent = Int((draftDotMatrixBrightness * 100.0).rounded())
         let shortcut = coordinator.dotMatrixBrightnessShortcut
         return SectionCard("点阵屏亮度与快捷键", systemImage: "sun.max") {
-            StatusChip(text: "仅作用于 6×6 点阵 0x3C", color: .secondary)
+            StatusChip(text: "同步 6×6 实时点阵与原厂板载", color: .secondary)
         } content: {
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 12) {

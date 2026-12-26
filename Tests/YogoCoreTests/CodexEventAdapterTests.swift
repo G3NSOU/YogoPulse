@@ -157,3 +157,82 @@ import YogoCore
     #expect(event.state == .working)
     #expect(event.task == AITaskID(source: .codex, identifier: "sess-sub:turn-main"))
 }
+
+@Test func codexPlanModeQuestionsAndProposedPlanMapToAwaitingUserWithoutLeakingText() throws {
+    let fallback = Date(timeIntervalSince1970: 1_797_832_000)
+
+    let jsonlQuestion = #"{"timestamp":"2026-12-26T15:02:52.623Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-plan-1","last_agent_message":"SECRET_PLAN_CONTEXT\n\n:::question_for_user{recommend=1}\n### Next step?\n:::"}}"#
+    let parsedQ = try #require(CodexEventAdapter.event(from: Data(jsonlQuestion.utf8), sessionIdentifier: "s.jsonl"))
+    #expect(parsedQ.state == .awaitingUser)
+
+    let jsonlProposed = #"{"timestamp":"2026-12-26T15:03:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-plan-2","last_agent_message":"<proposed_plan>SECRET_PROPOSED_PLAN</proposed_plan>"}}"#
+    let parsedP = try #require(CodexEventAdapter.event(from: Data(jsonlProposed.utf8), sessionIdentifier: "s.jsonl"))
+    #expect(parsedP.state == .awaitingUser)
+
+    let jsonlErrorWins = #"{"timestamp":"2026-12-26T15:03:01.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-plan-3","error":{"message":"boom"},"last_agent_message":":::question_for_user{}\n### Q\n:::"}}"#
+    #expect(CodexEventAdapter.event(from: Data(jsonlErrorWins.utf8), sessionIdentifier: "s.jsonl")?.state == .failed)
+
+    let hookStopQ = #"{"hook_event_name":"Stop","session_id":"sess-p","turn_id":"tp1","last_assistant_message":"SECRET_HOOK_PLAN\n:::question_for_user{recommend=1}\n### Choose?\n:::"}"#
+    let hookEvQ = try #require(CodexEventAdapter.hookEvent(from: Data(hookStopQ.utf8), fallbackTimestamp: fallback))
+    #expect(hookEvQ.state == .awaitingUser)
+
+    let hookStopCancelled = #"{"hook_event_name":"Stop","session_id":"sess-p","turn_id":"tp2","stop_reason":"cancelled_by_user","last_assistant_message":":::question_for_user{}\n:::"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(hookStopCancelled.utf8), fallbackTimestamp: fallback)?.state == .cancelled)
+
+    let hookPreAsk = #"{"hook_event_name":"PreToolUse","session_id":"sess-p","turn_id":"tp3","tool_name":"request_user_input"}"#
+    #expect(CodexEventAdapter.hookEvent(from: Data(hookPreAsk.utf8), fallbackTimestamp: fallback)?.state == .awaitingUser)
+
+    let encoded = String(decoding: try JSONEncoder().encode([parsedQ, parsedP, hookEvQ]), as: UTF8.self)
+    for secret in ["SECRET_PLAN_CONTEXT", "SECRET_PROPOSED_PLAN", "SECRET_HOOK_PLAN", "question_for_user", "proposed_plan"] {
+        #expect(!encoded.contains(secret))
+    }
+
+    // HookEventIngestion keeps awaiting Stop non-terminal so SessionEnd cleanly cancels it.
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("yogo-codex-plan-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let outURL = tempDir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = tempDir.appendingPathComponent("hook-run-state.json")
+
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"sess-p","turn_id":"tp-live"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback }
+    )
+    let stopRes = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Stop","session_id":"sess-p","turn_id":"tp-live","last_assistant_message":":::question_for_user{}\n:::"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(1) }
+    )
+    #expect(stopRes.emittedEvent?.state == .awaitingUser)
+
+    let endRes = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SessionEnd","session_id":"sess-p"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(2) }
+    )
+    #expect(endRes.emittedEvent?.state == .cancelled)
+    #expect(endRes.emittedEvent?.task == stopRes.emittedEvent?.task)
+}
+
+@Test func watcherKeepsAsyncUserInputAwaitingAcrossImmediateAckUntilUserReply() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let file = directory.appendingPathComponent("rollout-async.jsonl")
+    let lines = [
+        #"{"timestamp":"2026-12-26T15:41:40.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t-a"}}"#,
+        #"{"timestamp":"2026-12-26T15:41:41.865Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"call-async-1","arguments":"{\"q\":\"SECRET\"}"}}"#,
+        #"{"timestamp":"2026-12-26T15:41:41.916Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-async-1","output":"queued"}}"#,
+        #"{"timestamp":"2026-12-26T15:42:31.215Z","type":"response_item","payload":{"type":"message","role":"user","content":"SECRET_REPLY"}}"#,
+        #"{"timestamp":"2026-12-26T15:42:35.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-a"}}"#
+    ].joined(separator: "\n") + "\n"
+    try Data(lines.utf8).write(to: file)
+
+    let watcher = CodexSessionWatcher(root: directory)
+    let events = await watcher.poll()
+    #expect(events.map(\.state) == [.working, .awaitingUser, .working, .completed])
+    let serialized = String(decoding: try JSONEncoder().encode(events), as: UTF8.self)
+    #expect(!serialized.contains("SECRET"))
+    #expect(!serialized.contains("SECRET_REPLY"))
+}

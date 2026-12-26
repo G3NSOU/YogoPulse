@@ -1019,4 +1019,58 @@ struct LightingEngineTests {
         await h.engine.clearLayersAndRestore()
         await h.engine.stop()
     }
+
+    @Test func streamingPauseClearsActiveSnapshotBlocksReconcileAndResumesCleanly() async throws {
+        let h = TestHarness(initialTransport: .wired, initialTransports: [.wired])
+        try await h.startAndDrainInitial()
+
+        let frame = try LightingFrame(
+            pixels: Array(repeating: RGBColor(red: 10, green: 200, blue: 180), count: 36),
+            keys: nil
+        )
+        await h.engine.upsertLayer(EngineLayerSpec(
+            id: "ai.dashboard",
+            priority: .aiWorking,
+            content: .staticFrame(frame),
+            startedAt: h.clock.now
+        ))
+        var status = await h.engine.status()
+        #expect(status.phase == .active)
+        #expect(status.isStreamingPaused == false)
+        #expect(status.activeCompositeFrame == frame)
+
+        // Pause streaming: restores hardware, clears active snapshot/layer IDs, exposes isStreamingPaused == true.
+        await h.engine.setStreamingPaused(true)
+        status = await h.engine.status()
+        #expect(status.phase == .idle)
+        #expect(status.isStreamingPaused == true)
+        #expect(status.activePixelLayerID == nil)
+        #expect(status.activeCompositeFrame == nil)
+        #expect(status.isSessionOpen == false)
+
+        // Background layer updates while paused must stay suppressed and never reopen a session.
+        let writesBeforePausedUpsert = h.registry.wired.count(command: 0x3C, kind: .request)
+        await h.engine.upsertLayer(EngineLayerSpec(
+            id: "ai.dashboard",
+            priority: .aiWorking,
+            content: .staticFrame(frame),
+            startedAt: h.clock.now.addingTimeInterval(1.0)
+        ))
+        status = await h.engine.status()
+        #expect(status.phase == .idle)
+        #expect(status.isStreamingPaused == true)
+        #expect(status.activeCompositeFrame == nil)
+        #expect(h.registry.wired.count(command: 0x3C, kind: .request) == writesBeforePausedUpsert)
+
+        // Resume streaming: immediately re-renders preserved layers.
+        await h.engine.setStreamingPaused(false)
+        status = await h.engine.status()
+        #expect(status.phase == .active)
+        #expect(status.isStreamingPaused == false)
+        #expect(status.activePixelLayerID == "ai.dashboard")
+        #expect(status.activeCompositeFrame == frame)
+        #expect(h.registry.wired.count(command: 0x3C, kind: .request) > writesBeforePausedUpsert)
+
+        await h.engine.stop()
+    }
 }

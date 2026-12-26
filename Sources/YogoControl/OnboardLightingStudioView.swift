@@ -296,7 +296,7 @@ struct OnboardLightingStudioView: View {
                         ForEach(OnboardBacklightModeInfo.selectableCategories, id: \.self) { category in
                             Section(category) {
                                 ForEach(OnboardBacklightModeInfo.selectableModes.filter { $0.category == category }) { item in
-                                    Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
+                                    Text(item.name)
                                         .tag(item.id)
                                 }
                             }
@@ -593,7 +593,7 @@ struct OnboardLightingStudioView: View {
                         }
                     )) {
                         ForEach(OnboardDotMatrixModeInfo.selectableModes) { item in
-                            Text("\(item.id) · \(item.name)")
+                            Text(item.name)
                                 .tag(item.id)
                         }
                     }
@@ -613,17 +613,32 @@ struct OnboardLightingStudioView: View {
                             value: Binding<Double>(
                                 get: { shownBrightness },
                                 set: { val in
-                                    dragDotBrightnessPercent = val.rounded()
-                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: Int(val.rounded()))
+                                    let snappedPercent = val.rounded()
+                                    dragDotBrightnessPercent = snappedPercent
+                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: Int(snappedPercent))
                                     coordinator.previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+                                    Task {
+                                        await coordinator.applyDotMatrixBrightnessLive(
+                                            Double(Int(snappedPercent)) / 100.0,
+                                            syncOnboardPreview: false
+                                        )
+                                    }
                                 }
                             ),
                             in: 0...100,
                             onEditingChanged: { editing in
                                 isDraggingDotBrightness = editing
                                 if !editing {
-                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: Int(dragDotBrightnessPercent.rounded()))
+                                    let committedPercent = Int(dragDotBrightnessPercent.rounded())
+                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: committedPercent)
                                     coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+                                    Task {
+                                        await coordinator.setDotMatrixBrightness(
+                                            Double(committedPercent) / 100.0,
+                                            showFeedback: false,
+                                            syncToOnboard: false
+                                        )
+                                    }
                                 }
                             }
                         )

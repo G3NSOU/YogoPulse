@@ -7,6 +7,8 @@ public actor CodexSessionWatcher {
         var discarding = false
         var activeTurnID: String?
         var awaitingCallIDs: Set<String> = []
+        var asyncAwaitingCallIDs: Set<String> = []
+        var awaitingCallTimestamps: [String: Date] = [:]
     }
 
     private let root: URL
@@ -74,24 +76,46 @@ public actor CodexSessionWatcher {
                     cursor.partial,
                     sessionIdentifier: session,
                     activeTurnID: cursor.activeTurnID,
-                    awaitingCallIDs: cursor.awaitingCallIDs
+                    awaitingCallIDs: cursor.awaitingCallIDs,
+                    asyncAwaitingCallIDs: cursor.asyncAwaitingCallIDs,
+                    awaitingCallTimestamps: cursor.awaitingCallTimestamps
                 ) {
                     if let started = parsed.startedTurnID {
                         if cursor.activeTurnID != started {
                             cursor.awaitingCallIDs.removeAll()
+                            cursor.asyncAwaitingCallIDs.removeAll()
+                            cursor.awaitingCallTimestamps.removeAll()
                         }
                         cursor.activeTurnID = started
                     }
                     if let awaiting = parsed.awaitingCallID {
                         cursor.awaitingCallIDs.insert(awaiting)
+                        if parsed.awaitingCallIsAsync {
+                            cursor.asyncAwaitingCallIDs.insert(awaiting)
+                        }
+                        if let occurredAt = parsed.event?.occurredAt {
+                            cursor.awaitingCallTimestamps[awaiting] = occurredAt
+                        }
                     }
                     if let resolved = parsed.resolvedCallID {
                         cursor.awaitingCallIDs.remove(resolved)
+                        cursor.asyncAwaitingCallIDs.remove(resolved)
+                        cursor.awaitingCallTimestamps.removeValue(forKey: resolved)
+                    }
+                    if parsed.resolvesAllAsyncAwaiting {
+                        let asyncIDs = cursor.asyncAwaitingCallIDs
+                        cursor.awaitingCallIDs.subtract(asyncIDs)
+                        for id in asyncIDs {
+                            cursor.awaitingCallTimestamps.removeValue(forKey: id)
+                        }
+                        cursor.asyncAwaitingCallIDs.removeAll()
                     }
                     if let ended = parsed.endedTurnID {
                         if cursor.activeTurnID == ended || cursor.activeTurnID == nil {
                             cursor.activeTurnID = nil
                             cursor.awaitingCallIDs.removeAll()
+                            cursor.asyncAwaitingCallIDs.removeAll()
+                            cursor.awaitingCallTimestamps.removeAll()
                         }
                     }
                     if let event = parsed.event {

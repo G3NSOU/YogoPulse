@@ -73,6 +73,15 @@ struct OverviewView: View {
                     filled: coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
                 )
 
+                if coordinator.isLightingStreamingPaused {
+                    StatusChip(
+                        text: "推流已暂停",
+                        systemImage: "pause.circle.fill",
+                        color: .orange,
+                        filled: true
+                    )
+                }
+
                 if coordinator.availableTransports.contains(coordinator.selectedTransport) {
                     let battery = coordinator.batteryStatus
                     HStack(spacing: 5) {
@@ -335,14 +344,37 @@ struct OverviewView: View {
                     valueColor: coordinator.isInputListenerRunning ? .green : .secondary
                 )
 
-                if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
+                HStack(spacing: 8) {
+                    Text("软件灯效推流")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Text(coordinator.isLightingStreamingPaused ? "已暂停" : "运行中")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(coordinator.isLightingStreamingPaused ? Color.orange : Color.green)
+                    Toggle(
+                        "软件灯效推流",
+                        isOn: Binding(
+                            get: { !coordinator.isLightingStreamingPaused },
+                            set: { isOn in
+                                Task { await coordinator.setLightingStreamingPaused(!isOn) }
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(coordinator.isBusy)
+                }
+
+                if coordinator.engineStatus.hasPendingRecovery {
                     Spacer(minLength: 4)
-                    Button("清除图层并恢复原厂") {
+                    Button("恢复待处理原厂配置") {
                         Task { await coordinator.recoverOrRestore() }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .tint(coordinator.engineStatus.hasPendingRecovery ? .orange : .accentColor)
+                    .tint(.orange)
                     .disabled(coordinator.isBusy)
                 }
             }

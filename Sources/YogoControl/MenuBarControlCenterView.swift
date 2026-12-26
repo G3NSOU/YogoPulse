@@ -132,17 +132,39 @@ struct MenuBarControlCenterView: View {
 
             Spacer(minLength: 0)
 
-            if coordinator.engineStatus.phase == .active || coordinator.engineStatus.hasPendingRecovery {
+            if coordinator.engineStatus.hasPendingRecovery {
                 Button {
                     Task { await coordinator.recoverOrRestore() }
                 } label: {
-                    Image(systemName: coordinator.engineStatus.hasPendingRecovery ? "arrow.counterclockwise.circle.fill" : "stop.circle.fill")
+                    Image(systemName: "arrow.counterclockwise.circle.fill")
                         .font(.system(size: 20))
-                        .foregroundStyle(coordinator.engineStatus.hasPendingRecovery ? Color.orange : Color.secondary)
+                        .foregroundStyle(Color.orange)
                 }
                 .buttonStyle(.plain)
                 .disabled(coordinator.isBusy)
-                .help("停止软件接管并恢复原厂灯效")
+                .help("恢复上次异常中断前的原厂板载灯效")
+            } else if coordinator.isLightingStreamingPaused {
+                Button {
+                    Task { await coordinator.setLightingStreamingPaused(false) }
+                } label: {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color.green)
+                }
+                .buttonStyle(.plain)
+                .disabled(coordinator.isBusy)
+                .help("开始 / 继续软件灯效推流")
+            } else if coordinator.engineStatus.phase == .active || isSelectedTransportOnline {
+                Button {
+                    Task { await coordinator.setLightingStreamingPaused(true) }
+                } label: {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(coordinator.engineStatus.phase == .active ? Color.primary.opacity(0.82) : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(coordinator.isBusy)
+                .help("停止软件灯效推流并恢复原厂灯效")
             }
         }
         .padding(.horizontal, 8)

@@ -42,11 +42,27 @@ public enum AntigravityEventAdapter {
 
     private static let awaitingToolNames: Set<String> = [
         "ask_question",
-        "ask_custom_permission"
+        "ask_custom_permission",
+        "request_user_input"
+    ]
+
+    private static let feedbackArtifactToolNames: Set<String> = [
+        "write_file",
+        "edit_file"
     ]
 
     private static let bypassSandboxToolNames: Set<String> = [
         "run_command"
+    ]
+
+    private static let awaitingTerminationReasons: Set<String> = [
+        "AWAITING_USER",
+        "WAITING_FOR_USER",
+        "BLOCKED_ON_USER",
+        "USER_INPUT_REQUIRED",
+        "APPROVAL_REQUIRED",
+        "PLAN_APPROVAL_REQUIRED",
+        "FEEDBACK_REQUIRED"
     ]
 
     private static let cancelledTerminationReasons: Set<String> = [
@@ -115,15 +131,44 @@ public enum AntigravityEventAdapter {
         }
     }
 
-    /// Privacy-minimal subset of `toolCall.args` — reads ONLY the boolean
-    /// `BypassSandbox` flag; `CommandLine` and all other arguments are never decoded.
+    private struct ArtifactMetadataFlags: Decodable {
+        let requestFeedback: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case RequestFeedback
+            case requestFeedback
+            case request_feedback
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            requestFeedback = (try? container.decodeIfPresent(Bool.self, forKey: .RequestFeedback))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .requestFeedback))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .request_feedback))
+        }
+    }
+
+    /// Privacy-minimal subset of `toolCall.args` — reads ONLY boolean flags
+    /// (`BypassSandbox`, `ArtifactMetadata.RequestFeedback`, `BlockedOnUser`);
+    /// `CommandLine`, content, summaries, paths, and all other arguments are never decoded.
     private struct ToolCallArgsFlags: Decodable {
         let bypassSandbox: Bool?
+        let requestFeedback: Bool?
+        let blockedOnUser: Bool?
 
         private enum CodingKeys: String, CodingKey {
             case BypassSandbox
             case bypassSandbox
             case bypass_sandbox
+            case ArtifactMetadata
+            case artifactMetadata
+            case artifact_metadata
+            case RequestFeedback
+            case requestFeedback
+            case request_feedback
+            case BlockedOnUser
+            case blockedOnUser
+            case blocked_on_user
         }
 
         init(from decoder: Decoder) throws {
@@ -131,6 +176,16 @@ public enum AntigravityEventAdapter {
             bypassSandbox = (try? container.decodeIfPresent(Bool.self, forKey: .BypassSandbox))
                 ?? (try? container.decodeIfPresent(Bool.self, forKey: .bypassSandbox))
                 ?? (try? container.decodeIfPresent(Bool.self, forKey: .bypass_sandbox))
+            let nested = (try? container.decodeIfPresent(ArtifactMetadataFlags.self, forKey: .ArtifactMetadata))
+                ?? (try? container.decodeIfPresent(ArtifactMetadataFlags.self, forKey: .artifactMetadata))
+                ?? (try? container.decodeIfPresent(ArtifactMetadataFlags.self, forKey: .artifact_metadata))
+            requestFeedback = nested?.requestFeedback
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .RequestFeedback))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .requestFeedback))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .request_feedback))
+            blockedOnUser = (try? container.decodeIfPresent(Bool.self, forKey: .BlockedOnUser))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .blockedOnUser))
+                ?? (try? container.decodeIfPresent(Bool.self, forKey: .blocked_on_user))
         }
     }
 
@@ -377,6 +432,8 @@ public enum AntigravityEventAdapter {
         let hasExplicitRunID: Bool
         let invocationNum: Int?
         let continuationActive: Bool?
+        let requestsUserFeedbackOnStop: Bool
+        let clearsUserFeedbackOnStop: Bool
     }
 
     internal static func extractHookMetadata(from data: Data, fallbackEventName: String? = nil) -> HookMetadata? {
@@ -386,12 +443,20 @@ public enum AntigravityEventAdapter {
         }
         let conversationID = normalized(payload.conversationID) ?? normalized(payload.sessionID)
         let explicitRun = normalized(payload.invocationID) ?? normalized(payload.turnID) ?? normalized(payload.runID)
+        let toolName = normalized(payload.toolCall?.name)
+        let requestsFeedback = (eventName == "PreToolUse") && (
+            (toolName.map { feedbackArtifactToolNames.contains($0) } == true && payload.toolCall?.args?.requestFeedback == true)
+            || (toolName == "notify_user" && payload.toolCall?.args?.blockedOnUser == true)
+        )
+        let clearsFeedback = (eventName == "PreToolUse") && (toolName == "exit_plan_mode")
         return HookMetadata(
             eventName: eventName,
             conversationID: conversationID,
             hasExplicitRunID: explicitRun != nil,
             invocationNum: payload.invocationNum,
-            continuationActive: payload.continuationActive
+            continuationActive: payload.continuationActive,
+            requestsUserFeedbackOnStop: requestsFeedback,
+            clearsUserFeedbackOnStop: clearsFeedback
         )
     }
 
@@ -463,9 +528,13 @@ public enum AntigravityEventAdapter {
         case "PostInvocation":
             return nil
         case "PreToolUse":
-            if let toolName = normalized(payload.toolCall?.name),
-               awaitingToolNames.contains(toolName) {
-                return .awaitingUser
+            if let toolName = normalized(payload.toolCall?.name) {
+                if awaitingToolNames.contains(toolName) {
+                    return .awaitingUser
+                }
+                if toolName == "notify_user", payload.toolCall?.args?.blockedOnUser == true {
+                    return .awaitingUser
+                }
             }
             return .working
         case "PostToolUse":
@@ -485,6 +554,9 @@ public enum AntigravityEventAdapter {
                 }
                 if isFailedTerminationReason(reason) {
                     return .failed
+                }
+                if awaitingTerminationReasons.contains(reason) {
+                    return .awaitingUser
                 }
             }
             return hasError ? .failed : .completed

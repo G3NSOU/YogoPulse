@@ -114,7 +114,8 @@ public final class AppCoordinator {
     public private(set) var onboardCustomBacklightBase384: [UInt8]?
     public private(set) var onboardDotSlots: [OnboardStaticDotSlot] = OnboardDotMatrixSlotStore.defaultSlots()
     public var selectedDotSlotIndex: Int = 1
-    public private(set) var isPausedForOnboardPreview = false
+    public private(set) var isLightingStreamingPaused = false
+    public var isPausedForOnboardPreview: Bool { isLightingStreamingPaused }
     public private(set) var isWritingOnboard = false
     public private(set) var onboardActionMessage: String?
     public private(set) var hasOnboardSettingsBackup = false
@@ -479,16 +480,25 @@ public final class AppCoordinator {
         await lightingEngine.setBacklightCalibration(calibration)
     }
 
-    public func applyDotMatrixBrightnessLive(_ brightness: Double) async {
+    public func applyDotMatrixBrightnessLive(_ brightness: Double, syncOnboardPreview: Bool = true) async {
         let clamped = DotMatrixBrightness.clamp(brightness)
         dotMatrixBrightness = clamped
         if clamped > 0.01 {
             lastNonZeroDotMatrixBrightness = clamped
         }
+        if syncOnboardPreview {
+            let percent = Int((clamped * 100.0).rounded())
+            let raw = YogoOnboardSettings.rawBrightness(fromPercent: percent)
+            previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+        }
         await lightingEngine.setDotMatrixBrightness(clamped)
     }
 
-    public func setDotMatrixBrightness(_ brightness: Double, showFeedback: Bool = false) async {
+    public func setDotMatrixBrightness(
+        _ brightness: Double,
+        showFeedback: Bool = false,
+        syncToOnboard: Bool = true
+    ) async {
         let clamped = DotMatrixBrightness.clamp(brightness)
         configuration.preferences.dotMatrixBrightness = clamped
         dotMatrixBrightness = clamped
@@ -497,6 +507,20 @@ public final class AppCoordinator {
         }
         persistConfiguration(context: "保存点阵屏亮度")
         await lightingEngine.setDotMatrixBrightness(clamped)
+        if syncToOnboard {
+            let percent = Int((clamped * 100.0).rounded())
+            let raw = YogoOnboardSettings.rawBrightness(fromPercent: percent)
+            let currentOnboardRaw = onboardSettingsDraft?.dotMatrixBrightness ?? deviceSnapshot?.onboardSettings?.dotMatrixBrightness
+            previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+            if availableTransports.contains(selectedTransport),
+               !engineStatus.hasPendingRecovery,
+               currentOnboardRaw.map(Int.init) != raw {
+                commitOnboardSettingsPatch(
+                    OnboardSettingsPatch(dotMatrixBrightness: raw),
+                    debounceMilliseconds: showFeedback ? 950 : 450
+                )
+            }
+        }
         if showFeedback {
             await emitDotMatrixBrightnessFeedback(level: clamped)
         }
@@ -506,6 +530,18 @@ public final class AppCoordinator {
             level: .info
         )
         await refreshLogs()
+    }
+
+    private func syncAppDotMatrixBrightnessFromOnboard(_ settings: YogoOnboardSettings) async {
+        let normalized = DotMatrixBrightness.clamp(Double(settings.dotMatrixBrightnessPercent) / 100.0)
+        guard abs(dotMatrixBrightness - normalized) >= 0.005 else { return }
+        dotMatrixBrightness = normalized
+        if normalized > 0.01 {
+            lastNonZeroDotMatrixBrightness = normalized
+        }
+        configuration.preferences.dotMatrixBrightness = normalized
+        persistConfiguration(context: "同步板载点阵屏亮度")
+        await lightingEngine.setDotMatrixBrightness(normalized)
     }
 
     public func adjustDotMatrixBrightness(delta: Double, showFeedback: Bool = true) async {
@@ -651,6 +687,7 @@ public final class AppCoordinator {
             }
             if !hasPendingOnboardSave, let settings = snapshot.onboardSettings {
                 onboardSettingsDraft = settings
+                await syncAppDotMatrixBrightnessFromOnboard(settings)
             }
             statusMessage = "只读读取成功：固件 \(snapshot.info.firmwareVersion)，协议 \(snapshot.info.protocolVersion)。"
             await diagnosticsLog.log(
@@ -984,23 +1021,31 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
-    public func togglePauseStreamingForOnboardPreview() async {
-        let nextPaused = !isPausedForOnboardPreview
-        isPausedForOnboardPreview = nextPaused
-        if nextPaused {
-            await aiMonitorService?.stop()
-            await lightingEngine.setStreamingPaused(true)
-            onboardActionMessage = "已暂停 App 联动推流并恢复原厂态，可在键盘上直接查看原厂效果。"
-            statusMessage = onboardActionMessage
+    public func setLightingStreamingPaused(_ paused: Bool) async {
+        guard isLightingStreamingPaused != paused else { return }
+        isLightingStreamingPaused = paused
+        await lightingEngine.setStreamingPaused(paused)
+        if paused {
+            let msg = "已暂停软件灯效推流并恢复原厂灯效，可随时点击继续恢复。"
+            onboardActionMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log("手动暂停软件灯效推流并恢复原厂灯效", category: .lighting, level: .info)
         } else {
-            await lightingEngine.setStreamingPaused(false)
-            if enableAIMonitoring {
-                await aiMonitorService?.start()
-            }
-            onboardActionMessage = "已恢复 App 实时灯效与 AI 联动推流。"
-            statusMessage = onboardActionMessage
+            await syncActiveSceneAmbientLayer(force: true)
+            let msg = "已恢复软件实时灯效与 AI 联动推流。"
+            onboardActionMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log("恢复软件实时灯效推流", category: .lighting, level: .info)
         }
         await refreshLogs()
+    }
+
+    public func toggleLightingStreamingPaused() async {
+        await setLightingStreamingPaused(!isLightingStreamingPaused)
+    }
+
+    public func togglePauseStreamingForOnboardPreview() async {
+        await toggleLightingStreamingPaused()
     }
 
     public func refreshOnboardSettings64() async {
@@ -1016,6 +1061,7 @@ public final class AppCoordinator {
                 try YogoDeviceReader.readOnboardSettings64(transport: target)
             }
             onboardSettingsDraft = settings
+            await syncAppDotMatrixBrightnessFromOnboard(settings)
             if let existing = deviceSnapshot {
                 deviceSnapshot = YogoDeviceSnapshot(
                     transport: target,
@@ -1158,6 +1204,7 @@ public final class AppCoordinator {
                 )
             }
             onboardSettingsDraft = restored
+            await syncAppDotMatrixBrightnessFromOnboard(restored)
             if let existing = deviceSnapshot {
                 deviceSnapshot = YogoDeviceSnapshot(
                     transport: target,

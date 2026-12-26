@@ -217,3 +217,72 @@ import YogoCore
     #expect(!ndjson.contains("SECRET_SUDO_CMD"))
     #expect(ndjson.contains("\"awaitingApprovalAfter\":1.5"))
 }
+
+@Test func agyPlanRequestFeedbackAndAwaitingStopReasonsPromoteToAwaitingUser() throws {
+    let fallback = Date(timeIntervalSince1970: 1_700_001_000)
+
+    // Direct awaiting terminationReason and notify_user(BlockedOnUser: true)
+    let stopAwaiting = #"{"hookEventName":"Stop","conversationId":"conv-a","terminationReason":"AWAITING_USER","error":""}"#
+    #expect(AntigravityEventAdapter.event(from: Data(stopAwaiting.utf8), fallbackTimestamp: fallback)?.state == .awaitingUser)
+
+    let notifyBlocked = #"{"hookEventName":"PreToolUse","conversationId":"conv-a","stepIdx":5,"toolCall":{"id":"n1","name":"notify_user","args":{"BlockedOnUser":true,"Message":"SECRET_NOTIFY"}}}"#
+    let notifyEv = try #require(AntigravityEventAdapter.event(from: Data(notifyBlocked.utf8), fallbackTimestamp: fallback))
+    #expect(notifyEv.state == .awaitingUser)
+    #expect(!String(decoding: try JSONEncoder().encode(notifyEv), as: UTF8.self).contains("SECRET_NOTIFY"))
+
+    // write_file with ArtifactMetadata.RequestFeedback == true -> subsequent Stop becomes .awaitingUser
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("yogo-agy-feedback-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let outURL = tempDir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = tempDir.appendingPathComponent("hook-run-state.json")
+
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreInvocation","conversationId":"conv-plan","invocationNum":0}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback }
+    )
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreToolUse","conversationId":"conv-plan","stepIdx":2,"toolCall":{"id":"w1","name":"write_file","args":{"Path":"/secret/plan.md","Content":"SECRET_PLAN_BODY","ArtifactMetadata":{"RequestFeedback":true,"Summary":"SECRET_SUMMARY","UserFacing":true}}}}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(1) }
+    )
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PostToolUse","conversationId":"conv-plan","stepIdx":2}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(2) }
+    )
+    let promotedStop = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"Stop","conversationId":"conv-plan","terminationReason":"NO_TOOL_CALL","error":""}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(3) }
+    )
+    #expect(promotedStop.emittedEvent?.state == .awaitingUser)
+
+    // Subsequent turn cleared by exit_plan_mode stops as .completed
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreInvocation","conversationId":"conv-plan","invocationNum":1}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(4) }
+    )
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreToolUse","conversationId":"conv-plan","stepIdx":3,"toolCall":{"id":"w2","name":"write_file","args":{"ArtifactMetadata":{"RequestFeedback":true}}}}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(5) }
+    )
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"PreToolUse","conversationId":"conv-plan","stepIdx":4,"toolCall":{"id":"e1","name":"exit_plan_mode","args":{}}}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(6) }
+    )
+    let clearedStop = HookEventIngestion.process(
+        stdinData: Data(#"{"hookEventName":"Stop","conversationId":"conv-plan","terminationReason":"NO_TOOL_CALL","error":""}"#.utf8),
+        options: HookEventCLIOptions(source: .antigravity, outputURL: outURL, stateURL: stateURL),
+        nowProvider: { fallback.addingTimeInterval(7) }
+    )
+    #expect(clearedStop.emittedEvent?.state == .completed)
+
+    let ndjson = try String(contentsOf: outURL, encoding: .utf8)
+    for secret in ["SECRET_PLAN_BODY", "SECRET_SUMMARY", "/secret/plan.md"] {
+        #expect(!ndjson.contains(secret))
+    }
+}

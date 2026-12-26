@@ -49,6 +49,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
     public var hasPendingRecovery: Bool
     public var pendingRecoveryTransport: YogoTransport?
     public var isSessionOpen: Bool
+    public var isStreamingPaused: Bool
     public var lastErrorMessage: String?
     public var lastUpdatedAt: Date
 
@@ -65,6 +66,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         hasPendingRecovery: Bool = false,
         pendingRecoveryTransport: YogoTransport? = nil,
         isSessionOpen: Bool = false,
+        isStreamingPaused: Bool = false,
         lastErrorMessage: String? = nil,
         lastUpdatedAt: Date = Date()
     ) {
@@ -80,6 +82,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         self.hasPendingRecovery = hasPendingRecovery
         self.pendingRecoveryTransport = pendingRecoveryTransport
         self.isSessionOpen = isSessionOpen
+        self.isStreamingPaused = isStreamingPaused
         self.lastErrorMessage = lastErrorMessage
         self.lastUpdatedAt = lastUpdatedAt
     }
@@ -675,10 +678,15 @@ public actor LightingEngine {
                     phase = .idle
                     lastErrorMessage = nil
                 }
+            } else if phase == .active {
+                phase = .idle
             }
+            activePixelLayerID = nil
+            activeKeyLayerID = nil
+            activeCompositeFrame = nil
             emitStatus(at: nowProvider())
         } else {
-            await reconcile()
+            await reconcile(forceRefresh: true)
         }
     }
 
@@ -1218,6 +1226,13 @@ public actor LightingEngine {
             cancelScheduler()
             if suspendedForSleep {
                 phase = .suspendedForSleep
+            } else if isStreamingPaused {
+                activePixelLayerID = nil
+                activeKeyLayerID = nil
+                activeCompositeFrame = nil
+                if phase == .active {
+                    phase = .idle
+                }
             }
             emitStatus(at: now)
             return
@@ -1596,6 +1611,7 @@ public actor LightingEngine {
             hasPendingRecovery: hasPendingRecovery,
             pendingRecoveryTransport: pendingRecoveryTransport,
             isSessionOpen: activeMachine?.hasOpenSession ?? false,
+            isStreamingPaused: isStreamingPaused,
             lastErrorMessage: lastErrorMessage,
             lastUpdatedAt: date
         )
