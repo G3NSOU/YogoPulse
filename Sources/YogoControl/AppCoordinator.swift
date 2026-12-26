@@ -96,7 +96,20 @@ public final class AppCoordinator {
     public private(set) var onboardKeymapStatusMessage: String?
 
     // v1.3.0 Onboard Lighting / Performance / 5-Slot Dot Matrix state
-    public private(set) var onboardSettingsDraft: YogoOnboardSettings?
+    public private(set) var onboardSettingsDraft: YogoOnboardSettings? {
+        didSet {
+            if let s = onboardSettingsDraft {
+                if s.backlightMode != 0 {
+                    lastActiveBacklightMode = s.backlightMode
+                }
+                if s.dotMatrixMode != 0xFF {
+                    lastActiveDotMatrixMode = s.dotMatrixMode
+                }
+            }
+        }
+    }
+    public private(set) var lastActiveBacklightMode: UInt8 = 6
+    public private(set) var lastActiveDotMatrixMode: UInt8 = 5
     public private(set) var onboardCustomBacklightKeys: [YogoCore.RGBColor] = Array(repeating: YogoCore.RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
     public private(set) var onboardCustomBacklightBase384: [UInt8]?
     public private(set) var onboardDotSlots: [OnboardStaticDotSlot] = OnboardDotMatrixSlotStore.defaultSlots()
@@ -888,19 +901,19 @@ public final class AppCoordinator {
 
     public static func defaultOnboardSettingsPreview() -> YogoOnboardSettings {
         var bytes = [UInt8](repeating: 0, count: YogoOnboardSettings.fullByteCount)
-        bytes[1] = 1   // backlightEnabled
-        bytes[2] = 4   // rainbow
+        bytes[1] = 0   // Active-Low: 0 = backlight ON
+        bytes[2] = 4   // 彩虹
         bytes[3] = 90  // brightness 100%
-        bytes[4] = 3   // speed UI 3
-        bytes[5] = 1   // colorful
+        bytes[4] = 3   // speed UI 4/7 (50%)
+        bytes[5] = 0   // full-color OFF
         bytes[7] = 0
         bytes[8] = 195
         bytes[9] = 255
-        bytes[29] = 1  // dotMatrixEnabled
-        bytes[30] = 5  // terminal
+        bytes[29] = 0  // Active-Low: 0 = dot matrix ON
+        bytes[30] = 5  // 终端
         bytes[31] = 90 // brightness 100%
-        bytes[32] = 3  // speed UI 3
-        bytes[33] = 1  // colorful
+        bytes[32] = 3  // speed UI 4/7 (50%)
+        bytes[33] = 0  // full-color OFF
         bytes[35] = 0
         bytes[36] = 220
         bytes[37] = 255
@@ -909,6 +922,48 @@ public final class AppCoordinator {
         bytes[42] = 2  // low latency off
         bytes[46] = 0xB4 // 180s
         return try! YogoOnboardSettings(rawBytes: bytes)
+    }
+
+    /// Scheme A top-right backlight switch: OFF writes official `全灭` (`offset 1 = 0, offset 2 = 0`);
+    /// ON restores the remembered active mode (`offset 1 = 0`).
+    public func setOnboardBacklightSwitch(_ isOn: Bool) {
+        let current = effectiveOnboardSettingsForPreview
+        if isOn {
+            let restoreMode = lastActiveBacklightMode == 0 ? 6 : lastActiveBacklightMode
+            commitOnboardSettingsPatch(OnboardSettingsPatch(
+                backlightEnabled: true,
+                backlightMode: restoreMode
+            ))
+        } else {
+            if current.backlightMode != 0 {
+                lastActiveBacklightMode = current.backlightMode
+            }
+            commitOnboardSettingsPatch(OnboardSettingsPatch(
+                backlightEnabled: true,
+                backlightMode: 0
+            ))
+        }
+    }
+
+    /// Scheme A top-right dot-matrix switch: OFF writes official `全灭` (`offset 29 = 0, offset 30 = 0xFF`);
+    /// ON restores the remembered active mode (`offset 29 = 0`).
+    public func setOnboardDotMatrixSwitch(_ isOn: Bool) {
+        let current = effectiveOnboardSettingsForPreview
+        if isOn {
+            let restoreMode = lastActiveDotMatrixMode == 0xFF ? 5 : lastActiveDotMatrixMode
+            commitOnboardSettingsPatch(OnboardSettingsPatch(
+                dotMatrixEnabled: true,
+                dotMatrixMode: restoreMode
+            ))
+        } else {
+            if current.dotMatrixMode != 0xFF {
+                lastActiveDotMatrixMode = current.dotMatrixMode
+            }
+            commitOnboardSettingsPatch(OnboardSettingsPatch(
+                dotMatrixEnabled: true,
+                dotMatrixMode: 0xFF
+            ))
+        }
     }
 
     public var effectiveOnboardSettingsForPreview: YogoOnboardSettings {

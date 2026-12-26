@@ -68,12 +68,13 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     public static let fullByteCount = 64
     public static let maxBrightnessRaw = 90
     public static let minSpeedUI = 1
-    public static let maxSpeedUI = 5
+    public static let maxSpeedUI = 7
 
     public let rawBytes: [UInt8]
     public let profile: UInt8
 
-    // Main backlight (offsets 1...10)
+    // Main backlight (offsets 1...10; offset 1 is Active-Low: 0 = gate open/ON, 1 = hardware off)
+    public let backlightHardwareGateOpen: Bool
     public let backlightEnabled: Bool
     public let backlightMode: UInt8
     public let backlightBrightness: UInt8
@@ -86,7 +87,8 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     // Reserved logo + side light segments (offsets 11...28)
     public let reservedLogoAndSideBytes: [UInt8]
 
-    // 6x6 dot matrix (offsets 29...37)
+    // 6x6 dot matrix (offsets 29...37; offset 29 is Active-Low: 0 = gate open/ON, 1 = hardware off)
+    public let dotMatrixHardwareGateOpen: Bool
     public let dotMatrixEnabled: Bool
     public let dotMatrixMode: UInt8
     public let dotMatrixBrightness: UInt8
@@ -116,8 +118,10 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
         self.rawBytes = rawBytes
         self.profile = rawBytes[0]
 
-        self.backlightEnabled = rawBytes[1] != 0
+        // Per firmware 1.26 snapshots & official ATK HUB: offset 1 is Active-Low (0 = ON, 1 = OFF).
+        self.backlightHardwareGateOpen = rawBytes[1] == 0
         self.backlightMode = rawBytes[2]
+        self.backlightEnabled = (rawBytes[1] == 0) && (rawBytes[2] != 0)
         self.backlightBrightness = rawBytes[3]
         self.backlightSpeedRaw = rawBytes[4]
         self.backlightColorful = rawBytes[5] != 0
@@ -127,8 +131,10 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
 
         self.reservedLogoAndSideBytes = Array(rawBytes[11...28])
 
-        self.dotMatrixEnabled = rawBytes[29] != 0
+        // Per firmware 1.26 snapshots & official ATK HUB: offset 29 is Active-Low (0 = ON, 1 = OFF).
+        self.dotMatrixHardwareGateOpen = rawBytes[29] == 0
         self.dotMatrixMode = rawBytes[30]
+        self.dotMatrixEnabled = (rawBytes[29] == 0) && (rawBytes[30] != 0xFF)
         self.dotMatrixBrightness = rawBytes[31]
         self.dotMatrixSpeed = rawBytes[32]
         self.dotMatrixColorful = rawBytes[33] != 0
@@ -158,11 +164,11 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     }
 
     public var backlightSpeedDisplay: Int {
-        min(Self.maxSpeedUI, max(Self.minSpeedUI, abs(6 - Int(backlightSpeedRaw))))
+        min(Self.maxSpeedUI, max(Self.minSpeedUI, 7 - Int(backlightSpeedRaw)))
     }
 
     public var dotMatrixSpeedDisplay: Int {
-        min(Self.maxSpeedUI, max(Self.minSpeedUI, abs(6 - Int(dotMatrixSpeed))))
+        min(Self.maxSpeedUI, max(Self.minSpeedUI, 7 - Int(dotMatrixSpeed)))
     }
 
     public var backlightBrightnessPercent: Int {
@@ -185,12 +191,12 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
         }
         var next = rawBytes
 
-        if let v = patch.backlightEnabled { next[1] = v ? 1 : 0 }
+        if let v = patch.backlightEnabled { next[1] = v ? 0 : 1 }
         if let v = patch.backlightMode { next[2] = v }
         if let v = patch.backlightBrightness { next[3] = UInt8(min(Self.maxBrightnessRaw, max(0, v))) }
         if let v = patch.backlightSpeedUI {
             let clamped = min(Self.maxSpeedUI, max(Self.minSpeedUI, v))
-            next[4] = UInt8(abs(6 - clamped))
+            next[4] = UInt8(7 - clamped)
         }
         if let v = patch.backlightColorful { next[5] = v ? 1 : 0 }
         if let v = patch.backlightColorIndex { next[6] = v }
@@ -201,12 +207,12 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
         }
         if let v = patch.backlightDirection { next[10] = v }
 
-        if let v = patch.dotMatrixEnabled { next[29] = v ? 1 : 0 }
+        if let v = patch.dotMatrixEnabled { next[29] = v ? 0 : 1 }
         if let v = patch.dotMatrixMode { next[30] = v }
         if let v = patch.dotMatrixBrightness { next[31] = UInt8(min(Self.maxBrightnessRaw, max(0, v))) }
         if let v = patch.dotMatrixSpeedUI {
             let clamped = min(Self.maxSpeedUI, max(Self.minSpeedUI, v))
-            next[32] = UInt8(abs(6 - clamped))
+            next[32] = UInt8(7 - clamped)
         }
         if let v = patch.dotMatrixColorful { next[33] = v ? 1 : 0 }
         if let v = patch.dotMatrixColorIndex { next[34] = v }
@@ -273,27 +279,27 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
 
     public static func backlightModeLabel(_ mode: UInt8) -> String {
         switch mode {
-        case 0: "关闭"
-        case 1: "彩虹流光 1"
+        case 0: "全灭"
+        case 1: "彩虹流光1"
         case 2: "彩色呼吸"
-        case 3: "呼吸"
+        case 3: "单色呼吸"
         case 4: "彩虹"
-        case 5: "单点亮起"
-        case 6: "绚彩旋涡 1"
-        case 7: "彩虹流光 2"
-        case 8: "彩虹流光 4"
-        case 9: "光谱波动 1"
-        case 10: "光谱波动 2"
-        case 11: "光谱波动 3"
+        case 5: "单点亮"
+        case 6: "彩色漩涡1"
+        case 7: "彩虹流光2"
+        case 8: "彩虹流光4"
+        case 9: "光谱飘动1"
+        case 10: "光谱飘动2"
+        case 11: "光谱飘动3"
         case 12: "霓虹"
-        case 13: "云爆"
-        case 14: "绚彩旋涡 2"
-        case 15: "彩带飘扬 1"
-        case 16: "光谱扩散 1"
-        case 17: "彩虹交错"
-        case 18: "光谱扩散 2"
-        case 19: "彩虹流光 3"
-        case 20: "动感彩虹"
+        case 13: "彩虹雨滴"
+        case 14: "彩色漩涡2"
+        case 15: "彩带飘动1"
+        case 16: "光谱扩散1"
+        case 17: "彩虹雨滴"
+        case 18: "光谱扩散2"
+        case 19: "彩虹流光3"
+        case 20: "动态彩虹"
         case 253: "自定义"
         case 254: "音乐律动"
         default: "模式 \(mode)"
@@ -302,17 +308,17 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
 
     public static func dotMatrixModeLabel(_ mode: UInt8) -> String {
         switch mode {
-        case 0: "星"
+        case 0: "恒星"
         case 1: "幽灵"
         case 2: "扫描"
-        case 3: "光芒"
+        case 3: "光芒四射"
         case 4: "雨滴"
         case 5: "终端"
         case 6: "自定义"
         case 7: "打字"
-        case 8: "烟花"
-        case 9: "心跳"
-        case 10: "心情"
+        case 8: "暗夜烟花"
+        case 9: "暗夜烟花"
+        case 10: "今日心情"
         case 11: "数据穿梭"
         case 12: "YOGO"
         case 0xFF: "全灭"

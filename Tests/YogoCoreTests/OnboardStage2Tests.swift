@@ -7,11 +7,12 @@ struct OnboardStage2Tests {
     @Test("64B settings patch preserves all reserved, logo, side-light, deep-sleep, LCD and tail bytes verbatim")
     func settingsPatchPreservesReservedBytes() throws {
         var raw = [UInt8]((0..<64).map { UInt8($0 + 0x40) })
-        raw[1] = 1
+        raw[1] = 0 // Active-Low: 0 = backlight ON
         raw[2] = 4
         raw[3] = 45
         raw[4] = 3
         raw[5] = 0
+        raw[29] = 0 // Active-Low: 0 = dot matrix ON
         raw[38] = 1 // NKRO
         raw[39] = 1 // Mac
         raw[42] = 2 // low latency off
@@ -22,7 +23,7 @@ struct OnboardStage2Tests {
             backlightEnabled: false,
             backlightMode: 253,
             backlightBrightness: 120, // clamps to 90
-            backlightSpeedUI: 5,      // raw abs(6 - 5) = 1
+            backlightSpeedUI: 7,      // raw 7 - 7 = 0 (100%)
             backlightColorful: true,
             backlightColorIndex: 6,
             backlightColor: RGBColor(red: 11, green: 22, blue: 33),
@@ -30,7 +31,7 @@ struct OnboardStage2Tests {
             dotMatrixEnabled: true,
             dotMatrixMode: 6,
             dotMatrixBrightness: 72,
-            dotMatrixSpeedUI: 1,      // raw abs(6 - 1) = 5
+            dotMatrixSpeedUI: 1,      // raw 7 - 1 = 6 (0%)
             dotMatrixColorful: false,
             dotMatrixColorIndex: 2,
             dotMatrixColor: RGBColor(red: 44, green: 55, blue: 66),
@@ -44,19 +45,25 @@ struct OnboardStage2Tests {
         let updated = try original.applying(patch)
         let bytes = updated.rawBytes
 
-        // Changed known offsets
-        #expect(bytes[1] == 0)
+        // Changed known offsets (offset 1 & 29 are Active-Low: 0 = ON, 1 = OFF)
+        #expect(bytes[1] == 1)
+        #expect(updated.backlightHardwareGateOpen == false)
+        #expect(updated.backlightEnabled == false)
         #expect(bytes[2] == 253)
         #expect(bytes[3] == 90)
-        #expect(bytes[4] == 1)
+        #expect(bytes[4] == 0)
+        #expect(updated.backlightSpeedDisplay == 7)
         #expect(bytes[5] == 1)
         #expect(bytes[6] == 6)
         #expect(bytes[7] == 11 && bytes[8] == 22 && bytes[9] == 33)
         #expect(bytes[10] == 1)
-        #expect(bytes[29] == 1)
+        #expect(bytes[29] == 0)
+        #expect(updated.dotMatrixHardwareGateOpen == true)
+        #expect(updated.dotMatrixEnabled == true)
         #expect(bytes[30] == 6)
         #expect(bytes[31] == 72)
-        #expect(bytes[32] == 5)
+        #expect(bytes[32] == 6)
+        #expect(updated.dotMatrixSpeedDisplay == 1)
         #expect(bytes[33] == 0)
         #expect(bytes[34] == 2)
         #expect(bytes[35] == 44 && bytes[36] == 55 && bytes[37] == 66)
@@ -78,6 +85,18 @@ struct OnboardStage2Tests {
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 0) == 0)
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 100) == 90)
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 50) == 45)
+
+        // All 7 official speed levels round-trip cleanly (`1...7` <-> raw `6...0`).
+        for uiSpeed in 1...7 {
+            let s = try original.applying(OnboardSettingsPatch(backlightSpeedUI: uiSpeed, dotMatrixSpeedUI: uiSpeed))
+            #expect(s.rawBytes[4] == UInt8(7 - uiSpeed))
+            #expect(s.rawBytes[32] == UInt8(7 - uiSpeed))
+            #expect(s.backlightSpeedDisplay == uiSpeed)
+            #expect(s.dotMatrixSpeedDisplay == uiSpeed)
+        }
+        let mid = try original.applying(OnboardSettingsPatch(backlightSpeedUI: 4))
+        #expect(mid.rawBytes[4] == 3)
+        #expect(mid.backlightSpeedDisplay == 4)
     }
 
     @Test("OnboardSettingsDebouncer coalesces rapid mutations into one patch after 400ms")
@@ -99,9 +118,25 @@ struct OnboardStage2Tests {
         #expect(OnboardBacklightModeInfo.all.count == 23) // 0 + 1..20 + 253 + 254
         #expect(OnboardBacklightModeInfo.all.contains { $0.id == 253 && $0.isCustom })
         #expect(OnboardBacklightModeInfo.all.contains { $0.id == 254 && $0.isMusicRhythm })
+        #expect(OnboardBacklightModeInfo.selectableModes.count == 21) // 1..20 + 253 (0 全灭 hidden, 254 excluded)
+        #expect(!OnboardBacklightModeInfo.selectableModes.contains { $0.id == 0 || $0.id == 254 })
+        #expect(OnboardBacklightModeInfo.selectableModes.first?.id == 1)
+        #expect(OnboardBacklightModeInfo.selectableModes.last?.id == 253)
+
         #expect(OnboardDotMatrixModeInfo.all.count == 14) // 0..12 + 0xFF
         #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 6 && $0.isCustom })
         #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 0xFF && $0.isAllOff })
+        #expect(OnboardDotMatrixModeInfo.selectableModes.count == 13) // 6 first, 0..5, 7..12 (0xFF 全灭 hidden)
+        #expect(OnboardDotMatrixModeInfo.selectableModes.first?.id == 6)
+        #expect(!OnboardDotMatrixModeInfo.selectableModes.contains { $0.id == 0xFF })
+
+        // Inherently full-color backlight modes hide colorful/color controls; single-color keeps picker only.
+        #expect(OnboardBacklightModeInfo.info(for: 2).supportsColorful == false)
+        #expect(OnboardBacklightModeInfo.info(for: 4).supportsColorful == false)
+        #expect(OnboardBacklightModeInfo.info(for: 12).supportsColorful == false)
+        #expect(OnboardBacklightModeInfo.info(for: 20).supportsColorful == false)
+        #expect(OnboardBacklightModeInfo.info(for: 3).supportsColorful == false)
+        #expect(OnboardBacklightModeInfo.info(for: 3).supportsColorPicker == true)
 
         let baseBytes = [UInt8](repeating: 0, count: 64)
         let baseSettings = try YogoOnboardSettings(rawBytes: baseBytes)

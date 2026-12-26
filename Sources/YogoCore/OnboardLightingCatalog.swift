@@ -18,30 +18,36 @@ public struct OnboardBacklightModeInfo: Identifiable, Equatable, Sendable {
     public var isMusicRhythm: Bool { id == 254 }
 
     public static let all: [OnboardBacklightModeInfo] = [
-        .init(id: 0, name: "关闭", category: "基础", supportsBrightness: false, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
-        .init(id: 1, name: "彩虹流光 1", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 2, name: "彩色呼吸", category: "呼吸与常亮", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 3, name: "呼吸", category: "呼吸与常亮", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 4, name: "彩虹", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: false, supportsDirection: true, note: nil),
-        .init(id: 5, name: "单点亮起", category: "响应交互", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: "按键触发点亮并随速度衰减"),
-        .init(id: 6, name: "绚彩旋涡 1", category: "几何与旋涡", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 7, name: "彩虹流光 2", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 8, name: "彩虹流光 4", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 9, name: "光谱波动 1", category: "光谱与扩散", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 10, name: "光谱波动 2", category: "光谱与扩散", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 11, name: "光谱波动 3", category: "光谱与扩散", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 12, name: "霓虹", category: "呼吸与常亮", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
-        .init(id: 13, name: "云爆", category: "响应交互", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 14, name: "绚彩旋涡 2", category: "几何与旋涡", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 15, name: "彩带飘扬 1", category: "几何与旋涡", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 16, name: "光谱扩散 1", category: "光谱与扩散", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 17, name: "彩虹交错", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 18, name: "光谱扩散 2", category: "光谱与扩散", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
-        .init(id: 19, name: "彩虹流光 3", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
-        .init(id: 20, name: "动感彩虹", category: "流光与彩虹", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: false, supportsDirection: true, note: nil),
-        .init(id: 253, name: "自定义（逐键涂色）", category: "自定义与同步", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "支持在顶部 84 键画板逐键涂色，并通过 0x23 烧录到板载槽 1"),
-        .init(id: 254, name: "音乐律动（主机同步）", category: "自定义与同步", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "该模式需由主机实时音频采样并通过 0x2E 持续推流；当前仅提供说明与板载模式切换，不后台捕获麦克风/系统音频。")
+        .init(id: 0, name: "全灭", category: "全部", supportsBrightness: false, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
+        .init(id: 1, name: "彩虹流光1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 2, name: "彩色呼吸", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
+        .init(id: 3, name: "单色呼吸", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 4, name: "彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: true, note: nil),
+        .init(id: 5, name: "单点亮", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: "按键触发点亮并随速度衰减"),
+        .init(id: 6, name: "彩色漩涡1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 7, name: "彩虹流光2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 8, name: "彩虹流光4", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 9, name: "光谱飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 10, name: "光谱飘动2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 11, name: "光谱飘动3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 12, name: "霓虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: nil),
+        .init(id: 13, name: "彩虹雨滴", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 14, name: "彩色漩涡2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 15, name: "彩带飘动1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 16, name: "光谱扩散1", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 17, name: "彩虹雨滴", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: "硬件模式 17（官方同名）"),
+        .init(id: 18, name: "光谱扩散2", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: false, note: nil),
+        .init(id: 19, name: "彩虹流光3", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, supportsDirection: true, note: nil),
+        .init(id: 20, name: "动态彩虹", category: "全部", supportsBrightness: true, supportsSpeed: true, supportsColorful: false, supportsColorPicker: false, supportsDirection: true, note: nil),
+        .init(id: 253, name: "自定义", category: "全部", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "支持在顶部 84 键画板逐键涂色，并通过 0x23 烧录到板载槽 1"),
+        .init(id: 254, name: "音乐律动", category: "全部", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, supportsDirection: false, note: "该模式需由主机实时音频采样并通过 0x2E 持续推流；当前仅保留协议兼容。")
     ]
+
+    /// Selectable modes in exact official ATK HUB order (`0 全灭` is controlled by the header switch; `254` is excluded).
+    public static var selectableModes: [OnboardBacklightModeInfo] {
+        let order: [UInt8] = Array(1...20) + [253]
+        return order.map { info(for: $0) }
+    }
 
     public static func info(for mode: UInt8) -> OnboardBacklightModeInfo {
         all.first { $0.id == mode }
@@ -69,21 +75,27 @@ public struct OnboardDotMatrixModeInfo: Identifiable, Equatable, Sendable {
     public var isAllOff: Bool { id == 0xFF }
 
     public static let all: [OnboardDotMatrixModeInfo] = [
-        .init(id: 0, name: "星", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
+        .init(id: 0, name: "恒星", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 1, name: "幽灵", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 2, name: "扫描", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 3, name: "光芒", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
+        .init(id: 3, name: "光芒四射", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 4, name: "雨滴", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 5, name: "终端", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: "默认反应式模式，按键/旋钮输入时自动点亮"),
-        .init(id: 6, name: "自定义（静态图）", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, note: "硬件仅存 1 张 108B 静态图；本地提供 5 槽位管理并可一键写入 0x3B"),
+        .init(id: 6, name: "自定义", supportsBrightness: true, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, note: "硬件仅存 1 张 108B 静态图；本地提供 5 槽位管理并可一键写入 0x3B"),
         .init(id: 7, name: "打字", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 8, name: "烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 9, name: "心跳", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
-        .init(id: 10, name: "心情", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
+        .init(id: 8, name: "暗夜烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
+        .init(id: 9, name: "暗夜烟花", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: "硬件模式 9（心跳）"),
+        .init(id: 10, name: "今日心情", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 11, name: "数据穿梭", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 12, name: "YOGO", supportsBrightness: true, supportsSpeed: true, supportsColorful: true, supportsColorPicker: true, note: nil),
         .init(id: 0xFF, name: "全灭", supportsBrightness: false, supportsSpeed: false, supportsColorful: false, supportsColorPicker: false, note: "关闭点阵显示（raw = 0xFF）")
     ]
+
+    /// Selectable modes in exact official ATK HUB order (`6 自定义` first; `0xFF 全灭` is controlled by the header switch).
+    public static var selectableModes: [OnboardDotMatrixModeInfo] {
+        let order: [UInt8] = [6, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12]
+        return order.map { info(for: $0) }
+    }
 
     public static func info(for mode: UInt8) -> OnboardDotMatrixModeInfo {
         all.first { $0.id == mode }
@@ -315,7 +327,7 @@ public enum OnboardEffectPreviewRenderer {
             return [RGBColor](repeating: black, count: YogoKeyLayout.keyCount)
         }
 
-        let speedFactor = 0.45 + Double(settings.backlightSpeedDisplay) * 0.35
+        let speedFactor = 0.35 + Double(settings.backlightSpeedDisplay - 1) * 0.25
         let t = phase * speedFactor
         let dir: Double = settings.backlightDirection == 1 ? -1.0 : 1.0
         let base = settings.backlightColor
@@ -403,7 +415,7 @@ public enum OnboardEffectPreviewRenderer {
             }
         }
 
-        let speedFactor = 0.5 + Double(settings.dotMatrixSpeedDisplay) * 0.35
+        let speedFactor = 0.35 + Double(settings.dotMatrixSpeedDisplay - 1) * 0.25
         let t = phase * speedFactor
         let base = settings.dotMatrixColor
         var grid = [RGBColor](repeating: black, count: 36)

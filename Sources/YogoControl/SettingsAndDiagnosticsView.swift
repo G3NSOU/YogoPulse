@@ -440,12 +440,18 @@ struct SettingsAndDiagnosticsView: View {
     private var generalSystemCard: some View {
         SectionCard("系统与视图偏好", systemImage: "gearshape") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("开机自动启动 YogoPulse（SMAppService）", isOn: Binding(
-                    get: { coordinator.launchAtLogin },
-                    set: { newValue in Task { await coordinator.setLaunchAtLogin(newValue) } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                HStack {
+                    Text("开机自动启动 YogoPulse（SMAppService）")
+                        .font(.callout)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { coordinator.launchAtLogin },
+                        set: { newValue in Task { await coordinator.setLaunchAtLogin(newValue) } }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
 
                 Divider().opacity(0.35)
 
@@ -468,7 +474,7 @@ struct SettingsAndDiagnosticsView: View {
                         style: .regular,
                         expandsToFill: true
                     )
-                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 `yogopulse-cli wireless-bench` 确认打字零干扰后再上调。）")
+                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 yogopulse-cli wireless-bench 确认打字零干扰后再上调。）")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -584,36 +590,57 @@ struct SettingsAndDiagnosticsView: View {
                             }
                             .disabled(!canWrite)
 
-                            Toggle("锁 Win 键（offset 40）", isOn: Binding(
-                                get: { settings.winKeyLocked },
-                                set: { lock in
-                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(winKeyLocked: lock))
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            HStack {
+                                Text("锁 Win 键")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                Toggle("", isOn: Binding(
+                                    get: { settings.winKeyLocked },
+                                    set: { lock in
+                                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(winKeyLocked: lock))
+                                    }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            }
                             .disabled(!canWrite)
 
-                            Toggle("WASD 与方向键互换（offset 41）", isOn: Binding(
-                                get: { settings.wasdSwapped },
-                                set: { swap in
-                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(wasdSwapped: swap))
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            HStack {
+                                Text("WASD 与方向键互换")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                Toggle("", isOn: Binding(
+                                    get: { settings.wasdSwapped },
+                                    set: { swap in
+                                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(wasdSwapped: swap))
+                                    }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            }
                             .disabled(!canWrite)
                         }
 
                         VStack(alignment: .leading, spacing: 9) {
-                            Toggle("Smart SpeedX 低延迟扫描（0ms / 2ms）", isOn: Binding(
-                                get: { settings.isLowLatencyEnabled },
-                                set: { low in
-                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(lowLatencyEnabled: low))
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            HStack {
+                                Text("Smart SpeedX 低延迟扫描（0ms / 2ms）")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                Toggle("", isOn: Binding(
+                                    get: { settings.isLowLatencyEnabled },
+                                    set: { low in
+                                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(lowLatencyEnabled: low))
+                                    }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            }
                             .disabled(!canWrite)
 
                             HStack(spacing: 8) {

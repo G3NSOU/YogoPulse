@@ -76,16 +76,16 @@ struct OnboardHardwareModelsTests {
     func onboardSettingsDecoding() throws {
         var bytes = [UInt8](repeating: 0, count: 64)
         bytes[0] = 1 // profile
-        bytes[1] = 1 // backlightEnabled
+        bytes[1] = 0 // Active-Low: 0 = backlight ON
         bytes[2] = 4 // rainbow
         bytes[3] = 90 // brightness
-        bytes[4] = 2 // speedRaw -> display abs(6-2) = 4
+        bytes[4] = 2 // speedRaw 2 -> display 7 - 2 = 5 (of 1...7)
         bytes[5] = 1 // colorful
         bytes[7] = 250; bytes[8] = 195; bytes[9] = 151
-        bytes[29] = 1 // dotMatrixEnabled
+        bytes[29] = 0 // Active-Low: 0 = dot matrix ON
         bytes[30] = 5 // terminal
         bytes[31] = 80
-        bytes[32] = 3
+        bytes[32] = 3 // speedRaw 3 -> display 7 - 3 = 4 (of 1...7)
         bytes[38] = 1 // NKRO (sixKeyRolloverEnabled == false)
         bytes[39] = 1 // Mac mode
         bytes[40] = 0 // winLock off
@@ -97,13 +97,15 @@ struct OnboardHardwareModelsTests {
         let decoded64 = try YogoOnboardSettings(rawBytes: bytes)
         #expect(decoded64.rawBytes == bytes)
         #expect(decoded64.profile == 1)
+        #expect(decoded64.backlightHardwareGateOpen == true)
         #expect(decoded64.backlightEnabled == true)
         #expect(decoded64.backlightModeName == "彩虹")
-        #expect(decoded64.backlightSpeedDisplay == 4)
+        #expect(decoded64.backlightSpeedDisplay == 5)
         #expect(decoded64.backlightColor == RGBColor(red: 250, green: 195, blue: 151))
+        #expect(decoded64.dotMatrixHardwareGateOpen == true)
         #expect(decoded64.dotMatrixEnabled == true)
         #expect(decoded64.dotMatrixModeName == "终端")
-        #expect(decoded64.dotMatrixSpeedDisplay == 3)
+        #expect(decoded64.dotMatrixSpeedDisplay == 4)
         #expect(decoded64.sixKeyRolloverEnabled == false)
         #expect(decoded64.isNKROEnabled == true)
         #expect(decoded64.rolloverLabel == "全键无冲 (NKRO)")
@@ -124,8 +126,18 @@ struct OnboardHardwareModelsTests {
         #expect(decoded56.sixKeyRolloverEnabled == true)
         #expect(decoded56.sleepTimeoutLabel == "3 分钟")
         #expect(decoded56.dotMatrixModeName == "全灭")
+        #expect(decoded56.dotMatrixEnabled == false)
+        #expect(YogoOnboardSettings.backlightModeLabel(0) == "全灭")
+        #expect(YogoOnboardSettings.backlightModeLabel(3) == "单色呼吸")
+        #expect(YogoOnboardSettings.backlightModeLabel(5) == "单点亮")
+        #expect(YogoOnboardSettings.backlightModeLabel(6) == "彩色漩涡1")
+        #expect(YogoOnboardSettings.backlightModeLabel(9) == "光谱飘动1")
         #expect(YogoOnboardSettings.backlightModeLabel(253) == "自定义")
         #expect(YogoOnboardSettings.backlightModeLabel(254) == "音乐律动")
+        #expect(YogoOnboardSettings.dotMatrixModeLabel(0) == "恒星")
+        #expect(YogoOnboardSettings.dotMatrixModeLabel(3) == "光芒四射")
+        #expect(YogoOnboardSettings.dotMatrixModeLabel(8) == "暗夜烟花")
+        #expect(YogoOnboardSettings.dotMatrixModeLabel(10) == "今日心情")
         #expect(YogoOnboardSettings.dotMatrixModeLabel(12) == "YOGO")
     }
 

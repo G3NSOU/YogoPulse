@@ -261,12 +261,14 @@ struct OnboardLightingStudioView: View {
         let s = effectiveSettings
         let modeInfo = activeBacklightInfo
         let shownBrightness = isDraggingKeyBrightness ? dragKeyBrightnessPercent : Double(s.backlightBrightnessPercent)
+        let displayedMode = s.backlightEnabled ? s.backlightMode : coordinator.lastActiveBacklightMode
+        let displayedModeInfo = OnboardBacklightModeInfo.info(for: displayedMode)
 
-        return SectionCard("主背光（84 键 · 22 种模式）", systemImage: "keyboard") {
+        return SectionCard("主背光（84 键）", systemImage: "keyboard") {
             Toggle("", isOn: Binding(
                 get: { s.backlightEnabled },
                 set: { enabled in
-                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightEnabled: enabled))
+                    coordinator.setOnboardBacklightSwitch(enabled)
                 }
             ))
             .labelsHidden()
@@ -281,23 +283,19 @@ struct OnboardLightingStudioView: View {
                         .frame(width: 56, alignment: .leading)
 
                     Picker("背光模式", selection: Binding<UInt8>(
-                        get: { s.backlightMode },
+                        get: { displayedMode },
                         set: { newMode in
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
-                                    backlightEnabled: newMode != 0,
+                                    backlightEnabled: true,
                                     backlightMode: newMode
                                 ))
                             }
                         }
                     )) {
-                        ForEach(Self.backlightCategories, id: \.self) { category in
-                            Section(category) {
-                                ForEach(OnboardBacklightModeInfo.all.filter { $0.category == category }) { item in
-                                    Text("\(item.id == 253 || item.id == 254 ? "" : "\(item.id) · ")\(item.name)")
-                                        .tag(item.id)
-                                }
-                            }
+                        ForEach(OnboardBacklightModeInfo.selectableModes) { item in
+                            Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
+                                .tag(item.id)
                         }
                     }
                     .labelsHidden()
@@ -305,7 +303,7 @@ struct OnboardLightingStudioView: View {
                     .frame(maxWidth: .infinity)
                 }
 
-                if modeInfo.supportsBrightness {
+                if displayedModeInfo.supportsBrightness {
                     HStack(spacing: 8) {
                         Text("亮度")
                             .font(.caption.weight(.medium))
@@ -337,7 +335,7 @@ struct OnboardLightingStudioView: View {
                     }
                 }
 
-                if modeInfo.supportsSpeed {
+                if displayedModeInfo.supportsSpeed {
                     HStack(spacing: 8) {
                         Text("速度")
                             .font(.caption.weight(.medium))
@@ -351,52 +349,62 @@ struct OnboardLightingStudioView: View {
                                     coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightSpeedUI: uiSpeed))
                                 }
                             ),
-                            options: (1...5).map { CapsuleSegmentOption(value: $0, label: "\($0)") },
+                            options: (1...7).map { CapsuleSegmentOption(value: $0, label: "\($0)") },
                             style: .compact,
                             expandsToFill: true
                         )
                     }
                 }
 
-                if modeInfo.supportsColorful || modeInfo.supportsDirection {
-                    FlowLayout(spacing: 12, lineSpacing: 8) {
-                        if modeInfo.supportsColorful {
-                            Toggle("多彩模式", isOn: Binding(
-                                get: { s.backlightColorful },
-                                set: { colorful in
-                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightColorful: colorful))
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                        }
+                if displayedModeInfo.supportsColorful {
+                    HStack(spacing: 8) {
+                        Text("全彩模式")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .leading)
 
-                        if modeInfo.supportsDirection {
-                            HStack(spacing: 6) {
-                                Text("方向")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                CapsuleSegmentedControl(
-                                    selection: Binding<UInt8>(
-                                        get: { s.backlightDirection },
-                                        set: { dir in
-                                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightDirection: dir))
-                                        }
-                                    ),
-                                    options: OnboardBacklightModeInfo.directionOptions.map {
-                                        CapsuleSegmentOption(value: $0.value, label: $0.value == 0 ? "向右" : "向左")
-                                    },
-                                    style: .compact
-                                )
+                        Toggle("", isOn: Binding(
+                            get: { s.backlightColorful },
+                            set: { colorful in
+                                coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightColorful: colorful))
                             }
-                        }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+
+                        Spacer(minLength: 0)
                     }
                 }
 
-                if modeInfo.supportsColorPicker && !s.backlightColorful {
+                if displayedModeInfo.supportsDirection {
+                    HStack(spacing: 8) {
+                        Text("方向")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .leading)
+
+                        CapsuleSegmentedControl(
+                            selection: Binding<UInt8>(
+                                get: { s.backlightDirection },
+                                set: { dir in
+                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightDirection: dir))
+                                }
+                            ),
+                            options: OnboardBacklightModeInfo.directionOptions.map {
+                                CapsuleSegmentOption(value: $0.value, label: $0.value == 0 ? "向右" : "向左")
+                            },
+                            style: .compact
+                        )
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                if displayedModeInfo.supportsColorPicker {
                     colorSwatchPickerRow(
                         label: "颜色",
                         selectedColor: s.backlightColor,
+                        isDisabled: displayedModeInfo.supportsColorful && s.backlightColorful,
                         onSelectSwatch: { index, color in
                             coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
                                 backlightColorIndex: index,
@@ -412,8 +420,8 @@ struct OnboardLightingStudioView: View {
                     )
                 }
 
-                if modeInfo.isMusicRhythm {
-                    Label(modeInfo.note ?? "主机音乐律动同步说明", systemImage: "waveform")
+                if displayedModeInfo.isMusicRhythm {
+                    Label(displayedModeInfo.note ?? "主机音乐律动同步说明", systemImage: "waveform")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(9)
@@ -421,10 +429,10 @@ struct OnboardLightingStudioView: View {
                         .liquidGlassTile(isActive: false, accent: .purple, cornerRadius: 9)
                 }
 
-                if modeInfo.isCustom {
+                if displayedModeInfo.isCustom {
                     Divider().opacity(0.32)
                     customBacklightEditorSection
-                } else if let note = modeInfo.note {
+                } else if let note = (s.backlightEnabled ? modeInfo.note : displayedModeInfo.note) {
                     Text(note)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -432,6 +440,8 @@ struct OnboardLightingStudioView: View {
 
                 Spacer(minLength: 0)
             }
+            .disabled(!s.backlightEnabled)
+            .opacity(s.backlightEnabled ? 1.0 : 0.48)
         }
     }
 
@@ -495,6 +505,11 @@ struct OnboardLightingStudioView: View {
                 .controlSize(.small)
                 .disabled(!isOnline || !coordinator.hasCustomBacklightBackup || coordinator.isWritingOnboard)
             }
+
+            Text("仅改写前 252B（84 键 RGB），其余 132B 保留字节原样不动；烧录前自动备份并回读校验。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
         .liquidGlassTile(isActive: false, accent: .accentColor, cornerRadius: 10)
@@ -506,8 +521,10 @@ struct OnboardLightingStudioView: View {
         let s = effectiveSettings
         let modeInfo = activeDotInfo
         let shownBrightness = isDraggingDotBrightness ? dragDotBrightnessPercent : Double(s.dotMatrixBrightnessPercent)
+        let displayedMode = s.dotMatrixEnabled ? s.dotMatrixMode : coordinator.lastActiveDotMatrixMode
+        let displayedModeInfo = OnboardDotMatrixModeInfo.info(for: displayedMode)
 
-        return SectionCard("点阵屏（6×6 · 14 种预设）", systemImage: "square.grid.3x3") {
+        return SectionCard("点阵屏（6×6）", systemImage: "square.grid.3x3") {
             HStack(spacing: 8) {
                 CapsuleSegmentedControl(
                     selection: Binding<Bool>(
@@ -526,13 +543,9 @@ struct OnboardLightingStudioView: View {
                 )
 
                 Toggle("", isOn: Binding(
-                    get: { s.dotMatrixEnabled && s.dotMatrixMode != 0xFF },
+                    get: { s.dotMatrixEnabled },
                     set: { enabled in
-                        let nextMode: UInt8 = enabled ? (s.dotMatrixMode == 0xFF ? 5 : s.dotMatrixMode) : 0xFF
-                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
-                            dotMatrixEnabled: enabled,
-                            dotMatrixMode: nextMode
-                        ))
+                        coordinator.setOnboardDotMatrixSwitch(enabled)
                     }
                 ))
                 .labelsHidden()
@@ -580,6 +593,7 @@ struct OnboardLightingStudioView: View {
                     }
                 }
 
+                VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
                     Text("点阵预设")
                         .font(.caption.weight(.medium))
@@ -587,18 +601,18 @@ struct OnboardLightingStudioView: View {
                         .frame(width: 56, alignment: .leading)
 
                     Picker("点阵模式", selection: Binding<UInt8>(
-                        get: { s.dotMatrixMode },
+                        get: { displayedMode },
                         set: { newMode in
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
-                                    dotMatrixEnabled: newMode != 0xFF,
+                                    dotMatrixEnabled: true,
                                     dotMatrixMode: newMode
                                 ))
                             }
                         }
                     )) {
-                        ForEach(OnboardDotMatrixModeInfo.all) { item in
-                            Text(item.isAllOff ? "全灭 (0xFF)" : "\(item.id) · \(item.name)")
+                        ForEach(OnboardDotMatrixModeInfo.selectableModes) { item in
+                            Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
                                 .tag(item.id)
                         }
                     }
@@ -607,7 +621,7 @@ struct OnboardLightingStudioView: View {
                     .frame(maxWidth: .infinity)
                 }
 
-                if modeInfo.supportsBrightness {
+                if displayedModeInfo.supportsBrightness {
                     HStack(spacing: 8) {
                         Text("亮度")
                             .font(.caption.weight(.medium))
@@ -639,7 +653,7 @@ struct OnboardLightingStudioView: View {
                     }
                 }
 
-                if modeInfo.supportsSpeed {
+                if displayedModeInfo.supportsSpeed {
                     HStack(spacing: 8) {
                         Text("速度")
                             .font(.caption.weight(.medium))
@@ -653,28 +667,39 @@ struct OnboardLightingStudioView: View {
                                     coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixSpeedUI: uiSpeed))
                                 }
                             ),
-                            options: (1...5).map { CapsuleSegmentOption(value: $0, label: "\($0)") },
+                            options: (1...7).map { CapsuleSegmentOption(value: $0, label: "\($0)") },
                             style: .compact,
                             expandsToFill: true
                         )
                     }
                 }
 
-                if modeInfo.supportsColorful {
-                    Toggle("多彩模式", isOn: Binding(
-                        get: { s.dotMatrixColorful },
-                        set: { colorful in
-                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixColorful: colorful))
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                if displayedModeInfo.supportsColorful {
+                    HStack(spacing: 8) {
+                        Text("全彩模式")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .leading)
+
+                        Toggle("", isOn: Binding(
+                            get: { s.dotMatrixColorful },
+                            set: { colorful in
+                                coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixColorful: colorful))
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+
+                        Spacer(minLength: 0)
+                    }
                 }
 
-                if modeInfo.supportsColorPicker && !s.dotMatrixColorful {
+                if displayedModeInfo.supportsColorPicker {
                     colorSwatchPickerRow(
                         label: "颜色",
                         selectedColor: s.dotMatrixColor,
+                        isDisabled: displayedModeInfo.supportsColorful && s.dotMatrixColorful,
                         onSelectSwatch: { index, color in
                             coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
                                 dotMatrixColorIndex: index,
@@ -690,14 +715,17 @@ struct OnboardLightingStudioView: View {
                     )
                 }
 
-                if modeInfo.isCustom {
+                if displayedModeInfo.isCustom {
                     Divider().opacity(0.32)
                     customDotSlotsSection
-                } else if let note = modeInfo.note {
+                } else if let note = (s.dotMatrixEnabled ? modeInfo.note : displayedModeInfo.note) {
                     Text(note)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+                }
+                .disabled(!s.dotMatrixEnabled)
+                .opacity(s.dotMatrixEnabled ? 1.0 : 0.48)
 
                 Spacer(minLength: 0)
             }
@@ -807,6 +835,7 @@ struct OnboardLightingStudioView: View {
     private func colorSwatchPickerRow(
         label: String,
         selectedColor: YogoCore.RGBColor,
+        isDisabled: Bool = false,
         onSelectSwatch: @escaping (UInt8, YogoCore.RGBColor) -> Void,
         onCustomColorChange: @escaping (YogoCore.RGBColor) -> Void,
         onCommitCustomColor: @escaping (YogoCore.RGBColor) -> Void
@@ -825,6 +854,7 @@ struct OnboardLightingStudioView: View {
                         .frame(width: 18, height: 18)
                         .overlay(Circle().strokeBorder(isSelected ? Color.primary : Color.primary.opacity(0.18), lineWidth: isSelected ? 2 : 0.7))
                         .onTapGesture {
+                            guard !isDisabled else { return }
                             onSelectSwatch(item.index, item.color)
                         }
                         .help(item.name)
@@ -834,6 +864,7 @@ struct OnboardLightingStudioView: View {
                     selection: Binding<Color>(
                         get: { selectedColor.swiftUIColor },
                         set: { newValue in
+                            guard !isDisabled else { return }
                             if let rgb = YogoCore.RGBColor.fromSwiftUI(newValue) {
                                 onCustomColorChange(rgb)
                                 onCommitCustomColor(rgb)
@@ -843,6 +874,15 @@ struct OnboardLightingStudioView: View {
                     supportsOpacity: false
                 )
                 .labelsHidden()
+            }
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.36 : 1.0)
+
+            if isDisabled {
+                Text("全彩模式接管")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
     }
@@ -885,7 +925,4 @@ struct OnboardLightingStudioView: View {
         }
     }
 
-    private static let backlightCategories: [String] = [
-        "基础", "流光与彩虹", "呼吸与常亮", "响应交互", "几何与旋涡", "光谱与扩散", "自定义与同步"
-    ]
 }
