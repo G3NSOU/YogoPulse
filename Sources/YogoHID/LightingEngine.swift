@@ -88,6 +88,22 @@ public struct LightingEngineStatus: Equatable, Sendable {
     }
 }
 
+public struct BatteryAndOnboardSyncResult: Equatable, Sendable {
+    public let battery: YogoBatteryStatus
+    public let deviceInfo: YogoDeviceInfo?
+    public let onboardSettings: YogoOnboardSettings?
+
+    public init(
+        battery: YogoBatteryStatus,
+        deviceInfo: YogoDeviceInfo? = nil,
+        onboardSettings: YogoOnboardSettings? = nil
+    ) {
+        self.battery = battery
+        self.deviceInfo = deviceInfo
+        self.onboardSettings = onboardSettings
+    }
+}
+
 public typealias HIDSessionFactory = @Sendable (YogoTransport) -> sending any HIDTransportSession
 
 public actor LightingEngine {
@@ -625,6 +641,28 @@ public actor LightingEngine {
             throw YogoHIDError.busy
         }
         return try performReadOnlySnapshot(transport: transport)
+    }
+
+    /// Reads battery status (`0x30`) and, when idle, piggybacks a read-only `0x14` 64B onboard settings
+    /// refresh inside the same single session and lock so external ATK HUB changes stay synchronized.
+    /// - When streaming is active on `transport`, only reads `0x30` inline (zero flicker) and leaves `onboardSettings == nil`.
+    /// - Returns `nil` when asleep, recovery-pending, locked by another operation, or streaming on another transport.
+    public func readBatteryAndOnboardState(transport: YogoTransport) async throws -> BatteryAndOnboardSyncResult? {
+        if suspendedForSleep || hasPendingRecovery || phase == .recoveryPending {
+            return nil
+        }
+        if let machine = activeMachine {
+            guard activeTransport == transport else {
+                return nil
+            }
+            let battery = try machine.readBattery(now: nowProvider())
+            return BatteryAndOnboardSyncResult(battery: battery, deviceInfo: nil, onboardSettings: nil)
+        }
+        do {
+            return try performBatteryAndOnboardSync(transport: transport)
+        } catch YogoHIDError.busy {
+            return nil
+        }
     }
 
     /// Reads keyboard battery status without lock contention or stream flicker:
@@ -1410,6 +1448,41 @@ public actor LightingEngine {
             sleepAction: { Thread.sleep(forTimeInterval: $0) }
         )
         return try machine.recoverPending(allowCrossTransport: allowCrossTransport)
+    }
+
+    private func performBatteryAndOnboardSync(transport: YogoTransport) throws -> BatteryAndOnboardSyncResult {
+        let token = try deviceLock.acquire()
+        defer { token.release() }
+
+        let session = sessionFactory(transport)
+        try session.open()
+        defer { session.close() }
+
+        try session.request(command: 0x10)
+        do {
+            let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+            guard info.matchesKeyboard(on: transport) else {
+                throw YogoHIDError.mismatchedDevice
+            }
+            let body = try session.requestRaw(
+                command: 0x30,
+                offset: 0,
+                length: 0,
+                payload: [],
+                minimumPayloadCount: 2
+            )
+            let battery = try YogoBatteryStatus(responseBytes: body, transport: transport, sampledAt: nowProvider())
+            let onboardSettings = try? YogoOnboardSettings(rawBytes: OnboardSettingsTransaction.readFull64(session: session))
+            try session.request(command: 0x11)
+            return BatteryAndOnboardSyncResult(
+                battery: battery,
+                deviceInfo: info,
+                onboardSettings: onboardSettings
+            )
+        } catch {
+            _ = try? session.request(command: 0x11)
+            throw error
+        }
     }
 
     private func performBatteryRead(transport: YogoTransport) throws -> YogoBatteryStatus {

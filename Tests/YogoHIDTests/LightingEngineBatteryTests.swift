@@ -55,7 +55,7 @@ private final class BatteryMockSession: HIDTransportSession, @unchecked Sendable
                 initialLayer.replaceSubrange(start..<(start + 3), with: slot.factoryDefaultBytes)
             }
         }
-        var cfg = [UInt8](repeating: 0, count: transport.configurationSize)
+        var cfg = [UInt8](repeating: 0, count: max(YogoOnboardSettings.fullByteCount, transport.configurationSize))
         cfg[2] = 4
         cfg[30] = 5
         self.state = OSAllocatedUnfairLock(initialState: State(
@@ -94,6 +94,14 @@ private final class BatteryMockSession: HIDTransportSession, @unchecked Sendable
         )
     }
 
+    func setConfigByte(offset: Int, value: UInt8) {
+        state.withLock { s in
+            if offset >= 0 && offset < s.config.count {
+                s.config[offset] = value
+            }
+        }
+    }
+
     @discardableResult
     func request(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8] {
         state.withLock { s in
@@ -101,6 +109,10 @@ private final class BatteryMockSession: HIDTransportSession, @unchecked Sendable
             switch command {
             case 0x11:
                 s.endSessionCount += 1
+            case 0x14:
+                let start = max(0, min(offset, s.config.count))
+                let end = max(start, min(offset + length, s.config.count))
+                return Array(s.config[start..<end])
             case 0x15:
                 if offset + payload.count <= s.config.count {
                     s.config.replaceSubrange(offset..<(offset + payload.count), with: payload)
@@ -117,8 +129,8 @@ private final class BatteryMockSession: HIDTransportSession, @unchecked Sendable
             default:
                 break
             }
+            return []
         }
-        return []
     }
 
     func requestRaw(
@@ -371,5 +383,64 @@ struct LightingEngineBatteryTests {
         }
         #expect(executedOnPending.withLock { $0 } == false)
         await blockedEngine.stop()
+    }
+
+    @Test("readBatteryAndOnboardState refreshes 64B settings when idle and leaves onboardSettings nil while streaming")
+    func readBatteryAndOnboardStateSyncsWhenIdleOnly() async throws {
+        let monitor = MockDeviceTransportMonitor(initialTransports: [.wired])
+        let store = InMemoryRecoveryStore()
+        let lock = MockDeviceLock()
+        let lifecycle = MockSystemLifecycleObserver()
+        let createdSessions = OSAllocatedUnfairLock(initialState: [BatteryMockSession]())
+        let engine = LightingEngine(
+            initialTransport: .wired,
+            initialPolicy: .bothChannels,
+            transportMonitor: monitor,
+            recoveryStore: store,
+            deviceLock: lock,
+            lifecycleObserver: lifecycle,
+            diagnosticsLog: YogoDiagnosticsLog(maxEntries: 50),
+            sessionFactory: { transport in
+                let session = BatteryMockSession(transport: transport, batteryRawBytes: [83, 0])
+                session.setConfigByte(offset: 30, value: 9)
+                session.setConfigByte(offset: 31, value: 45)
+                createdSessions.withLock { $0.append(session) }
+                return session
+            },
+            streamRefreshInterval: nil
+        )
+
+        await engine.start()
+
+        // Idle: single session reads 0x12, 0x30 and full 64B 0x14 (56+8 wired).
+        let idleSync = try await engine.readBatteryAndOnboardState(transport: .wired)
+        let synced = try #require(idleSync)
+        #expect(synced.battery.percentage == 83)
+        #expect(synced.battery.isCharging == false)
+        #expect(synced.deviceInfo != nil)
+        let settings = try #require(synced.onboardSettings)
+        #expect(settings.dotMatrixMode == 9)
+        #expect(settings.dotMatrixBrightness == 45)
+        let firstSession = try #require(createdSessions.withLock { $0.first })
+        #expect(firstSession.openCount == 1)
+        #expect(firstSession.closeCount == 1)
+
+        // Active streaming: reuses existing session for 0x30 only, leaving onboardSettings nil.
+        let frame = try LightingFrame(
+            pixels: [RGBColor](repeating: RGBColor(red: 255, green: 140, blue: 0), count: 36)
+        )
+        await engine.upsertLayer(EngineLayerSpec(id: "test.syncActive", priority: .widget, content: .staticFrame(frame)))
+        try await Task.sleep(for: .milliseconds(50))
+
+        let activeSync = try await engine.readBatteryAndOnboardState(transport: .wired)
+        let activeResult = try #require(activeSync)
+        #expect(activeResult.battery.percentage == 83)
+        #expect(activeResult.onboardSettings == nil)
+        #expect(activeResult.deviceInfo == nil)
+        let sessions = createdSessions.withLock { $0 }
+        #expect(sessions.count == 2)
+        #expect(sessions[1].endSessionCount == 0)
+
+        await engine.stop()
     }
 }

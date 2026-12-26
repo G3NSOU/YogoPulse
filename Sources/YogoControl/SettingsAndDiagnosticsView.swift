@@ -157,7 +157,11 @@ struct SettingsAndDiagnosticsView: View {
                             set: { value in
                                 let snapped = (value * 100.0).rounded() / 100.0
                                 draftDotMatrixBrightness = snapped
-                                Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                                if isDraggingBrightnessSlider {
+                                    Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                                } else {
+                                    Task { await coordinator.setDotMatrixBrightness(snapped, showFeedback: false) }
+                                }
                             }
                         ),
                         in: 0.0...1.0,

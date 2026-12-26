@@ -124,7 +124,7 @@ struct MainConsoleView: View {
                         } label: {
                             Label("继续推流", systemImage: "play.fill")
                         }
-                        .tint(.green)
+                        .tint(.orange)
                         .disabled(coordinator.isBusy)
                         .help("开始 / 继续软件灯效推流")
                     } else if coordinator.engineStatus.phase == .active {

@@ -108,7 +108,7 @@ struct OverviewView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
-                        .help("手动刷新电量")
+                        .help("手动刷新电量与原厂板载状态")
                     }
                 }
             }
@@ -177,7 +177,11 @@ struct OverviewView: View {
                     set: { value in
                         let snapped = (value * 100.0).rounded() / 100.0
                         draftBrightness = snapped
-                        Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                        if isDraggingBrightness {
+                            Task { await coordinator.applyDotMatrixBrightnessLive(snapped) }
+                        } else {
+                            Task { await coordinator.setDotMatrixBrightness(snapped, showFeedback: false) }
+                        }
                     }
                 ),
                 in: 0.0...1.0,

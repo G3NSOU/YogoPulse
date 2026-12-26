@@ -184,6 +184,7 @@ public final class AppCoordinator {
     private var autoFallbackTask: Task<Void, Never>?
     private var autoFellBackToWireless = false
     private var lastNonZeroDotMatrixBrightness: Double = 1.0
+    private var lastConfirmedHardwareOnboardSettings: YogoOnboardSettings?
 
     private static let batteryPollInterval: Duration = .seconds(BatteryPollingPolicy.pollIntervalSeconds)
     private static let batteryAttachDelay: Duration = .seconds(BatteryPollingPolicy.attachDelaySeconds)
@@ -443,6 +444,7 @@ public final class AppCoordinator {
         selectedTransport = transport
         persistConfiguration(context: "保存目标接口偏好")
         batteryStatus = nil
+        lastConfirmedHardwareOnboardSettings = nil
         await lightingEngine.setSelectedTransport(transport)
         await syncActiveSceneAmbientLayer(force: true)
         if availableTransports.contains(transport) {
@@ -510,14 +512,15 @@ public final class AppCoordinator {
         if syncToOnboard {
             let percent = Int((clamped * 100.0).rounded())
             let raw = YogoOnboardSettings.rawBrightness(fromPercent: percent)
-            let currentOnboardRaw = onboardSettingsDraft?.dotMatrixBrightness ?? deviceSnapshot?.onboardSettings?.dotMatrixBrightness
+            let confirmedHardwareRaw = lastConfirmedHardwareOnboardSettings?.dotMatrixBrightness
+                ?? deviceSnapshot?.onboardSettings?.dotMatrixBrightness
             previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
             if availableTransports.contains(selectedTransport),
                !engineStatus.hasPendingRecovery,
-               currentOnboardRaw.map(Int.init) != raw {
+               confirmedHardwareRaw.map(Int.init) != raw {
                 commitOnboardSettingsPatch(
                     OnboardSettingsPatch(dotMatrixBrightness: raw),
-                    debounceMilliseconds: showFeedback ? 950 : 450
+                    debounceMilliseconds: showFeedback ? 950 : 400
                 )
             }
         }
@@ -686,6 +689,7 @@ public final class AppCoordinator {
                 deviceSnapshot = snapshot
             }
             if !hasPendingOnboardSave, let settings = snapshot.onboardSettings {
+                lastConfirmedHardwareOnboardSettings = settings
                 onboardSettingsDraft = settings
                 await syncAppDotMatrixBrightnessFromOnboard(settings)
             }
@@ -850,14 +854,44 @@ public final class AppCoordinator {
         defer { isRefreshingBattery = false }
 
         do {
-            if let result = try await lightingEngine.readBattery(transport: target) {
+            if let result = try await lightingEngine.readBatteryAndOnboardState(transport: target) {
                 guard selectedTransport == target, availableTransports.contains(target) else { return }
-                batteryStatus = result
+                batteryStatus = result.battery
+                var syncedOnboard = false
+                if let settings = result.onboardSettings {
+                    lastConfirmedHardwareOnboardSettings = settings
+                    if let info = result.deviceInfo {
+                        deviceSnapshot = YogoDeviceSnapshot(
+                            transport: target,
+                            info: info,
+                            configuration: settings.rawBytes,
+                            battery: result.battery,
+                            onboardSettings: settings
+                        )
+                    } else if let existing = deviceSnapshot {
+                        deviceSnapshot = YogoDeviceSnapshot(
+                            transport: target,
+                            info: existing.info,
+                            configuration: settings.rawBytes,
+                            battery: result.battery,
+                            onboardSettings: settings
+                        )
+                    }
+                    if !hasPendingOnboardSave && !isWritingOnboard {
+                        onboardSettingsDraft = settings
+                        await syncAppDotMatrixBrightnessFromOnboard(settings)
+                    }
+                    syncedOnboard = true
+                }
                 if logSuccess {
-                    statusMessage = "键盘电量：\(result.detailText)（\(target.label)）"
+                    if syncedOnboard {
+                        statusMessage = "已刷新电量与原厂板载状态：\(result.battery.detailText)（\(target.label)）"
+                    } else {
+                        statusMessage = "键盘电量：\(result.battery.detailText)（\(target.label)，推流中暂不同步原厂配置）"
+                    }
                 }
                 await diagnosticsLog.log(
-                    "电量采集（\(reason) · \(target.label)）：\(result.detailText) [raw=\(result.rawLevel), state=\(result.rawChargeState)]",
+                    "电量采集（\(reason) · \(target.label)）：\(result.battery.detailText) [raw=\(result.battery.rawLevel), state=\(result.battery.rawChargeState), onboardSynced=\(syncedOnboard)]",
                     category: .hid,
                     level: .info
                 )
@@ -896,6 +930,7 @@ public final class AppCoordinator {
         batteryPollTask = nil
         if clearCache {
             batteryStatus = nil
+            lastConfirmedHardwareOnboardSettings = nil
         }
     }
 
@@ -1060,6 +1095,7 @@ public final class AppCoordinator {
             ) {
                 try YogoDeviceReader.readOnboardSettings64(transport: target)
             }
+            lastConfirmedHardwareOnboardSettings = settings
             onboardSettingsDraft = settings
             await syncAppDotMatrixBrightnessFromOnboard(settings)
             if let existing = deviceSnapshot {
@@ -1150,6 +1186,7 @@ public final class AppCoordinator {
                     reason: "yogopulse-ui-settings"
                 )
             }
+            lastConfirmedHardwareOnboardSettings = result.settings
             onboardSettingsDraft = result.settings
             if let existing = deviceSnapshot {
                 deviceSnapshot = YogoDeviceSnapshot(
@@ -1160,6 +1197,7 @@ public final class AppCoordinator {
                     onboardSettings: result.settings
                 )
             }
+            await syncAppDotMatrixBrightnessFromOnboard(result.settings)
             refreshOnboardBackupPresence()
             onboardActionMessage = "已安全写入并回读校验 64B 板载设置（\(target.label)）。"
             statusMessage = onboardActionMessage
@@ -1203,6 +1241,7 @@ public final class AppCoordinator {
                     originalBytes: loaded.backup.originalBytes
                 )
             }
+            lastConfirmedHardwareOnboardSettings = restored
             onboardSettingsDraft = restored
             await syncAppDotMatrixBrightnessFromOnboard(restored)
             if let existing = deviceSnapshot {

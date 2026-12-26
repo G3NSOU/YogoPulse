@@ -130,7 +130,7 @@ struct OnboardLightingStudioView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .tint(coordinator.isPausedForOnboardPreview ? .green : .accentColor)
+                    .tint(coordinator.isPausedForOnboardPreview ? .orange : .accentColor)
                 }
             }
             .padding(.horizontal, 12)
@@ -616,12 +616,23 @@ struct OnboardLightingStudioView: View {
                                     let snappedPercent = val.rounded()
                                     dragDotBrightnessPercent = snappedPercent
                                     let raw = YogoOnboardSettings.rawBrightness(fromPercent: Int(snappedPercent))
-                                    coordinator.previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
-                                    Task {
-                                        await coordinator.applyDotMatrixBrightnessLive(
-                                            Double(Int(snappedPercent)) / 100.0,
-                                            syncOnboardPreview: false
-                                        )
+                                    if isDraggingDotBrightness {
+                                        coordinator.previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+                                        Task {
+                                            await coordinator.applyDotMatrixBrightnessLive(
+                                                Double(Int(snappedPercent)) / 100.0,
+                                                syncOnboardPreview: false
+                                            )
+                                        }
+                                    } else {
+                                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
+                                        Task {
+                                            await coordinator.setDotMatrixBrightness(
+                                                Double(Int(snappedPercent)) / 100.0,
+                                                showFeedback: false,
+                                                syncToOnboard: false
+                                            )
+                                        }
                                     }
                                 }
                             ),
