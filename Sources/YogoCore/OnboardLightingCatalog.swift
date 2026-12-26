@@ -346,7 +346,7 @@ public enum OnboardEffectPreviewRenderer {
         guard settings.dotMatrixEnabled, settings.dotMatrixMode != 0xFF else {
             return [RGBColor](repeating: black, count: 36)
         }
-        let brightness = Double(min(90, Int(settings.dotMatrixBrightness))) / 90.0
+        let brightness = Double(min(YogoOnboardSettings.maxDotMatrixBrightnessRaw, Int(settings.dotMatrixBrightness))) / Double(YogoOnboardSettings.maxDotMatrixBrightnessRaw)
         guard brightness > 0.001 else {
             return [RGBColor](repeating: black, count: 36)
         }

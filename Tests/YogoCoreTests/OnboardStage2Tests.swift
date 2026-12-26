@@ -81,10 +81,36 @@ struct OnboardStage2Tests {
             #expect(bytes[idx] == raw[idx], "Offset \(idx) mutated unexpectedly")
         }
 
-        // Brightness percentage round-trip helper
+        // Brightness percentage round-trip helper (backlight 0...90 vs dot matrix 0...255)
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 0) == 0)
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 100) == 90)
         #expect(YogoOnboardSettings.rawBrightness(fromPercent: 50) == 45)
+
+        // Dot matrix preserves full 0...255 range without clamping to 90.
+        let highDot = try original.applying(OnboardSettingsPatch(dotMatrixBrightness: 255))
+        #expect(highDot.rawBytes[31] == 255)
+        #expect(highDot.dotMatrixBrightnessPercent == 100)
+        let midDot = try original.applying(OnboardSettingsPatch(dotMatrixBrightness: 114))
+        #expect(midDot.rawBytes[31] == 114)
+        #expect(midDot.dotMatrixBrightnessPercent == 45)
+        let clampedDot = try original.applying(OnboardSettingsPatch(dotMatrixBrightness: 300))
+        #expect(clampedDot.rawBytes[31] == 255)
+
+        // Official ATK HUB real-hardware spot checks: ceil(raw / 255 * 100).
+        for (rawVal, expectedPercent) in [(0, 0), (2, 1), (23, 10), (90, 36), (114, 45), (255, 100)] {
+            let s = try original.applying(OnboardSettingsPatch(dotMatrixBrightness: rawVal))
+            #expect(s.dotMatrixBrightnessPercent == expectedPercent, "raw=\(rawVal)")
+        }
+
+        // Strict bijection across all 101 UI percentages (0...100).
+        #expect(YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: 0) == 0)
+        #expect(YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: 1) == 2)
+        #expect(YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: 100) == 255)
+        for percent in 0...100 {
+            let encoded = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: percent)
+            let s = try original.applying(OnboardSettingsPatch(dotMatrixBrightness: encoded))
+            #expect(s.dotMatrixBrightnessPercent == percent, "percent=\(percent) encoded=\(encoded)")
+        }
 
         // All 7 official speed levels round-trip cleanly (`1...7` <-> raw `6...0`).
         for uiSpeed in 1...7 {
@@ -177,7 +203,7 @@ struct OnboardStage2Tests {
         let scanSettings = try baseSettings.applying(OnboardSettingsPatch(
             dotMatrixEnabled: true,
             dotMatrixMode: 2,
-            dotMatrixBrightness: 90,
+            dotMatrixBrightness: 255,
             dotMatrixSpeedUI: 4,
             dotMatrixColor: RGBColor(red: 255, green: 160, blue: 220)
         ))
@@ -190,7 +216,7 @@ struct OnboardStage2Tests {
             let s = try baseSettings.applying(OnboardSettingsPatch(
                 dotMatrixEnabled: mode.id != 0xFF,
                 dotMatrixMode: mode.id,
-                dotMatrixBrightness: 90,
+                dotMatrixBrightness: 255,
                 dotMatrixSpeedUI: 3,
                 dotMatrixColorful: false,
                 dotMatrixColor: RGBColor(red: 0, green: 210, blue: 255)
@@ -210,7 +236,7 @@ struct OnboardStage2Tests {
             let s = try baseSettings.applying(OnboardSettingsPatch(
                 dotMatrixEnabled: true,
                 dotMatrixMode: fixedMode,
-                dotMatrixBrightness: 90,
+                dotMatrixBrightness: 255,
                 dotMatrixSpeedUI: 4,
                 dotMatrixColor: black
             ))

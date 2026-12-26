@@ -615,7 +615,7 @@ struct OnboardLightingStudioView: View {
                                 set: { val in
                                     let snappedPercent = val.rounded()
                                     dragDotBrightnessPercent = snappedPercent
-                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: Int(snappedPercent))
+                                    let raw = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: Int(snappedPercent))
                                     if isDraggingDotBrightness {
                                         coordinator.previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
                                         Task {
@@ -641,7 +641,7 @@ struct OnboardLightingStudioView: View {
                                 isDraggingDotBrightness = editing
                                 if !editing {
                                     let committedPercent = Int(dragDotBrightnessPercent.rounded())
-                                    let raw = YogoOnboardSettings.rawBrightness(fromPercent: committedPercent)
+                                    let raw = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: committedPercent)
                                     coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
                                     Task {
                                         await coordinator.setDotMatrixBrightness(

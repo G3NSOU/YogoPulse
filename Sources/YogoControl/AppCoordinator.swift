@@ -490,7 +490,7 @@ public final class AppCoordinator {
         }
         if syncOnboardPreview {
             let percent = Int((clamped * 100.0).rounded())
-            let raw = YogoOnboardSettings.rawBrightness(fromPercent: percent)
+            let raw = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: percent)
             previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
         }
         await lightingEngine.setDotMatrixBrightness(clamped)
@@ -511,7 +511,7 @@ public final class AppCoordinator {
         await lightingEngine.setDotMatrixBrightness(clamped)
         if syncToOnboard {
             let percent = Int((clamped * 100.0).rounded())
-            let raw = YogoOnboardSettings.rawBrightness(fromPercent: percent)
+            let raw = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: percent)
             let confirmedHardwareRaw = lastConfirmedHardwareOnboardSettings?.dotMatrixBrightness
                 ?? deviceSnapshot?.onboardSettings?.dotMatrixBrightness
             previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixBrightness: raw))
@@ -983,7 +983,7 @@ public final class AppCoordinator {
         bytes[9] = 255
         bytes[29] = 0  // Active-Low: 0 = dot matrix ON
         bytes[30] = 5  // 终端
-        bytes[31] = 90 // brightness 100%
+        bytes[31] = 255 // dot-matrix brightness 100% (0...255)
         bytes[32] = 3  // speed UI 4/7 (50%)
         bytes[33] = 0  // full-color OFF
         bytes[35] = 0

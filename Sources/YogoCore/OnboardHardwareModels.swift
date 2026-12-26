@@ -67,6 +67,7 @@ public struct YogoBatteryStatus: Codable, Equatable, Sendable {
 public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     public static let fullByteCount = 64
     public static let maxBrightnessRaw = 90
+    public static let maxDotMatrixBrightnessRaw = 255
     public static let minSpeedUI = 1
     public static let maxSpeedUI = 7
 
@@ -176,7 +177,10 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     }
 
     public var dotMatrixBrightnessPercent: Int {
-        Int((Double(min(Int(dotMatrixBrightness), Self.maxBrightnessRaw)) / Double(Self.maxBrightnessRaw) * 100.0).rounded())
+        let raw = min(Int(dotMatrixBrightness), Self.maxDotMatrixBrightnessRaw)
+        guard raw > 0 else { return 0 }
+        // Exact integer ceiling matching ATK HUB's `Math.ceil(raw / 255 * 100)`.
+        return min(100, (raw * 100 + Self.maxDotMatrixBrightnessRaw - 1) / Self.maxDotMatrixBrightnessRaw)
     }
 
     public var backlightDirection: UInt8 {
@@ -209,7 +213,7 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
 
         if let v = patch.dotMatrixEnabled { next[29] = v ? 0 : 1 }
         if let v = patch.dotMatrixMode { next[30] = v }
-        if let v = patch.dotMatrixBrightness { next[31] = UInt8(min(Self.maxBrightnessRaw, max(0, v))) }
+        if let v = patch.dotMatrixBrightness { next[31] = UInt8(min(Self.maxDotMatrixBrightnessRaw, max(0, v))) }
         if let v = patch.dotMatrixSpeedUI {
             let clamped = min(Self.maxSpeedUI, max(Self.minSpeedUI, v))
             next[32] = UInt8(7 - clamped)
@@ -240,6 +244,11 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     public static func rawBrightness(fromPercent percent: Int) -> Int {
         let clamped = min(100, max(0, percent))
         return Int((Double(clamped) / 100.0 * Double(maxBrightnessRaw)).rounded())
+    }
+
+    public static func rawDotMatrixBrightness(fromPercent percent: Int) -> Int {
+        let clamped = min(100, max(0, percent))
+        return (clamped * maxDotMatrixBrightnessRaw) / 100
     }
 
     public var isNKROEnabled: Bool {
