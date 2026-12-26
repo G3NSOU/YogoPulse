@@ -150,6 +150,7 @@ public final class LightingSessionStateMachine {
     private let sleepInterval: TimeInterval
     private let maxRestorePolls: Int
     private let muteOnboardDotModeOnStart: Bool
+    private let enableDifferentialStreaming: Bool
     private let sleepAction: (TimeInterval) -> Void
 
     private var activeRecovery: SessionRecoveryRecord?
@@ -169,6 +170,7 @@ public final class LightingSessionStateMachine {
         sleepInterval: TimeInterval = 0.1,
         maxRestorePolls: Int = 15,
         muteOnboardDotModeOnStart: Bool = true,
+        enableDifferentialStreaming: Bool = true,
         sleepAction: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) {
         self.session = session
@@ -176,6 +178,7 @@ public final class LightingSessionStateMachine {
         self.sleepInterval = sleepInterval
         self.maxRestorePolls = max(1, maxRestorePolls)
         self.muteOnboardDotModeOnStart = muteOnboardDotModeOnStart
+        self.enableDifferentialStreaming = enableDifferentialStreaming
         self.sleepAction = sleepAction
     }
 
@@ -277,7 +280,25 @@ public final class LightingSessionStateMachine {
                     try recoveryStore.save(recovery)
                     activeRecovery = recovery
                 }
-                try send(command: 0x3C, payload: pixels)
+                if isFirstPixelFrame || forceRefresh || !enableDifferentialStreaming {
+                    try send(command: 0x3C, payload: pixels)
+                } else if changed {
+                    let diffs = HIDRequest.differentialFragments(
+                        command: 0x3C,
+                        previous: lastPixelsPayload,
+                        current: pixels,
+                        activeByteCount: 72,
+                        transport: session.transport
+                    )
+                    try sendFragments(diffs)
+                } else if let keepalive = HIDRequest.watchdogKeepaliveFragment(command: 0x3C, payload: pixels) {
+                    try session.request(
+                        command: keepalive.command,
+                        offset: keepalive.offset,
+                        length: keepalive.length,
+                        payload: keepalive.payload
+                    )
+                }
                 // Firmware 1.26 reactive dot-matrix modes (e.g. mode 5 "Terminal")
                 // keep painting on keypress/encoder events while 0x3C streams run.
                 // Sending 0x3D resets dotDisplayMode to 0 in RAM (no 0x15 Flash write),
@@ -292,6 +313,7 @@ public final class LightingSessionStateMachine {
             }
         }
         if let keys = frame.keyPayload {
+            let isFirstKeyFrame = !recovery.keysStarted
             let changed = keys != lastKeysPayload
             let refreshDue: Bool
             if let validRefresh, let lastSent = lastKeysSentTime {
@@ -300,12 +322,30 @@ public final class LightingSessionStateMachine {
                 refreshDue = false
             }
             if changed || refreshDue {
-                if !recovery.keysStarted {
+                if isFirstKeyFrame {
                     recovery.keysStarted = true
                     try recoveryStore.save(recovery)
                     activeRecovery = recovery
                 }
-                try send(command: 0x2E, payload: keys)
+                if isFirstKeyFrame || !enableDifferentialStreaming {
+                    try send(command: 0x2E, payload: keys)
+                } else if changed {
+                    let diffs = HIDRequest.differentialFragments(
+                        command: 0x2E,
+                        previous: lastKeysPayload,
+                        current: keys,
+                        activeByteCount: 168,
+                        transport: session.transport
+                    )
+                    try sendFragments(diffs)
+                } else if let keepalive = HIDRequest.watchdogKeepaliveFragment(command: 0x2E, payload: keys) {
+                    try session.request(
+                        command: keepalive.command,
+                        offset: keepalive.offset,
+                        length: keepalive.length,
+                        payload: keepalive.payload
+                    )
+                }
                 lastKeysPayload = keys
                 lastKeysSentTime = now
                 transmitted = true
@@ -504,6 +544,12 @@ public final class LightingSessionStateMachine {
         for offset in stride(from: 0, to: payload.count, by: session.transport.payloadCapacity) {
             let chunk = Array(payload[offset..<min(payload.count, offset + session.transport.payloadCapacity)])
             try session.request(command: command, offset: offset, length: chunk.count, payload: chunk)
+        }
+    }
+
+    private func sendFragments(_ fragments: [HIDRequest]) throws {
+        for req in fragments {
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
         }
     }
 

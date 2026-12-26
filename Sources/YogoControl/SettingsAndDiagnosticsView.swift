@@ -449,6 +449,33 @@ struct SettingsAndDiagnosticsView: View {
 
                 Divider().opacity(0.35)
 
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("2.4G 动画流畅度档位")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        StatusChip(text: "差分发包 + 单包保活已开启", color: .green, filled: false)
+                    }
+                    CapsuleSegmentedControl(
+                        selection: Binding<WirelessSmoothnessTier>(
+                            get: { coordinator.wirelessSmoothnessTier },
+                            set: { tier in Task { await coordinator.setWirelessSmoothnessTier(tier) } }
+                        ),
+                        options: WirelessSmoothnessTier.allCases.map {
+                            CapsuleSegmentOption(value: $0, label: $0.label)
+                        },
+                        style: .regular,
+                        expandsToFill: true
+                    )
+                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 `yogopulse-cli wireless-bench` 确认打字零干扰后再上调。）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider().opacity(0.35)
+
                 InfoRow(label: "首选连接通道", value: coordinator.selectedTransport.label)
 
                 HStack(alignment: .center, spacing: 10) {
@@ -471,14 +498,15 @@ struct SettingsAndDiagnosticsView: View {
         }
     }
 
-    // MARK: - 3.5 Read-Only Onboard Hardware Status (58 fields from 0x14)
+    // MARK: - 3.5 Onboard Performance & Sleep Control (0x14 / 0x15 Read/Write with Backup)
 
     private var onboardHardwareCard: some View {
         let online = coordinator.availableTransports.contains(coordinator.selectedTransport)
         let snapshot = coordinator.deviceSnapshot
-        let settings = snapshot?.onboardSettings
+        let settings = coordinator.onboardSettingsDraft ?? snapshot?.onboardSettings
+        let canWrite = online && settings?.rawBytes.count == YogoOnboardSettings.fullByteCount && !coordinator.isWritingOnboard
 
-        return SectionCard("板载硬件状态（只读）", systemImage: "cpu.fill") {
+        return SectionCard("板载性能与休眠管理", systemImage: "cpu.fill") {
             HStack(spacing: 6) {
                 Button {
                     Task { await coordinator.refreshBatteryManually() }
@@ -491,66 +519,149 @@ struct SettingsAndDiagnosticsView: View {
                 .disabled(!online || coordinator.isRefreshingBattery || coordinator.isBatteryRefreshCoolingDown)
                 .help("手动刷新电量")
 
-                Button("刷新完整状态") {
-                    Task { await coordinator.readDeviceSnapshot() }
+                Button("读取 64B") {
+                    Task { await coordinator.refreshOnboardSettings64() }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(!online || coordinator.isBusy || coordinator.engineStatus.phase == .active)
+                .disabled(!online || coordinator.isWritingOnboard)
+
+                Button("还原备份") {
+                    Task { await coordinator.restoreOnboardSettingsBackup() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!online || !coordinator.hasOnboardSettingsBackup || coordinator.isWritingOnboard)
             }
         } content: {
             if !online {
-                Text("当前未检测到在线的 ATK YOGO 75 PRO，连接有线 USB 或 2.4G 接收器后可查看只读板载状态。")
+                Text("当前未检测到在线的 ATK YOGO 75 PRO，连接有线 USB 或 2.4G 接收器后可管理板载性能与休眠设置。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let settings {
-                AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        InfoRow(label: "当前档位 (Profile)", value: "#\(settings.profile)", monospaced: true)
-                        InfoRow(
-                            label: "键盘电量",
-                            value: coordinator.batteryStatus.map { "\($0.detailText) · raw \($0.rawLevel)/\($0.rawChargeState)" } ?? "待读取",
-                            valueColor: BatteryPresentation.tintColor(for: coordinator.batteryStatus)
-                        )
-                        InfoRow(
-                            label: "主背光",
-                            value: "\(settings.backlightEnabled ? "开" : "关") · \(settings.backlightModeName) (\(settings.backlightMode))"
-                        )
-                        InfoRow(
-                            label: "背光亮度 / 速度",
-                            value: "\(settings.backlightBrightness) / 速度 \(settings.backlightSpeedDisplay)",
-                            monospaced: true
-                        )
-                        InfoRow(
-                            label: "点阵屏",
-                            value: "\(settings.dotMatrixEnabled ? "开" : "关") · \(settings.dotMatrixModeName) (\(settings.dotMatrixMode))"
-                        )
+                VStack(alignment: .leading, spacing: 12) {
+                    AdaptiveColumnsLayout(minColumnWidth: 260, maxColumns: 2, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack {
+                                Text("防冲模式")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                CapsuleSegmentedControl(
+                                    selection: Binding<Bool>(
+                                        get: { settings.isNKROEnabled },
+                                        set: { nkro in
+                                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(sixKeyRolloverEnabled: !nkro))
+                                        }
+                                    ),
+                                    options: [
+                                        CapsuleSegmentOption(value: true, label: "全键 NKRO"),
+                                        CapsuleSegmentOption(value: false, label: "6 键无冲")
+                                    ],
+                                    style: .compact
+                                )
+                            }
+                            .disabled(!canWrite)
+
+                            HStack {
+                                Text("系统档位")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                CapsuleSegmentedControl(
+                                    selection: Binding<Bool>(
+                                        get: { settings.isMacMode },
+                                        set: { mac in
+                                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(isMacMode: mac))
+                                        }
+                                    ),
+                                    options: [
+                                        CapsuleSegmentOption(value: true, label: "Mac"),
+                                        CapsuleSegmentOption(value: false, label: "Windows")
+                                    ],
+                                    style: .compact
+                                )
+                            }
+                            .disabled(!canWrite)
+
+                            Toggle("锁 Win 键（offset 40）", isOn: Binding(
+                                get: { settings.winKeyLocked },
+                                set: { lock in
+                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(winKeyLocked: lock))
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(!canWrite)
+
+                            Toggle("WASD 与方向键互换（offset 41）", isOn: Binding(
+                                get: { settings.wasdSwapped },
+                                set: { swap in
+                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(wasdSwapped: swap))
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(!canWrite)
+                        }
+
+                        VStack(alignment: .leading, spacing: 9) {
+                            Toggle("Smart SpeedX 低延迟扫描（0ms / 2ms）", isOn: Binding(
+                                get: { settings.isLowLatencyEnabled },
+                                set: { low in
+                                    coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(lowLatencyEnabled: low))
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(!canWrite)
+
+                            HStack(spacing: 8) {
+                                Text("无线休眠")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                Picker("无线休眠时长", selection: Binding<Int>(
+                                    get: { settings.sleepTimeoutSeconds ?? 180 },
+                                    set: { seconds in
+                                        coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(sleepTimeoutSeconds: seconds))
+                                    }
+                                )) {
+                                    ForEach(OnboardSleepPreset.allCases) { preset in
+                                        Text(preset.label).tag(preset.rawValue)
+                                    }
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .frame(width: 118)
+                                .disabled(!canWrite)
+                            }
+
+                            InfoRow(
+                                label: "键盘电量",
+                                value: coordinator.batteryStatus.map { "\($0.detailText) · raw \($0.rawLevel)/\($0.rawChargeState)" } ?? "待读取",
+                                valueColor: BatteryPresentation.tintColor(for: coordinator.batteryStatus)
+                            )
+                            InfoRow(
+                                label: "当前灯光",
+                                value: "背光 \(settings.backlightModeName) · 点阵 \(settings.dotMatrixModeName)"
+                            )
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 7) {
-                        InfoRow(
-                            label: "点阵亮度 / 速度",
-                            value: "\(settings.dotMatrixBrightness) / 速度 \(settings.dotMatrixSpeedDisplay)",
-                            monospaced: true
-                        )
-                        InfoRow(label: "防冲模式", value: settings.rolloverLabel)
-                        InfoRow(
-                            label: "低延迟扫描",
-                            value: settings.isLowLatencyEnabled ? "开启（0ms 档）" : "关闭（raw \(settings.scanDelayRaw)）"
-                        )
-                        InfoRow(label: "系统模式", value: settings.systemModeLabel)
-                        InfoRow(
-                            label: "锁定与互换",
-                            value: "锁 Win \(settings.winKeyLocked ? "开" : "关") · WASD 互换 \(settings.wasdSwapped ? "开" : "关")"
-                        )
-                        InfoRow(label: "无线休眠时长", value: settings.sleepTimeoutLabel)
+
+                    if let msg = coordinator.onboardActionMessage, !msg.isEmpty {
+                        Text(msg)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                }
-                if let info = snapshot?.info {
-                    Divider().opacity(0.3)
-                    Text("固件 v\(info.firmwareVersion) · 协议 \(info.protocolVersion) · 背光模式数 \(info.backlightModeCount) · 点阵 \(info.dotMatrixRows)×\(info.dotMatrixColumns) · 编码器 \(info.hasRotaryEncoder ? "有" : "无") · LCD \(info.hasLCD ? "有" : "无")")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let info = snapshot?.info {
+                        Divider().opacity(0.3)
+                        Text("固件 v\(info.firmwareVersion) · 协议 \(info.protocolVersion) · 档位 #\(settings.profile) · 背光模式数 \(info.backlightModeCount) · 点阵 \(info.dotMatrixRows)×\(info.dotMatrixColumns) · 编码器 \(info.hasRotaryEncoder ? "有" : "无") · LCD \(info.hasLCD ? "有" : "无") · 更改均经停流→备份→0x15 写入→校验")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
@@ -559,14 +670,10 @@ struct SettingsAndDiagnosticsView: View {
                         value: coordinator.batteryStatus?.detailText ?? "待读取",
                         valueColor: BatteryPresentation.tintColor(for: coordinator.batteryStatus)
                     )
-                    Text(
-                        coordinator.engineStatus.phase == .active
-                            ? "当前灯效会话推流中，点击上方刷新按钮可零闪灯读取电量；如需读取完整 58 字段板载配置，请先停止推流。"
-                            : "尚未读取板载 0x14 只读配置，点击右上角「刷新完整状态」即可获取全部 58 字段解码结果（纯只读，不会写入键盘）。"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text("尚未读取完整 64B 板载配置，点击右上角「读取 64B」后即可安全管理无冲、系统模式、锁 Win、WASD 互换、Smart SpeedX 低延迟与无线休眠时间。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

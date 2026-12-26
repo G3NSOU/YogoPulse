@@ -437,6 +437,10 @@ public enum YogoDeviceReader {
                 ("cmd1A_normalLayer", 0x1A, OnboardNormalLayerCodec.layerByteCount),
                 ("cmd1C_fnLayer", 0x1C, OnboardNormalLayerCodec.layerByteCount),
                 ("cmd22_customLighting", 0x22, 384),
+                ("cmd24_customLightingSlot2", 0x24, 384),
+                ("cmd26_customLightingSlot3", 0x26, 384),
+                ("cmd28_customLightingSlot4", 0x28, 384),
+                ("cmd2A_customLightingSlot5", 0x2A, 384),
                 ("cmd3A_dotMatrixFrame", 0x3A, 108),
                 ("cmd34_ledChannelsCandidate", 0x34, 252)
             ]
@@ -509,6 +513,99 @@ public enum YogoDeviceReader {
     ) throws {
         let session = HIDSession(transport: transport)
         try OnboardKeymapTransaction.restore(session: session, originalBytes: originalBytes)
+    }
+
+    public static func readOnboardSettings64(transport: YogoTransport) throws -> YogoOnboardSettings {
+        let session = HIDSession(transport: transport)
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        return try YogoOnboardSettings(rawBytes: OnboardSettingsTransaction.readFull64(session: session))
+    }
+
+    public static func writeOnboardSettings64(
+        transport: YogoTransport,
+        patch: OnboardSettingsPatch,
+        backupDirectory: URL,
+        reason: String = "yogopulse-onboard-settings"
+    ) throws -> OnboardSettingsWriteResult {
+        try OnboardSettingsTransaction.apply(
+            session: HIDSession(transport: transport),
+            patch: patch,
+            backupDirectory: backupDirectory,
+            reason: reason
+        )
+    }
+
+    public static func restoreOnboardSettings64(
+        transport: YogoTransport,
+        originalBytes: [UInt8]
+    ) throws -> YogoOnboardSettings {
+        try OnboardSettingsTransaction.restore(
+            session: HIDSession(transport: transport),
+            originalBytes: originalBytes
+        )
+    }
+
+    public static func readOnboardCustomBacklight(transport: YogoTransport) throws -> [UInt8] {
+        try OnboardCustomBacklightTransaction.read(session: HIDSession(transport: transport))
+    }
+
+    public static func writeOnboardCustomBacklight(
+        transport: YogoTransport,
+        keys: [RGBColor],
+        backupDirectory: URL,
+        reason: String = "yogopulse-custom-backlight"
+    ) throws -> (backupURL: URL, latestBackupURL: URL, applied384: [UInt8]) {
+        try OnboardCustomBacklightTransaction.apply(
+            session: HIDSession(transport: transport),
+            keys: keys,
+            backupDirectory: backupDirectory,
+            reason: reason
+        )
+    }
+
+    public static func restoreOnboardCustomBacklight(
+        transport: YogoTransport,
+        original384: [UInt8]
+    ) throws {
+        try OnboardCustomBacklightTransaction.restore(
+            session: HIDSession(transport: transport),
+            original384: original384
+        )
+    }
+
+    public static func readOnboardDotMatrix(transport: YogoTransport) throws -> [UInt8] {
+        try OnboardDotMatrixTransaction.read(session: HIDSession(transport: transport))
+    }
+
+    public static func writeOnboardDotMatrix(
+        transport: YogoTransport,
+        pixels: [RGBColor],
+        backupDirectory: URL,
+        reason: String = "yogopulse-custom-dot-matrix"
+    ) throws -> (backupURL: URL, latestBackupURL: URL, applied108: [UInt8]) {
+        try OnboardDotMatrixTransaction.apply(
+            session: HIDSession(transport: transport),
+            pixels: pixels,
+            backupDirectory: backupDirectory,
+            reason: reason
+        )
+    }
+
+    public static func restoreOnboardDotMatrix(
+        transport: YogoTransport,
+        original108: [UInt8]
+    ) throws {
+        try OnboardDotMatrixTransaction.restore(
+            session: HIDSession(transport: transport),
+            original108: original108
+        )
     }
 
     private static func readSnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
@@ -631,5 +728,513 @@ public enum OnboardKeymapTransaction {
         for req in HIDRequest.fragments(command: command, payload: payload, transport: session.transport, startingSequence: 0) {
             try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
         }
+    }
+}
+
+/// Mock-testable 64-byte `0x14 / 0x15` full-settings transaction engine
+/// (wired: 56 + 8; wireless: 24 + 24 + 16). Preserves all unknown/reserved bytes,
+/// saves atomic backup before writing, verifies exact byte equality, and rolls back on mismatch.
+public enum OnboardSettingsTransaction {
+    public static func readFull64(session: HIDTransportSession) throws -> [UInt8] {
+        switch session.transport {
+        case .wired:
+            let head = try session.request(command: 0x14, offset: 0, length: 56, payload: [])
+            let tail = try session.request(command: 0x14, offset: 56, length: 8, payload: [])
+            let combined = head + tail
+            guard combined.count == YogoOnboardSettings.fullByteCount else {
+                throw OnboardSettingsError.invalidLength(expected: YogoOnboardSettings.fullByteCount, actual: combined.count)
+            }
+            return combined
+        case .wireless:
+            let bytes = try session.read(command: 0x14, count: YogoOnboardSettings.fullByteCount)
+            guard bytes.count == YogoOnboardSettings.fullByteCount else {
+                throw OnboardSettingsError.invalidLength(expected: YogoOnboardSettings.fullByteCount, actual: bytes.count)
+            }
+            return bytes
+        }
+    }
+
+    public static func writeFull64(bytes: [UInt8], on session: HIDTransportSession) throws {
+        guard bytes.count == YogoOnboardSettings.fullByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: YogoOnboardSettings.fullByteCount, actual: bytes.count)
+        }
+        for req in HIDRequest.fragments(command: 0x15, payload: bytes, transport: session.transport, startingSequence: 0) {
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
+        }
+    }
+
+    public static func apply(
+        session: HIDTransportSession,
+        patch: OnboardSettingsPatch,
+        backupDirectory: URL,
+        reason: String = "yogopulse-onboard-settings",
+        maxVerifyPolls: Int = 8,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        now: Date = Date()
+    ) throws -> OnboardSettingsWriteResult {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let originalBytes = try readFull64(session: session)
+        let originalSettings = try YogoOnboardSettings(rawBytes: originalBytes)
+
+        let backup = OnboardBinaryBackup(
+            createdAt: now,
+            transport: session.transport,
+            firmwareVersion: info.firmwareVersion,
+            command: 0x14,
+            originalBytes: originalBytes,
+            reason: reason
+        )
+        let saved = try OnboardSettingsCodec.saveBackup(
+            backup,
+            prefix: "onboard-settings",
+            latestFileName: OnboardSettingsCodec.settingsLatestFileName,
+            in: backupDirectory
+        )
+
+        let updatedSettings = try originalSettings.applying(patch)
+        let updatedBytes = updatedSettings.rawBytes
+        try writeFull64(bytes: updatedBytes, on: session)
+
+        var lastReadBack = [UInt8]()
+        var verified = false
+        for attempt in 0..<max(1, maxVerifyPolls) {
+            lastReadBack = try readFull64(session: session)
+            if lastReadBack == updatedBytes {
+                verified = true
+                break
+            }
+            if attempt + 1 < maxVerifyPolls {
+                sleepAction(pollInterval)
+            }
+        }
+        guard verified else {
+            let mismatchOffset = OnboardSettingsCodec.firstMismatchOffset(expected: updatedBytes, actual: lastReadBack)
+            try? writeFull64(bytes: originalBytes, on: session)
+            throw OnboardSettingsError.readBackMismatch(command: 0x15, offset: mismatchOffset)
+        }
+
+        return OnboardSettingsWriteResult(
+            backupURL: saved.timestampedURL,
+            latestBackupURL: saved.latestURL,
+            originalBytes: originalBytes,
+            appliedBytes: updatedBytes,
+            settings: updatedSettings
+        )
+    }
+
+    public static func restore(
+        session: HIDTransportSession,
+        originalBytes: [UInt8],
+        maxVerifyPolls: Int = 8,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) throws -> YogoOnboardSettings {
+        guard originalBytes.count == YogoOnboardSettings.fullByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: YogoOnboardSettings.fullByteCount, actual: originalBytes.count)
+        }
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let before = try readFull64(session: session)
+        try writeFull64(bytes: originalBytes, on: session)
+
+        var lastReadBack = [UInt8]()
+        for attempt in 0..<max(1, maxVerifyPolls) {
+            lastReadBack = try readFull64(session: session)
+            if lastReadBack == originalBytes {
+                return try YogoOnboardSettings(rawBytes: originalBytes)
+            }
+            if attempt + 1 < maxVerifyPolls {
+                sleepAction(pollInterval)
+            }
+        }
+        let mismatchOffset = OnboardSettingsCodec.firstMismatchOffset(expected: originalBytes, actual: lastReadBack)
+        try? writeFull64(bytes: before, on: session)
+        throw OnboardSettingsError.readBackMismatch(command: 0x15, offset: mismatchOffset)
+    }
+}
+
+/// Mock-testable `0x22 / 0x23` 384-byte custom per-key backlight transaction engine.
+public enum OnboardCustomBacklightTransaction {
+    public static func read(session: HIDTransportSession) throws -> [UInt8] {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        let bytes = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        guard bytes.count == OnboardCustomBacklightCodec.blockByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardCustomBacklightCodec.blockByteCount, actual: bytes.count)
+        }
+        return bytes
+    }
+
+    public static func apply(
+        session: HIDTransportSession,
+        keys: [RGBColor],
+        backupDirectory: URL,
+        reason: String = "yogopulse-custom-backlight",
+        now: Date = Date()
+    ) throws -> (backupURL: URL, latestBackupURL: URL, applied384: [UInt8]) {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let original = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        guard original.count == OnboardCustomBacklightCodec.blockByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardCustomBacklightCodec.blockByteCount, actual: original.count)
+        }
+
+        let backup = OnboardBinaryBackup(
+            createdAt: now,
+            transport: session.transport,
+            firmwareVersion: info.firmwareVersion,
+            command: 0x22,
+            originalBytes: original,
+            reason: reason
+        )
+        let saved = try OnboardSettingsCodec.saveBackup(
+            backup,
+            prefix: "onboard-custom-backlight",
+            latestFileName: OnboardSettingsCodec.customBacklightLatestFileName,
+            in: backupDirectory
+        )
+
+        let updated = try OnboardCustomBacklightCodec.encodeKeys(keys, preserving: original)
+        try writeFragments(command: 0x23, payload: updated, on: session)
+        let readBack = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        if readBack != updated {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: readBack)
+            try? writeFragments(command: 0x23, payload: original, on: session)
+            throw OnboardSettingsError.readBackMismatch(command: 0x23, offset: offset)
+        }
+        return (saved.timestampedURL, saved.latestURL, updated)
+    }
+
+    public static func restore(session: HIDTransportSession, original384: [UInt8]) throws {
+        guard original384.count == OnboardCustomBacklightCodec.blockByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardCustomBacklightCodec.blockByteCount, actual: original384.count)
+        }
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        let before = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        try writeFragments(command: 0x23, payload: original384, on: session)
+        let readBack = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        if readBack != original384 {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original384, actual: readBack)
+            try? writeFragments(command: 0x23, payload: before, on: session)
+            throw OnboardSettingsError.readBackMismatch(command: 0x23, offset: offset)
+        }
+    }
+
+    private static func writeFragments(command: UInt8, payload: [UInt8], on session: HIDTransportSession) throws {
+        for req in HIDRequest.fragments(command: command, payload: payload, transport: session.transport, startingSequence: 0) {
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
+        }
+    }
+}
+
+/// Mock-testable `0x3A / 0x3B` 108-byte static 6×6 dot-matrix transaction engine.
+public enum OnboardDotMatrixTransaction {
+    public static func read(session: HIDTransportSession) throws -> [UInt8] {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        let bytes = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        guard bytes.count == OnboardStaticDotSlot.byteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardStaticDotSlot.byteCount, actual: bytes.count)
+        }
+        return bytes
+    }
+
+    public static func apply(
+        session: HIDTransportSession,
+        pixels: [RGBColor],
+        backupDirectory: URL,
+        reason: String = "yogopulse-custom-dot-matrix",
+        now: Date = Date()
+    ) throws -> (backupURL: URL, latestBackupURL: URL, applied108: [UInt8]) {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let original = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        guard original.count == OnboardStaticDotSlot.byteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardStaticDotSlot.byteCount, actual: original.count)
+        }
+
+        let backup = OnboardBinaryBackup(
+            createdAt: now,
+            transport: session.transport,
+            firmwareVersion: info.firmwareVersion,
+            command: 0x3A,
+            originalBytes: original,
+            reason: reason
+        )
+        let saved = try OnboardSettingsCodec.saveBackup(
+            backup,
+            prefix: "onboard-dot-matrix",
+            latestFileName: OnboardSettingsCodec.dotMatrixLatestFileName,
+            in: backupDirectory
+        )
+
+        let updated = try OnboardStaticDotSlot.encode108Bytes(from: pixels)
+        try writeFragments(command: 0x3B, payload: updated, on: session)
+        let readBack = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        if readBack != updated {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: readBack)
+            try? writeFragments(command: 0x3B, payload: original, on: session)
+            throw OnboardSettingsError.readBackMismatch(command: 0x3B, offset: offset)
+        }
+        return (saved.timestampedURL, saved.latestURL, updated)
+    }
+
+    public static func restore(session: HIDTransportSession, original108: [UInt8]) throws {
+        guard original108.count == OnboardStaticDotSlot.byteCount else {
+            throw OnboardSettingsError.invalidLength(expected: OnboardStaticDotSlot.byteCount, actual: original108.count)
+        }
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        let before = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        try writeFragments(command: 0x3B, payload: original108, on: session)
+        let readBack = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        if readBack != original108 {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original108, actual: readBack)
+            try? writeFragments(command: 0x3B, payload: before, on: session)
+            throw OnboardSettingsError.readBackMismatch(command: 0x3B, offset: offset)
+        }
+    }
+
+    private static func writeFragments(command: UInt8, payload: [UInt8], on session: HIDTransportSession) throws {
+        for req in HIDRequest.fragments(command: command, payload: payload, transport: session.transport, startingSequence: 0) {
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
+        }
+    }
+}
+
+public struct WirelessBenchmarkCaseResult: Codable, Equatable, Sendable {
+    public let channel: String
+    public let strategy: String
+    public let targetFPS: Double
+    public let actualFPS: Double
+    public let framesAttempted: Int
+    public let framesSucceeded: Int
+    public let packetsSent: Int
+    public let avgPacketsPerFrame: Double
+    public let errorCount: Int
+    public let rttP50Ms: Double
+    public let rttP95Ms: Double
+    public let rttMaxMs: Double
+}
+
+public struct WirelessBenchmarkReport: Codable, Equatable, Sendable {
+    public let capturedAt: Date
+    public let transport: YogoTransport
+    public let durationPerCaseSeconds: Double
+    public let singlePacketRTTP50Ms: Double
+    public let singlePacketRTTP95Ms: Double
+    public let singlePacketRTTMaxMs: Double
+    public let results: [WirelessBenchmarkCaseResult]
+    public let configurationRestored: Bool
+}
+
+/// Controlled, recovery-protected 2.4G / wired throughput benchmark comparing
+/// full-frame vs dirty-range differential streaming across target frame rates.
+/// Only executed when explicitly invoked by the user via `yogopulse-cli wireless-bench`.
+public enum WirelessBenchmarkRunner {
+    public static func run(
+        transport: YogoTransport = .wireless,
+        fpsList: [Double] = [10, 15, 20, 25, 30],
+        durationPerCase: TimeInterval = 2.0,
+        includeDot: Bool = true,
+        includeBacklight: Bool = true
+    ) throws -> WirelessBenchmarkReport {
+        try DeviceOperationLock.withLock {
+            let store = FileRecoveryStore()
+            let session = HIDSession(transport: transport)
+            var results: [WirelessBenchmarkCaseResult] = []
+
+            // 1. Measure single-packet read RTT (command 0x10 ping).
+            let probeRTTs: [Double] = try {
+                try session.open()
+                defer { session.close() }
+                var samples: [Double] = []
+                for _ in 0..<25 {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    _ = try session.request(command: 0x10)
+                    samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000.0)
+                }
+                _ = try? session.request(command: 0x11)
+                return samples.sorted()
+            }()
+
+            func percentile(_ sorted: [Double], _ p: Double) -> Double {
+                guard !sorted.isEmpty else { return 0 }
+                let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
+                return (sorted[idx] * 100.0).rounded() / 100.0
+            }
+
+            let black = RGBColor(red: 0, green: 0, blue: 0)
+            let cyan = RGBColor(red: 0, green: 215, blue: 235)
+            let purple = RGBColor(red: 170, green: 60, blue: 255)
+
+            func makeDotFrame(step: Int) -> LightingFrame {
+                var pixels = [RGBColor](repeating: black, count: 36)
+                let head = step % 36
+                pixels[head] = cyan
+                pixels[(head + 35) % 36] = purple
+                return try! LightingFrame(pixels: pixels, keys: nil)
+            }
+
+            func makeKeyFrame(step: Int) -> LightingFrame {
+                var keys = [RGBColor](repeating: black, count: YogoKeyLayout.keyCount)
+                let head = step % YogoKeyLayout.keyCount
+                keys[head] = cyan
+                keys[(head + 1) % YogoKeyLayout.keyCount] = purple
+                return try! LightingFrame(pixels: nil, keys: keys)
+            }
+
+            var configs: [(channel: String, isDot: Bool, differential: Bool)] = []
+            if includeDot {
+                configs.append(("dot(0x3C)", true, false))
+                configs.append(("dot(0x3C)", true, true))
+            }
+            if includeBacklight {
+                configs.append(("backlight(0x2E)", false, false))
+                configs.append(("backlight(0x2E)", false, true))
+            }
+
+            var allRestored = true
+            for cfg in configs {
+                for targetFPS in fpsList where targetFPS > 0 {
+                    let benchSession = HIDSession(transport: transport)
+                    let benchMachine = LightingSessionStateMachine(
+                        session: benchSession,
+                        recoveryStore: store,
+                        enableDifferentialStreaming: cfg.differential
+                    )
+                    var rtts: [Double] = []
+                    var attempted = 0
+                    var succeeded = 0
+                    var errors = 0
+                    var packets = 0
+                    let start = ProcessInfo.processInfo.systemUptime
+                    let interval = 1.0 / targetFPS
+                    var step = 0
+                    while (ProcessInfo.processInfo.systemUptime - start) < durationPerCase {
+                        let frameStart = ProcessInfo.processInfo.systemUptime
+                        let frame = cfg.isDot ? makeDotFrame(step: step) : makeKeyFrame(step: step)
+                        attempted += 1
+                        let prevCount = estimatePacketCount(isDot: cfg.isDot, differential: cfg.differential, isFirst: step == 0, transport: transport)
+                        do {
+                            let sent = try benchMachine.apply(frame: frame, now: frameStart - start, refreshInterval: nil)
+                            if sent {
+                                succeeded += 1
+                                packets += prevCount
+                            }
+                            rtts.append((ProcessInfo.processInfo.systemUptime - frameStart) * 1000.0)
+                        } catch {
+                            errors += 1
+                        }
+                        step += 1
+                        let nextAt = start + Double(step) * interval
+                        let remaining = nextAt - ProcessInfo.processInfo.systemUptime
+                        if remaining > 0.001 {
+                            Thread.sleep(forTimeInterval: remaining)
+                        }
+                    }
+                    let elapsed = max(0.001, ProcessInfo.processInfo.systemUptime - start)
+                    do {
+                        try benchMachine.endAndRestore()
+                    } catch {
+                        benchMachine.handleDisconnect()
+                        allRestored = false
+                    }
+                    rtts.sort()
+                    results.append(WirelessBenchmarkCaseResult(
+                        channel: cfg.channel,
+                        strategy: cfg.differential ? "differential" : "full",
+                        targetFPS: targetFPS,
+                        actualFPS: ((Double(succeeded) / elapsed) * 100.0).rounded() / 100.0,
+                        framesAttempted: attempted,
+                        framesSucceeded: succeeded,
+                        packetsSent: packets,
+                        avgPacketsPerFrame: succeeded > 0 ? ((Double(packets) / Double(succeeded)) * 100.0).rounded() / 100.0 : 0,
+                        errorCount: errors,
+                        rttP50Ms: percentile(rtts, 0.50),
+                        rttP95Ms: percentile(rtts, 0.95),
+                        rttMaxMs: rtts.last.map { ($0 * 100.0).rounded() / 100.0 } ?? 0
+                    ))
+                }
+            }
+
+            return WirelessBenchmarkReport(
+                capturedAt: Date(),
+                transport: transport,
+                durationPerCaseSeconds: durationPerCase,
+                singlePacketRTTP50Ms: percentile(probeRTTs, 0.50),
+                singlePacketRTTP95Ms: percentile(probeRTTs, 0.95),
+                singlePacketRTTMaxMs: probeRTTs.last.map { ($0 * 100.0).rounded() / 100.0 } ?? 0,
+                results: results,
+                configurationRestored: allRestored && (try? store.load()) == nil
+            )
+        }
+    }
+
+    private static func estimatePacketCount(isDot: Bool, differential: Bool, isFirst: Bool, transport: YogoTransport) -> Int {
+        if isFirst || !differential {
+            let total = isDot ? 72 : 170
+            return (total + transport.payloadCapacity - 1) / transport.payloadCapacity
+        }
+        return 1
     }
 }

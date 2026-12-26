@@ -914,7 +914,7 @@ struct LightingEngineTests {
         clock.advance(by: 0.13)
         try sleepClock.fireNext()
         _ = try await sleepClock.waitUntilScheduled()
-        #expect(hw.count(command: 0x3C, kind: .request) == 6)
+        #expect(hw.count(command: 0x3C, kind: .request) == 5) // 4 prime + 1 single-packet watchdog keepalive
         #expect(hw.count(command: 0x15, kind: .request) == 0)
 
         // Switch immediately to CCW at t=0.30 (extends expiry to 0.80s): sends immediately.
@@ -926,7 +926,7 @@ struct LightingEngineTests {
             expiresAt: clock.now.addingTimeInterval(0.5),
             startedAt: clock.now
         ))
-        #expect(hw.count(command: 0x3C, kind: .request) == 8)
+        #expect(hw.count(command: 0x3C, kind: .request) == 7) // 5 + 2 packets for CCW frame
         let ccwRefresh = try await sleepClock.waitUntilScheduled()
         #expect(abs(ccwRefresh - 0.25) < 0.001)
 
@@ -935,7 +935,7 @@ struct LightingEngineTests {
         try sleepClock.fireNext()
         let expiryWake = try await sleepClock.waitUntilScheduled()
         #expect(abs(expiryWake - 0.25) < 0.001)
-        #expect(hw.count(command: 0x3C, kind: .request) == 10)
+        #expect(hw.count(command: 0x3C, kind: .request) == 8) // 7 + 1 single-packet watchdog keepalive
 
         clock.advance(by: 0.25)
         try sleepClock.fireNext()

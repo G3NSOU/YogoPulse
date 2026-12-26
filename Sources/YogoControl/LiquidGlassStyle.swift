@@ -162,6 +162,15 @@ extension YogoCore.RGBColor {
         Color(red: Double(red) / 255.0, green: Double(green) / 255.0, blue: Double(blue) / 255.0)
     }
 
+    static func fromSwiftUI(_ color: Color) -> YogoCore.RGBColor? {
+        guard let nsColor = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        return YogoCore.RGBColor(
+            red: UInt8(min(255, max(0, (nsColor.redComponent * 255.0).rounded()))),
+            green: UInt8(min(255, max(0, (nsColor.greenComponent * 255.0).rounded()))),
+            blue: UInt8(min(255, max(0, (nsColor.blueComponent * 255.0).rounded())))
+        )
+    }
+
     var isOff: Bool {
         red == 0 && green == 0 && blue == 0
     }

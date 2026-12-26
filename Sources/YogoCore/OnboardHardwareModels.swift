@@ -65,6 +65,11 @@ public struct YogoBatteryStatus: Codable, Equatable, Sendable {
 /// Read-only decoded representation of the 58-field `0x14` onboard settings block.
 /// Full `rawBytes` are preserved untouched for diagnostics and future write-back safety.
 public struct YogoOnboardSettings: Codable, Equatable, Sendable {
+    public static let fullByteCount = 64
+    public static let maxBrightnessRaw = 90
+    public static let minSpeedUI = 1
+    public static let maxSpeedUI = 5
+
     public let rawBytes: [UInt8]
     public let profile: UInt8
 
@@ -153,11 +158,82 @@ public struct YogoOnboardSettings: Codable, Equatable, Sendable {
     }
 
     public var backlightSpeedDisplay: Int {
-        abs(6 - Int(backlightSpeedRaw))
+        min(Self.maxSpeedUI, max(Self.minSpeedUI, abs(6 - Int(backlightSpeedRaw))))
     }
 
     public var dotMatrixSpeedDisplay: Int {
-        abs(6 - Int(dotMatrixSpeed))
+        min(Self.maxSpeedUI, max(Self.minSpeedUI, abs(6 - Int(dotMatrixSpeed))))
+    }
+
+    public var backlightBrightnessPercent: Int {
+        Int((Double(min(Int(backlightBrightness), Self.maxBrightnessRaw)) / Double(Self.maxBrightnessRaw) * 100.0).rounded())
+    }
+
+    public var dotMatrixBrightnessPercent: Int {
+        Int((Double(min(Int(dotMatrixBrightness), Self.maxBrightnessRaw)) / Double(Self.maxBrightnessRaw) * 100.0).rounded())
+    }
+
+    public var backlightDirection: UInt8 {
+        backlightCustomColorIndex
+    }
+
+    /// Returns a new 64-byte settings block applying only fields explicitly set in `patch`.
+    /// All reserved/unknown offsets (`0`, `11...28`, `43...45`, `49...51`, `52...63`) remain verbatim.
+    public func applying(_ patch: OnboardSettingsPatch) throws -> YogoOnboardSettings {
+        guard rawBytes.count == Self.fullByteCount else {
+            throw OnboardSettingsError.invalidLength(expected: Self.fullByteCount, actual: rawBytes.count)
+        }
+        var next = rawBytes
+
+        if let v = patch.backlightEnabled { next[1] = v ? 1 : 0 }
+        if let v = patch.backlightMode { next[2] = v }
+        if let v = patch.backlightBrightness { next[3] = UInt8(min(Self.maxBrightnessRaw, max(0, v))) }
+        if let v = patch.backlightSpeedUI {
+            let clamped = min(Self.maxSpeedUI, max(Self.minSpeedUI, v))
+            next[4] = UInt8(abs(6 - clamped))
+        }
+        if let v = patch.backlightColorful { next[5] = v ? 1 : 0 }
+        if let v = patch.backlightColorIndex { next[6] = v }
+        if let c = patch.backlightColor {
+            next[7] = c.red
+            next[8] = c.green
+            next[9] = c.blue
+        }
+        if let v = patch.backlightDirection { next[10] = v }
+
+        if let v = patch.dotMatrixEnabled { next[29] = v ? 1 : 0 }
+        if let v = patch.dotMatrixMode { next[30] = v }
+        if let v = patch.dotMatrixBrightness { next[31] = UInt8(min(Self.maxBrightnessRaw, max(0, v))) }
+        if let v = patch.dotMatrixSpeedUI {
+            let clamped = min(Self.maxSpeedUI, max(Self.minSpeedUI, v))
+            next[32] = UInt8(abs(6 - clamped))
+        }
+        if let v = patch.dotMatrixColorful { next[33] = v ? 1 : 0 }
+        if let v = patch.dotMatrixColorIndex { next[34] = v }
+        if let c = patch.dotMatrixColor {
+            next[35] = c.red
+            next[36] = c.green
+            next[37] = c.blue
+        }
+
+        if let sixKey = patch.sixKeyRolloverEnabled { next[38] = sixKey ? 0 : 1 }
+        if let mac = patch.isMacMode { next[39] = mac ? 1 : 0 }
+        if let lock = patch.winKeyLocked { next[40] = lock ? 1 : 0 }
+        if let swap = patch.wasdSwapped { next[41] = swap ? 1 : 0 }
+        if let lowLatency = patch.lowLatencyEnabled { next[42] = lowLatency ? 0 : 2 }
+        if let sleepSeconds = patch.sleepTimeoutSeconds {
+            let clamped = min(0x00FF_FFFF, max(0, sleepSeconds))
+            next[46] = UInt8(truncatingIfNeeded: clamped)
+            next[47] = UInt8(truncatingIfNeeded: clamped >> 8)
+            next[48] = UInt8(truncatingIfNeeded: clamped >> 16)
+        }
+
+        return try YogoOnboardSettings(rawBytes: next)
+    }
+
+    public static func rawBrightness(fromPercent percent: Int) -> Int {
+        let clamped = min(100, max(0, percent))
+        return Int((Double(clamped) / 100.0 * Double(maxBrightnessRaw)).rounded())
     }
 
     public var isNKROEnabled: Bool {
@@ -598,6 +674,303 @@ public enum BatteryPollingPolicy {
         guard isOnline && !isRefreshing else { return false }
         guard let lastRefreshAt else { return true }
         return now.timeIntervalSince(lastRefreshAt) >= manualDebounceSeconds
+    }
+}
+
+/// Partial mutation targeting only known, verified `0x14 / 0x15` offsets.
+/// Unspecified fields remain `nil` and preserve hardware bytes verbatim.
+public struct OnboardSettingsPatch: Codable, Equatable, Sendable {
+    public var backlightEnabled: Bool?
+    public var backlightMode: UInt8?
+    public var backlightBrightness: Int?
+    public var backlightSpeedUI: Int?
+    public var backlightColorful: Bool?
+    public var backlightColorIndex: UInt8?
+    public var backlightColor: RGBColor?
+    public var backlightDirection: UInt8?
+
+    public var dotMatrixEnabled: Bool?
+    public var dotMatrixMode: UInt8?
+    public var dotMatrixBrightness: Int?
+    public var dotMatrixSpeedUI: Int?
+    public var dotMatrixColorful: Bool?
+    public var dotMatrixColorIndex: UInt8?
+    public var dotMatrixColor: RGBColor?
+
+    public var sixKeyRolloverEnabled: Bool?
+    public var isMacMode: Bool?
+    public var winKeyLocked: Bool?
+    public var wasdSwapped: Bool?
+    public var lowLatencyEnabled: Bool?
+    public var sleepTimeoutSeconds: Int?
+
+    public init(
+        backlightEnabled: Bool? = nil,
+        backlightMode: UInt8? = nil,
+        backlightBrightness: Int? = nil,
+        backlightSpeedUI: Int? = nil,
+        backlightColorful: Bool? = nil,
+        backlightColorIndex: UInt8? = nil,
+        backlightColor: RGBColor? = nil,
+        backlightDirection: UInt8? = nil,
+        dotMatrixEnabled: Bool? = nil,
+        dotMatrixMode: UInt8? = nil,
+        dotMatrixBrightness: Int? = nil,
+        dotMatrixSpeedUI: Int? = nil,
+        dotMatrixColorful: Bool? = nil,
+        dotMatrixColorIndex: UInt8? = nil,
+        dotMatrixColor: RGBColor? = nil,
+        sixKeyRolloverEnabled: Bool? = nil,
+        isMacMode: Bool? = nil,
+        winKeyLocked: Bool? = nil,
+        wasdSwapped: Bool? = nil,
+        lowLatencyEnabled: Bool? = nil,
+        sleepTimeoutSeconds: Int? = nil
+    ) {
+        self.backlightEnabled = backlightEnabled
+        self.backlightMode = backlightMode
+        self.backlightBrightness = backlightBrightness
+        self.backlightSpeedUI = backlightSpeedUI
+        self.backlightColorful = backlightColorful
+        self.backlightColorIndex = backlightColorIndex
+        self.backlightColor = backlightColor
+        self.backlightDirection = backlightDirection
+        self.dotMatrixEnabled = dotMatrixEnabled
+        self.dotMatrixMode = dotMatrixMode
+        self.dotMatrixBrightness = dotMatrixBrightness
+        self.dotMatrixSpeedUI = dotMatrixSpeedUI
+        self.dotMatrixColorful = dotMatrixColorful
+        self.dotMatrixColorIndex = dotMatrixColorIndex
+        self.dotMatrixColor = dotMatrixColor
+        self.sixKeyRolloverEnabled = sixKeyRolloverEnabled
+        self.isMacMode = isMacMode
+        self.winKeyLocked = winKeyLocked
+        self.wasdSwapped = wasdSwapped
+        self.lowLatencyEnabled = lowLatencyEnabled
+        self.sleepTimeoutSeconds = sleepTimeoutSeconds
+    }
+
+    public var isEmpty: Bool {
+        self == OnboardSettingsPatch()
+    }
+
+    /// Merges a newer patch over `self` so rapid UI edits collapse into one `0x15` write.
+    public func merged(with newer: OnboardSettingsPatch) -> OnboardSettingsPatch {
+        OnboardSettingsPatch(
+            backlightEnabled: newer.backlightEnabled ?? backlightEnabled,
+            backlightMode: newer.backlightMode ?? backlightMode,
+            backlightBrightness: newer.backlightBrightness ?? backlightBrightness,
+            backlightSpeedUI: newer.backlightSpeedUI ?? backlightSpeedUI,
+            backlightColorful: newer.backlightColorful ?? backlightColorful,
+            backlightColorIndex: newer.backlightColorIndex ?? backlightColorIndex,
+            backlightColor: newer.backlightColor ?? backlightColor,
+            backlightDirection: newer.backlightDirection ?? backlightDirection,
+            dotMatrixEnabled: newer.dotMatrixEnabled ?? dotMatrixEnabled,
+            dotMatrixMode: newer.dotMatrixMode ?? dotMatrixMode,
+            dotMatrixBrightness: newer.dotMatrixBrightness ?? dotMatrixBrightness,
+            dotMatrixSpeedUI: newer.dotMatrixSpeedUI ?? dotMatrixSpeedUI,
+            dotMatrixColorful: newer.dotMatrixColorful ?? dotMatrixColorful,
+            dotMatrixColorIndex: newer.dotMatrixColorIndex ?? dotMatrixColorIndex,
+            dotMatrixColor: newer.dotMatrixColor ?? dotMatrixColor,
+            sixKeyRolloverEnabled: newer.sixKeyRolloverEnabled ?? sixKeyRolloverEnabled,
+            isMacMode: newer.isMacMode ?? isMacMode,
+            winKeyLocked: newer.winKeyLocked ?? winKeyLocked,
+            wasdSwapped: newer.wasdSwapped ?? wasdSwapped,
+            lowLatencyEnabled: newer.lowLatencyEnabled ?? lowLatencyEnabled,
+            sleepTimeoutSeconds: newer.sleepTimeoutSeconds ?? sleepTimeoutSeconds
+        )
+    }
+}
+
+public enum OnboardSleepPreset: Int, CaseIterable, Identifiable, Sendable {
+    case oneMinute = 60
+    case threeMinutes = 180
+    case fiveMinutes = 300
+    case tenMinutes = 600
+    case thirtyMinutes = 1800
+    case never = 65_535
+
+    public var id: Int { rawValue }
+
+    public var label: String {
+        switch self {
+        case .oneMinute: "1 分钟"
+        case .threeMinutes: "3 分钟"
+        case .fiveMinutes: "5 分钟"
+        case .tenMinutes: "10 分钟"
+        case .thirtyMinutes: "30 分钟"
+        case .never: "永不休眠"
+        }
+    }
+}
+
+public enum OnboardSettingsError: Error, LocalizedError, Equatable, Sendable {
+    case invalidLength(expected: Int, actual: Int)
+    case readBackMismatch(command: UInt8, offset: Int?)
+    case backupMissing(URL)
+    case deviceDisconnectedDuringWrite
+
+    public var errorDescription: String? {
+        switch self {
+        case let .invalidLength(expected, actual):
+            "板载数据长度异常（预期 \(expected) 字节，实际 \(actual) 字节）"
+        case let .readBackMismatch(command, offset):
+            if let offset {
+                String(format: "指令 0x%02X 回读校验失败（偏移 %d 不一致），已尝试自动回滚原备份。", command, offset)
+            } else {
+                String(format: "指令 0x%02X 回读校验失败，已尝试自动回滚原备份。", command)
+            }
+        case let .backupMissing(url):
+            "未找到板载备份文件：\(url.path)"
+        case .deviceDisconnectedDuringWrite:
+            "写入期间设备连接已变化，请重连后检查状态。"
+        }
+    }
+}
+
+public struct OnboardBinaryBackup: Codable, Equatable, Sendable {
+    public let createdAt: Date
+    public let transport: YogoTransport
+    public let firmwareVersion: String
+    public let command: UInt8
+    public let originalBytes: [UInt8]
+    public let originalHex: String
+    public let reason: String
+
+    public init(
+        createdAt: Date = Date(),
+        transport: YogoTransport,
+        firmwareVersion: String,
+        command: UInt8,
+        originalBytes: [UInt8],
+        reason: String
+    ) {
+        self.createdAt = createdAt
+        self.transport = transport
+        self.firmwareVersion = firmwareVersion
+        self.command = command
+        self.originalBytes = originalBytes
+        self.originalHex = originalBytes.map { String(format: "%02x", $0) }.joined()
+        self.reason = reason
+    }
+}
+
+public struct OnboardSettingsWriteResult: Equatable, Sendable {
+    public let backupURL: URL
+    public let latestBackupURL: URL
+    public let originalBytes: [UInt8]
+    public let appliedBytes: [UInt8]
+    public let settings: YogoOnboardSettings
+
+    public init(
+        backupURL: URL,
+        latestBackupURL: URL,
+        originalBytes: [UInt8],
+        appliedBytes: [UInt8],
+        settings: YogoOnboardSettings
+    ) {
+        self.backupURL = backupURL
+        self.latestBackupURL = latestBackupURL
+        self.originalBytes = originalBytes
+        self.appliedBytes = appliedBytes
+        self.settings = settings
+    }
+}
+
+public enum OnboardSettingsCodec {
+    public static let settingsLatestFileName = "onboard-settings.latest.json"
+    public static let customBacklightLatestFileName = "onboard-custom-backlight.latest.json"
+    public static let dotMatrixLatestFileName = "onboard-dot-matrix.latest.json"
+
+    public static func firstMismatchOffset(expected: [UInt8], actual: [UInt8]) -> Int? {
+        let count = min(expected.count, actual.count)
+        for index in 0..<count where expected[index] != actual[index] {
+            return index
+        }
+        return expected.count == actual.count ? nil : count
+    }
+
+    public static func saveBackup(
+        _ backup: OnboardBinaryBackup,
+        prefix: String,
+        latestFileName: String,
+        in directory: URL,
+        fileManager: FileManager = .default
+    ) throws -> (timestampedURL: URL, latestURL: URL) {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let stamp = formatter.string(from: backup.createdAt)
+        let timestampedURL = directory.appendingPathComponent("\(prefix)-\(stamp).json")
+        let latestURL = directory.appendingPathComponent(latestFileName)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(backup)
+
+        try data.write(to: timestampedURL, options: .atomic)
+        try data.write(to: latestURL, options: .atomic)
+        return (timestampedURL, latestURL)
+    }
+
+    public static func loadLatestBackup(
+        latestFileName: String,
+        expectedLength: Int,
+        from directory: URL,
+        fileManager: FileManager = .default
+    ) throws -> (backup: OnboardBinaryBackup, url: URL) {
+        let latestURL = directory.appendingPathComponent(latestFileName)
+        guard fileManager.fileExists(atPath: latestURL.path) else {
+            throw OnboardSettingsError.backupMissing(latestURL)
+        }
+        let data = try Data(contentsOf: latestURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(OnboardBinaryBackup.self, from: data)
+        guard backup.originalBytes.count == expectedLength else {
+            throw OnboardSettingsError.invalidLength(expected: expectedLength, actual: backup.originalBytes.count)
+        }
+        return (backup, latestURL)
+    }
+}
+
+/// Pure coalescing state for 400ms debounced `0x15` onboard settings writes.
+public struct OnboardSettingsDebouncer: Equatable, Sendable {
+    public static let defaultDelaySeconds: TimeInterval = 0.4
+
+    public private(set) var pending: OnboardSettingsPatch?
+    public private(set) var deadline: TimeInterval?
+    public let delay: TimeInterval
+
+    public init(delay: TimeInterval = Self.defaultDelaySeconds) {
+        self.delay = max(0, delay)
+    }
+
+    public mutating func enqueue(_ patch: OnboardSettingsPatch, now: TimeInterval) {
+        guard !patch.isEmpty else { return }
+        if let existing = pending {
+            pending = existing.merged(with: patch)
+        } else {
+            pending = patch
+        }
+        deadline = now + delay
+    }
+
+    public mutating func flushIfDue(now: TimeInterval) -> OnboardSettingsPatch? {
+        guard let deadline, let pending, now + 1e-9 >= deadline else { return nil }
+        self.pending = nil
+        self.deadline = nil
+        return pending
+    }
+
+    public mutating func drain() -> OnboardSettingsPatch? {
+        let value = pending
+        pending = nil
+        deadline = nil
+        return value
     }
 }
 

@@ -1,0 +1,240 @@
+import Foundation
+import Testing
+import YogoCore
+
+@Suite("v1.3.0 Stage 2 Core Models, Catalog, Slots & Diff Protocol Tests")
+struct OnboardStage2Tests {
+    @Test("64B settings patch preserves all reserved, logo, side-light, deep-sleep, LCD and tail bytes verbatim")
+    func settingsPatchPreservesReservedBytes() throws {
+        var raw = [UInt8]((0..<64).map { UInt8($0 + 0x40) })
+        raw[1] = 1
+        raw[2] = 4
+        raw[3] = 45
+        raw[4] = 3
+        raw[5] = 0
+        raw[38] = 1 // NKRO
+        raw[39] = 1 // Mac
+        raw[42] = 2 // low latency off
+        raw[46] = 0xB4; raw[47] = 0x00; raw[48] = 0x00 // 180s
+
+        let original = try YogoOnboardSettings(rawBytes: raw)
+        let patch = OnboardSettingsPatch(
+            backlightEnabled: false,
+            backlightMode: 253,
+            backlightBrightness: 120, // clamps to 90
+            backlightSpeedUI: 5,      // raw abs(6 - 5) = 1
+            backlightColorful: true,
+            backlightColorIndex: 6,
+            backlightColor: RGBColor(red: 11, green: 22, blue: 33),
+            backlightDirection: 1,
+            dotMatrixEnabled: true,
+            dotMatrixMode: 6,
+            dotMatrixBrightness: 72,
+            dotMatrixSpeedUI: 1,      // raw abs(6 - 1) = 5
+            dotMatrixColorful: false,
+            dotMatrixColorIndex: 2,
+            dotMatrixColor: RGBColor(red: 44, green: 55, blue: 66),
+            sixKeyRolloverEnabled: true,
+            isMacMode: false,
+            winKeyLocked: true,
+            wasdSwapped: true,
+            lowLatencyEnabled: true,
+            sleepTimeoutSeconds: 65_535
+        )
+        let updated = try original.applying(patch)
+        let bytes = updated.rawBytes
+
+        // Changed known offsets
+        #expect(bytes[1] == 0)
+        #expect(bytes[2] == 253)
+        #expect(bytes[3] == 90)
+        #expect(bytes[4] == 1)
+        #expect(bytes[5] == 1)
+        #expect(bytes[6] == 6)
+        #expect(bytes[7] == 11 && bytes[8] == 22 && bytes[9] == 33)
+        #expect(bytes[10] == 1)
+        #expect(bytes[29] == 1)
+        #expect(bytes[30] == 6)
+        #expect(bytes[31] == 72)
+        #expect(bytes[32] == 5)
+        #expect(bytes[33] == 0)
+        #expect(bytes[34] == 2)
+        #expect(bytes[35] == 44 && bytes[36] == 55 && bytes[37] == 66)
+        #expect(bytes[38] == 0)
+        #expect(bytes[39] == 0)
+        #expect(bytes[40] == 1)
+        #expect(bytes[41] == 1)
+        #expect(bytes[42] == 0)
+        #expect(updated.sleepTimeoutSeconds == 65_535)
+        #expect(updated.sleepTimeoutLabel == "永不休眠")
+
+        // Reserved/unknown ranges MUST be byte-identical
+        let preservedIndices = [0] + Array(11...28) + Array(43...45) + Array(49...63)
+        for idx in preservedIndices {
+            #expect(bytes[idx] == raw[idx], "Offset \(idx) mutated unexpectedly")
+        }
+
+        // Brightness percentage round-trip helper
+        #expect(YogoOnboardSettings.rawBrightness(fromPercent: 0) == 0)
+        #expect(YogoOnboardSettings.rawBrightness(fromPercent: 100) == 90)
+        #expect(YogoOnboardSettings.rawBrightness(fromPercent: 50) == 45)
+    }
+
+    @Test("OnboardSettingsDebouncer coalesces rapid mutations into one patch after 400ms")
+    func settingsDebouncerCoalesces() {
+        var debouncer = OnboardSettingsDebouncer(delay: 0.4)
+        debouncer.enqueue(OnboardSettingsPatch(backlightBrightness: 20), now: 1.0)
+        debouncer.enqueue(OnboardSettingsPatch(backlightMode: 3, backlightBrightness: 55), now: 1.1)
+        debouncer.enqueue(OnboardSettingsPatch(backlightBrightness: 80), now: 1.25)
+
+        #expect(debouncer.flushIfDue(now: 1.50) == nil)
+        let flushed = debouncer.flushIfDue(now: 1.66)
+        #expect(flushed?.backlightBrightness == 80)
+        #expect(flushed?.backlightMode == 3)
+        #expect(debouncer.pending == nil)
+    }
+
+    @Test("Catalog covers all 22+1 backlight and 14 dot-matrix modes and renders deterministic frames")
+    func catalogAndPreviewRenderer() throws {
+        #expect(OnboardBacklightModeInfo.all.count == 23) // 0 + 1..20 + 253 + 254
+        #expect(OnboardBacklightModeInfo.all.contains { $0.id == 253 && $0.isCustom })
+        #expect(OnboardBacklightModeInfo.all.contains { $0.id == 254 && $0.isMusicRhythm })
+        #expect(OnboardDotMatrixModeInfo.all.count == 14) // 0..12 + 0xFF
+        #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 6 && $0.isCustom })
+        #expect(OnboardDotMatrixModeInfo.all.contains { $0.id == 0xFF && $0.isAllOff })
+
+        let baseBytes = [UInt8](repeating: 0, count: 64)
+        let baseSettings = try YogoOnboardSettings(rawBytes: baseBytes)
+        let customKeys = [RGBColor](repeating: RGBColor(red: 100, green: 150, blue: 200), count: YogoKeyLayout.keyCount)
+        let customPixels = [RGBColor](repeating: RGBColor(red: 255, green: 120, blue: 0), count: 36)
+
+        for mode in OnboardBacklightModeInfo.all {
+            let s = try baseSettings.applying(OnboardSettingsPatch(
+                backlightEnabled: mode.id != 0,
+                backlightMode: mode.id,
+                backlightBrightness: 90,
+                backlightSpeedUI: 3,
+                backlightColorful: true
+            ))
+            let keys = OnboardEffectPreviewRenderer.renderBacklightKeys(settings: s, customKeys: customKeys, phase: 0.7)
+            #expect(keys.count == YogoKeyLayout.keyCount)
+            if mode.id == 0 {
+                #expect(keys.allSatisfy { $0 == RGBColor(red: 0, green: 0, blue: 0) })
+            }
+        }
+
+        for mode in OnboardDotMatrixModeInfo.all {
+            let s = try baseSettings.applying(OnboardSettingsPatch(
+                dotMatrixEnabled: mode.id != 0xFF,
+                dotMatrixMode: mode.id,
+                dotMatrixBrightness: 90,
+                dotMatrixSpeedUI: 3,
+                dotMatrixColorful: false,
+                dotMatrixColor: RGBColor(red: 0, green: 210, blue: 255)
+            ))
+            let pixels = OnboardEffectPreviewRenderer.renderDotMatrixPixels(settings: s, customPixels: customPixels, phase: 0.5)
+            #expect(pixels.count == 36)
+            if mode.id == 0xFF {
+                #expect(pixels.allSatisfy { $0 == RGBColor(red: 0, green: 0, blue: 0) })
+            } else if mode.id == 6 {
+                #expect(pixels[0] == RGBColor(red: 255, green: 120, blue: 0))
+            }
+        }
+    }
+
+    @Test("Custom backlight 384B preserves tail 132B and 5-slot dot store recovers from corruption")
+    func customBacklightAndDotSlotPersistence() throws {
+        var existing384 = [UInt8]((0..<384).map { UInt8($0 & 0xFF) })
+        existing384[300] = 0xDE
+        existing384[383] = 0xAD
+        let keys = (0..<84).map { i in RGBColor(red: UInt8(i), green: 10, blue: 200) }
+        let encoded = try OnboardCustomBacklightCodec.encodeKeys(keys, preserving: existing384)
+        #expect(encoded.count == 384)
+        #expect(encoded[252..<384] == existing384[252..<384])
+        let decoded = try OnboardCustomBacklightCodec.decodeKeys(from: encoded)
+        #expect(decoded == keys)
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yogo-dot-slots-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = OnboardDotMatrixSlotStore(supportDirectoryURL: dir)
+        var slots = store.load()
+        #expect(slots.count == 5)
+        let customColor = RGBColor(red: 12, green: 34, blue: 56)
+        slots[2].pixels[5] = customColor
+        try store.save(slots)
+        let reloaded = store.load()
+        #expect(reloaded[2].pixels[5] == customColor)
+
+        let bytes108 = try OnboardStaticDotSlot.encode108Bytes(from: reloaded[2].pixels)
+        #expect(bytes108.count == 108)
+        #expect(try OnboardStaticDotSlot.decode108Bytes(bytes108) == reloaded[2].pixels)
+
+        // Corrupt JSON recovers safely to 5 default slots and backs up corrupt file.
+        try Data("{corrupt".utf8).write(to: store.fileURL)
+        let recovered = store.load()
+        #expect(recovered.count == 5)
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("onboard-dot-slots.corrupt.json").path))
+    }
+
+    @Test("Differential fragments minimize 2.4G packets, enforce even alignment, and respect smoothness tiers")
+    func differentialFragmentsAndWirelessTiers() {
+        let base = [UInt8](repeating: 0, count: 72)
+        // Nil previous falls back to full fragments (3 packets on 2.4G: 24 + 24 + 24)
+        let full = HIDRequest.differentialFragments(command: 0x3C, previous: nil, current: base, activeByteCount: 72, transport: .wireless)
+        #expect(full.count == 3)
+        #expect(full.map(\.length) == [24, 24, 24])
+
+        // Single pixel change emits exactly ONE 2-byte aligned fragment.
+        var single = base
+        single[10] = 0xFF
+        single[11] = 0x07
+        let diffSingle = HIDRequest.differentialFragments(command: 0x3C, previous: base, current: single, activeByteCount: 72, transport: .wireless)
+        #expect(diffSingle.count == 1)
+        #expect(diffSingle[0].offset == 10)
+        #expect(diffSingle[0].length == 2)
+        #expect(diffSingle[0].payload == [0xFF, 0x07])
+
+        // Two separated pixels outside 24B window emit 2 minimal fragments; within 24B merge into 1.
+        var twoNear = base
+        twoNear[4] = 0x11; twoNear[5] = 0x22
+        twoNear[14] = 0x33; twoNear[15] = 0x44
+        let merged = HIDRequest.differentialFragments(command: 0x3C, previous: base, current: twoNear, activeByteCount: 72, transport: .wireless)
+        #expect(merged.count == 1)
+        #expect(merged[0].offset == 4)
+        #expect(merged[0].length == 12) // bytes 4..<16
+
+        var twoFar = base
+        twoFar[0] = 0x01
+        twoFar[60] = 0x02
+        let split = HIDRequest.differentialFragments(command: 0x3C, previous: base, current: twoFar, activeByteCount: 72, transport: .wireless)
+        #expect(split.count == 2)
+        #expect(split[0].offset == 0 && split[0].length == 2)
+        #expect(split[1].offset == 60 && split[1].length == 2)
+
+        // Backlight ignores trailing 2 bytes (168 active bytes out of 170).
+        let keyBase = [UInt8](repeating: 0, count: 170)
+        var keyTailOnly = keyBase
+        keyTailOnly[168] = 0xFF
+        let tailDiff = HIDRequest.differentialFragments(command: 0x2E, previous: keyBase, current: keyTailOnly, activeByteCount: 168, transport: .wireless)
+        #expect(tailDiff.isEmpty)
+
+        // Watchdog keepalive fragment sends 2 bytes at offset 0.
+        let keepalive = HIDRequest.watchdogKeepaliveFragment(command: 0x3C, payload: single)
+        #expect(keepalive?.offset == 0)
+        #expect(keepalive?.length == 2)
+
+        // Wireless smoothness tiers and backward-compatible default.
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: false) == 6.0)
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: true) == 3.0)
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: false, wirelessTier: .balanced) == 12.0)
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: true, wirelessTier: .smooth) == 10.0)
+        #expect(YogoTransport.wired.maxAnimationFPS(includesBacklight: true, wirelessTier: .conservative) == 30.0)
+
+        // Old AppPreferences JSON without wirelessSmoothnessTier decodes cleanly as .conservative.
+        let legacyJSON = #"{"preferredTransport":"wireless","disturbancePolicy":"dotMatrixWithUrgentBacklight"}"#
+        let decodedPrefs = try? JSONDecoder().decode(AppPreferences.self, from: Data(legacyJSON.utf8))
+        #expect(decodedPrefs?.wirelessSmoothnessTier == .conservative)
+    }
+}

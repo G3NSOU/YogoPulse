@@ -5,6 +5,25 @@ import YogoCore
 import YogoHID
 
 struct LightingStudioView: View {
+    enum StudioMode: String, CaseIterable, Identifiable {
+        case onboard
+        case custom
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .onboard: "原厂板载"
+            case .custom: "自定义动画"
+            }
+        }
+        var systemImage: String {
+            switch self {
+            case .onboard: "dial.low.fill"
+            case .custom: "film.stack"
+            }
+        }
+    }
+
     private enum EditorTool: String, CaseIterable, Identifiable {
         case brush
         case eyedropper
@@ -68,6 +87,7 @@ struct LightingStudioView: View {
     @State private var importConflictPolicy: LightingImportConflictPolicy = .renameAndReassignID
 
     // Hardware scanner drawer
+    @State private var studioMode: StudioMode = .onboard
     @State private var showScannerDrawer = false
     @State private var scannerKeyIndex = 0
     @State private var showPixelRealistic = false
@@ -75,6 +95,56 @@ struct LightingStudioView: View {
     @State private var hoveredBoardStatus: String? = nil
 
     var body: some View {
+        VStack(spacing: 0) {
+            studioModeBar
+            Divider().opacity(0.22)
+
+            if studioMode == .onboard {
+                OnboardLightingStudioView(coordinator: coordinator)
+            } else {
+                customAnimationBody
+            }
+        }
+        .onAppear {
+            loadInitialSelection()
+        }
+        .onDisappear {
+            stopLocalPlayback()
+        }
+    }
+
+    private var studioModeBar: some View {
+        HStack {
+            CapsuleSegmentedControl(
+                selection: Binding<StudioMode>(
+                    get: { studioMode },
+                    set: { next in
+                        if next != .custom {
+                            stopLocalPlayback()
+                        }
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            studioMode = next
+                        }
+                    }
+                ),
+                options: StudioMode.allCases.map {
+                    CapsuleSegmentOption(value: $0, label: $0.label, systemImage: $0.systemImage)
+                },
+                style: .primaryNav
+            )
+            Spacer(minLength: 8)
+            Text(studioMode == .onboard
+                 ? "原厂 84 键 22 模式 · 6×6 点阵 14 预设 · 5 槽本地静态图"
+                 : "关键帧时间轴 · 素材库 CRUD · 导入导出与扫灯核对")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
+    }
+
+    private var customAnimationBody: some View {
         HStack(alignment: .top, spacing: 0) {
             librarySidebar
                 .frame(width: 222)
@@ -87,7 +157,7 @@ struct LightingStudioView: View {
                 if coordinator.selectedTransport == .wireless && draftHasKeys {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                        Text("2.4G 下含背光动画限幅 3 FPS，动画可能掉帧（有线 USB 支持最高 30 FPS）")
+                        Text("2.4G 下含背光动画当前档位限幅 \(Int(coordinator.wirelessSmoothnessTier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧（有线 USB 支持最高 30 FPS）")
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
@@ -110,12 +180,6 @@ struct LightingStudioView: View {
                     scannerDrawer
                 }
             }
-        }
-        .onAppear {
-            loadInitialSelection()
-        }
-        .onDisappear {
-            stopLocalPlayback()
         }
     }
 
@@ -731,6 +795,37 @@ struct LightingStudioView: View {
                         Button("清空当前帧") { fillCurrentKeyframe(with: YogoCore.RGBColor(red: 0, green: 0, blue: 0)) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+
+                        Menu {
+                            if let pixels = currentDisplayFrame?.pixels, pixels.count == 36 {
+                                Section("当前帧 6×6 点阵 → 原厂静态槽") {
+                                    ForEach(1...5, id: \.self) { slotIdx in
+                                        Button("存入槽位 #\(slotIdx)") {
+                                            coordinator.sendAnimationFrameToOnboardDotSlot(pixels: pixels, slotIndex: slotIdx)
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                studioMode = .onboard
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if let keys = currentDisplayFrame?.keys, keys.count == YogoKeyLayout.keyCount {
+                                Section("当前帧 84 键背光 → 原厂自定义草稿") {
+                                    Button("送入原厂自定义背光 (253)") {
+                                        coordinator.sendAnimationFrameToOnboardBacklightDraft(keys: keys)
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            studioMode = .onboard
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("存入原厂静态槽", systemImage: "square.and.arrow.down.on.square")
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(currentDisplayFrame == nil)
                     }
                 }
 

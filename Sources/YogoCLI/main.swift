@@ -295,7 +295,88 @@ do {
             try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: outURL, options: .atomic)
             print("已导出只读板载快照：\(outURL.path)（错误项：\(dump.errors.count)）")
+            if let tail = dump.rawBlocksHex["cmd14_wiredTail8BProbe"] {
+                print("  0x14 有线尾 8B (56..63): \(tail)")
+            }
+            let slotKeys = ["cmd24_customLightingSlot2", "cmd26_customLightingSlot3", "cmd28_customLightingSlot4", "cmd2A_customLightingSlot5"]
+            for key in slotKeys {
+                if let hex = dump.rawBlocksHex[key] {
+                    print("  \(key): \(hex.count / 2)B 已读取")
+                } else if let err = dump.errors[key] {
+                    print("  \(key): 失败（\(err)）")
+                }
+            }
         } else if let json = String(data: data, encoding: .utf8) {
+            print(json)
+        }
+    } else if arguments.first == "wireless-bench" {
+        var transport: YogoTransport = .wireless
+        var fpsList: [Double] = [10, 15, 20, 25, 30]
+        var duration: TimeInterval = 2.0
+        var includeDot = true
+        var includeBacklight = true
+        var idx = 1
+        while idx < arguments.count {
+            let arg = arguments[idx]
+            if arg == "--fps", idx + 1 < arguments.count {
+                let parsed = arguments[idx + 1]
+                    .split(separator: ",")
+                    .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                    .filter { $0 > 0 && $0 <= 60 }
+                if !parsed.isEmpty { fpsList = parsed }
+                idx += 2
+            } else if arg == "--duration", idx + 1 < arguments.count {
+                if let val = Double(arguments[idx + 1]), val > 0.2, val <= 15.0 {
+                    duration = val
+                }
+                idx += 2
+            } else if arg == "--mode", idx + 1 < arguments.count {
+                switch arguments[idx + 1] {
+                case "dot": includeDot = true; includeBacklight = false
+                case "backlight": includeDot = false; includeBacklight = true
+                case "both": includeDot = true; includeBacklight = true
+                default:
+                    FileHandle.standardError.write(Data("无效模式：\(arguments[idx + 1])（请使用 dot、backlight 或 both）\n".utf8))
+                    exit(2)
+                }
+                idx += 2
+            } else if let parsed = YogoTransport(rawValue: arg) {
+                transport = parsed
+                idx += 1
+            } else {
+                FileHandle.standardError.write(Data("Usage: yogopulse-cli wireless-bench [wired|wireless] [--fps 10,15,20,25,30] [--duration 2.0] [--mode dot|backlight|both]\n".utf8))
+                exit(2)
+            }
+        }
+        print("开始 \(transport.label) 吞吐基准测试（每档 \(String(format: "%.1f", duration))s，FPS=\(fpsList.map { String(Int($0)) }.joined(separator: ","))）...")
+        let report = try WirelessBenchmarkRunner.run(
+            transport: transport,
+            fpsList: fpsList,
+            durationPerCase: duration,
+            includeDot: includeDot,
+            includeBacklight: includeBacklight
+        )
+        print(String(format: "单包 0x10 RTT: p50=%.2fms p95=%.2fms max=%.2fms | 恢复状态=%@",
+                     report.singlePacketRTTP50Ms,
+                     report.singlePacketRTTP95Ms,
+                     report.singlePacketRTTMaxMs,
+                     report.configurationRestored ? "已恢复" : "异常，请执行 recover"))
+        for row in report.results {
+            print(String(format: "  %-16s %-12s target=%2.0f FPS  actual=%5.2f FPS  ok=%3d/%-3d  err=%d  avgPkt=%.2f  p95=%.2fms",
+                         (row.channel as NSString).utf8String!,
+                         (row.strategy as NSString).utf8String!,
+                         row.targetFPS,
+                         row.actualFPS,
+                         row.framesSucceeded,
+                         row.framesAttempted,
+                         row.errorCount,
+                         row.avgPacketsPerFrame,
+                         row.rttP95Ms))
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let json = String(data: try encoder.encode(report), encoding: .utf8) {
             print(json)
         }
     } else if arguments.count == 2, arguments[0] == "info", let transport = YogoTransport(rawValue: arguments[1]) {
@@ -330,7 +411,7 @@ do {
         let result = try WiredLightingController.preview(LightingFrame.diagnosticPattern(), duration: 2, transport: transport)
         print("预览完成；配置恢复：\(result.configurationWasRestored)，背光模式：\(result.originalKeyMode)，点阵模式：\(result.originalDotMode)")
     } else {
-        print("Usage: yogopulse-cli event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | battery [wired|wireless] | onboard-dump [wired|wireless] [--out <path>] | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
+        print("Usage: yogopulse-cli event [--source antigravity|codex|custom] [--event <name>] [--task-id <id>] [--title <text>] [--out <path>] [--state <path>] | hooks status|enable|disable|uninstall [--source all|antigravity|codex] [--agy-hooks <path>] [--codex-hooks <path>] [--codex-config <path>] [--backup-dir <path>] | hook-probe --event <name> [--out <path>] | diagnostics | battery [wired|wireless] | onboard-dump [wired|wireless] [--out <path>] | wireless-bench [wired|wireless] [--fps 10,15,20,25,30] [--duration 2.0] [--mode dot|backlight|both] | codex-status | codex-preview wired|wireless | input-status | list | info wired | info wireless | preview wired|wireless | animate wired|wireless | animate-cancel wired|wireless | recover wired|wireless")
     }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))

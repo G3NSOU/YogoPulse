@@ -1,5 +1,45 @@
 import Foundation
 
+/// Configurable 2.4G wireless animation cap. Default stays `.conservative`
+/// until verified with `yogopulse-cli wireless-bench` and real typing tests.
+public enum WirelessSmoothnessTier: String, CaseIterable, Codable, Hashable, Sendable {
+    case conservative
+    case balanced
+    case smooth
+
+    public var label: String {
+        switch self {
+        case .conservative: "保守（6 / 3 FPS）"
+        case .balanced: "均衡（12 / 6 FPS）"
+        case .smooth: "流畅实验（20 / 10 FPS）"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .conservative: "保守"
+        case .balanced: "均衡"
+        case .smooth: "流畅实验"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .conservative: "默认安全值：纯点阵最高 6 FPS，含背光最高 3 FPS"
+        case .balanced: "差分优化后均衡档：纯点阵最高 12 FPS，含背光最高 6 FPS"
+        case .smooth: "实验高帧率档：纯点阵最高 20 FPS，含背光最高 10 FPS（建议先跑 wireless-bench）"
+        }
+    }
+
+    public func maxFPS(includesBacklight: Bool) -> Double {
+        switch self {
+        case .conservative: includesBacklight ? 3.0 : 6.0
+        case .balanced: includesBacklight ? 6.0 : 12.0
+        case .smooth: includesBacklight ? 10.0 : 20.0
+        }
+    }
+}
+
 public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     case wired
     case wireless
@@ -15,13 +55,18 @@ public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     public var label: String { self == .wired ? "有线 USB" : "2.4G 接收器" }
 
     /// Maximum safe animation refresh rate per transport and channel configuration.
-    /// Wired USB carries 56B payloads; 2.4G carries 24B payloads shared with keystrokes.
+    /// Wired USB carries 56B payloads; 2.4G defaults to `.conservative` (6 / 3 FPS)
+    /// and may be raised via `WirelessSmoothnessTier` once verified on hardware.
     public func maxAnimationFPS(includesBacklight: Bool) -> Double {
+        maxAnimationFPS(includesBacklight: includesBacklight, wirelessTier: .conservative)
+    }
+
+    public func maxAnimationFPS(includesBacklight: Bool, wirelessTier: WirelessSmoothnessTier) -> Double {
         switch self {
         case .wired:
             30.0
         case .wireless:
-            includesBacklight ? 3.0 : 6.0
+            wirelessTier.maxFPS(includesBacklight: includesBacklight)
         }
     }
 }
@@ -103,6 +148,65 @@ public struct HIDRequest: Sendable, Equatable {
             return HIDRequest(command: command, offset: offset, length: chunk.count,
                               sequence: startingSequence &+ UInt8(truncatingIfNeeded: index), payload: chunk)
         }
+    }
+
+    /// Computes minimal even-aligned (2-byte RGB565 pixel boundary) dirty-range fragments
+    /// between `previous` and `current` within `0..<activeByteCount`.
+    /// Falls back to full-frame fragments when `previous` is absent or differs in length.
+    public static func differentialFragments(
+        command: UInt8,
+        previous: [UInt8]?,
+        current: [UInt8],
+        activeByteCount: Int,
+        transport: YogoTransport,
+        startingSequence: UInt8 = 0
+    ) -> [HIDRequest] {
+        guard let previous,
+              previous.count == current.count,
+              !current.isEmpty else {
+            return fragments(command: command, payload: current, transport: transport, startingSequence: startingSequence)
+        }
+        let maxSpan = (transport.payloadCapacity / 2) * 2
+        let clampedActive = (min(activeByteCount, current.count) / 2) * 2
+        guard maxSpan >= 2, clampedActive >= 2 else {
+            return fragments(command: command, payload: current, transport: transport, startingSequence: startingSequence)
+        }
+
+        var result: [HIDRequest] = []
+        var seq = startingSequence
+        var index = 0
+        while index < clampedActive {
+            if previous[index] == current[index] && previous[index + 1] == current[index + 1] {
+                index += 2
+                continue
+            }
+            let start = index
+            let windowLimit = min(clampedActive, start + maxSpan)
+            var lastDiffEnd = start + 2
+            var cursor = start + 2
+            while cursor < windowLimit {
+                if previous[cursor] != current[cursor] || previous[cursor + 1] != current[cursor + 1] {
+                    lastDiffEnd = cursor + 2
+                }
+                cursor += 2
+            }
+            let chunk = Array(current[start..<lastDiffEnd])
+            result.append(HIDRequest(command: command, offset: start, length: chunk.count, sequence: seq, payload: chunk))
+            seq &+= 1
+            index = lastDiffEnd
+        }
+        return result
+    }
+
+    /// Single 2-byte packet at offset 0 that resets firmware 1.26's streaming watchdog
+    /// (`0x18da2` for `0x3C`, `0x1892e` for `0x2E`) without retransmitting an entire static frame.
+    public static func watchdogKeepaliveFragment(
+        command: UInt8,
+        payload: [UInt8],
+        sequence: UInt8 = 0
+    ) -> HIDRequest? {
+        guard payload.count >= 2 else { return nil }
+        return HIDRequest(command: command, offset: 0, length: 2, sequence: sequence, payload: Array(payload.prefix(2)))
     }
 }
 

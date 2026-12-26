@@ -301,14 +301,14 @@ private final class MockHIDSession: HIDTransportSession {
     #expect(try machine.apply(frame: cw, now: 0.24, refreshInterval: 0.25) == false)
     #expect(wired.pixelPackets == 4)
 
-    // At 0.25s, watchdog refresh re-transmits 0x3C without writing 0x15.
+    // At 0.25s, watchdog refresh sends a single 2-byte keepalive packet without writing 0x15.
     #expect(try machine.apply(frame: cw, now: 0.25, refreshInterval: 0.25) == true)
-    #expect(wired.pixelPackets == 6)
+    #expect(wired.pixelPackets == 5)
     #expect(wired.configWriteCount == 0)
 
-    // Direction change transmits immediately at 0.30s and resets refresh deadline to +0.25s.
+    // Direction change transmits immediately at 0.30s (all 36 pixels changed -> 2 wired packets) and resets refresh deadline to +0.25s.
     #expect(try machine.apply(frame: ccw, now: 0.30, refreshInterval: 0.25) == true)
-    #expect(wired.pixelPackets == 8)
+    #expect(wired.pixelPackets == 7)
     #expect(wired.configWriteCount == 0)
     #expect(abs(machine.nextStreamRefreshDelay(now: 0.30, refreshInterval: 0.25) - 0.25) < 0.001)
 }

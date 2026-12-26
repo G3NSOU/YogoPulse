@@ -82,6 +82,7 @@ public final class AppCoordinator {
     public private(set) var hasCompletedOnboarding: Bool
     public private(set) var keyboardVisualStyle: KeyboardVisualStyle
     public private(set) var enable3DDotMatrixCloseUp: Bool
+    public private(set) var wirelessSmoothnessTier: WirelessSmoothnessTier
     public private(set) var rotaryAngleDegrees: Double = 0
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
@@ -93,6 +94,21 @@ public final class AppCoordinator {
     public private(set) var hasOnboardBackup = false
     public private(set) var lastOnboardBackupPath: String?
     public private(set) var onboardKeymapStatusMessage: String?
+
+    // v1.3.0 Onboard Lighting / Performance / 5-Slot Dot Matrix state
+    public private(set) var onboardSettingsDraft: YogoOnboardSettings?
+    public private(set) var onboardCustomBacklightKeys: [YogoCore.RGBColor] = Array(repeating: YogoCore.RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
+    public private(set) var onboardCustomBacklightBase384: [UInt8]?
+    public private(set) var onboardDotSlots: [OnboardStaticDotSlot] = OnboardDotMatrixSlotStore.defaultSlots()
+    public var selectedDotSlotIndex: Int = 1
+    public private(set) var isPausedForOnboardPreview = false
+    public private(set) var isWritingOnboard = false
+    public private(set) var onboardActionMessage: String?
+    public private(set) var hasOnboardSettingsBackup = false
+    public private(set) var hasCustomBacklightBackup = false
+    public private(set) var hasDotMatrixBackup = false
+    public private(set) var hasImportedHardwareDotToSlot1 = false
+    public private(set) var hasPendingOnboardSave = false
     public private(set) var isBusy = false
     public private(set) var statusMessage: String?
     public private(set) var recentLogs: [YogoLogEntry] = []
@@ -130,6 +146,9 @@ public final class AppCoordinator {
     }
 
     private let supportDirectoryURL: URL
+    private let onboardDotSlotStore: OnboardDotMatrixSlotStore
+    private var onboardDebouncer = OnboardSettingsDebouncer(delay: OnboardSettingsDebouncer.defaultDelaySeconds)
+    private var onboardDebounceTask: Task<Void, Never>?
     private let triggerKeySuppressor = BoundTriggerKeySuppressor()
     private let knobAIConfigLock = OSAllocatedUnfairLock(initialState: KnobAIConfigSnapshot())
     private var recognizedGestureCount = 0
@@ -179,6 +198,7 @@ public final class AppCoordinator {
         }
 
         self.supportDirectoryURL = resolvedSupportDir
+        self.onboardDotSlotStore = OnboardDotMatrixSlotStore(supportDirectoryURL: resolvedSupportDir)
         self.configurationStore = YogoConfigurationStore(
             fileURL: resolvedSupportDir.appendingPathComponent("config.json")
         )
@@ -215,6 +235,7 @@ public final class AppCoordinator {
         self.hasCompletedOnboarding = defaultConfig.preferences.hasCompletedOnboarding
         self.keyboardVisualStyle = defaultConfig.preferences.keyboardVisualStyle
         self.enable3DDotMatrixCloseUp = defaultConfig.preferences.enable3DDotMatrixCloseUp
+        self.wirelessSmoothnessTier = defaultConfig.preferences.wirelessSmoothnessTier
         self.enableInputActions = defaultConfig.preferences.enableInputActions
         self.enableKnobFeedback = defaultConfig.preferences.enableKnobFeedback
         self.enableAIMonitoring = defaultConfig.preferences.enableAIMonitoring
@@ -291,6 +312,7 @@ public final class AppCoordinator {
         updateActiveSceneName()
         observeWorkspaceActivation()
         observeSystemWake()
+        onboardDotSlots = onboardDotSlotStore.load()
         refreshOnboardBackupPresence()
 
         selectedTransport = configuration.preferences.preferredTransport
@@ -304,6 +326,7 @@ public final class AppCoordinator {
         hasCompletedOnboarding = configuration.preferences.hasCompletedOnboarding
         keyboardVisualStyle = configuration.preferences.keyboardVisualStyle
         enable3DDotMatrixCloseUp = configuration.preferences.enable3DDotMatrixCloseUp
+        wirelessSmoothnessTier = configuration.preferences.wirelessSmoothnessTier
         enableInputActions = configuration.preferences.enableInputActions
         enableKnobFeedback = configuration.preferences.enableKnobFeedback
         enableAIMonitoring = configuration.preferences.enableAIMonitoring
@@ -317,6 +340,7 @@ public final class AppCoordinator {
         await lightingEngine.setPolicy(configuration.preferences.disturbancePolicy)
         await lightingEngine.setBacklightCalibration(configuration.preferences.backlightColorCalibration)
         await lightingEngine.setDotMatrixBrightness(configuration.preferences.dotMatrixBrightness)
+        await lightingEngine.setWirelessSmoothnessTier(configuration.preferences.wirelessSmoothnessTier)
         await lightingEngine.start()
 
         let imService = InputMethodIndicatorService(
@@ -612,6 +636,9 @@ public final class AppCoordinator {
             } else {
                 deviceSnapshot = snapshot
             }
+            if !hasPendingOnboardSave, let settings = snapshot.onboardSettings {
+                onboardSettingsDraft = settings
+            }
             statusMessage = "只读读取成功：固件 \(snapshot.info.firmwareVersion)，协议 \(snapshot.info.protocolVersion)。"
             await diagnosticsLog.log(
                 "只读读取设备信息成功（\(target.label)，固件 \(snapshot.info.firmwareVersion)）",
@@ -841,12 +868,497 @@ public final class AppCoordinator {
     }
 
     private func refreshOnboardBackupPresence() {
-        let latestURL = supportDirectoryURL
-            .appendingPathComponent("backups", isDirectory: true)
-            .appendingPathComponent(OnboardNormalLayerCodec.latestBackupFileName)
+        let backupsDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        let latestURL = backupsDir.appendingPathComponent(OnboardNormalLayerCodec.latestBackupFileName)
         let exists = FileManager.default.fileExists(atPath: latestURL.path)
         hasOnboardBackup = exists
         lastOnboardBackupPath = exists ? latestURL.path : nil
+        hasOnboardSettingsBackup = FileManager.default.fileExists(
+            atPath: backupsDir.appendingPathComponent(OnboardSettingsCodec.settingsLatestFileName).path
+        )
+        hasCustomBacklightBackup = FileManager.default.fileExists(
+            atPath: backupsDir.appendingPathComponent(OnboardSettingsCodec.customBacklightLatestFileName).path
+        )
+        hasDotMatrixBackup = FileManager.default.fileExists(
+            atPath: backupsDir.appendingPathComponent(OnboardSettingsCodec.dotMatrixLatestFileName).path
+        )
+    }
+
+    // MARK: - v1.3.0 Onboard Lighting, Performance, Sleep & 2.4G Smoothness
+
+    public static func defaultOnboardSettingsPreview() -> YogoOnboardSettings {
+        var bytes = [UInt8](repeating: 0, count: YogoOnboardSettings.fullByteCount)
+        bytes[1] = 1   // backlightEnabled
+        bytes[2] = 4   // rainbow
+        bytes[3] = 90  // brightness 100%
+        bytes[4] = 3   // speed UI 3
+        bytes[5] = 1   // colorful
+        bytes[7] = 0
+        bytes[8] = 195
+        bytes[9] = 255
+        bytes[29] = 1  // dotMatrixEnabled
+        bytes[30] = 5  // terminal
+        bytes[31] = 90 // brightness 100%
+        bytes[32] = 3  // speed UI 3
+        bytes[33] = 1  // colorful
+        bytes[35] = 0
+        bytes[36] = 220
+        bytes[37] = 255
+        bytes[38] = 1  // NKRO
+        bytes[39] = 1  // Mac mode
+        bytes[42] = 2  // low latency off
+        bytes[46] = 0xB4 // 180s
+        return try! YogoOnboardSettings(rawBytes: bytes)
+    }
+
+    public var effectiveOnboardSettingsForPreview: YogoOnboardSettings {
+        onboardSettingsDraft ?? deviceSnapshot?.onboardSettings ?? Self.defaultOnboardSettingsPreview()
+    }
+
+    public var selectedOnboardDotSlot: OnboardStaticDotSlot {
+        onboardDotSlots.first { $0.index == selectedDotSlotIndex } ?? onboardDotSlots[0]
+    }
+
+    public func setWirelessSmoothnessTier(_ tier: WirelessSmoothnessTier) async {
+        wirelessSmoothnessTier = tier
+        configuration.preferences.wirelessSmoothnessTier = tier
+        persistConfiguration(context: "保存 2.4G 流畅度档位")
+        await lightingEngine.setWirelessSmoothnessTier(tier)
+        statusMessage = "已切换 2.4G 流畅度档位：\(tier.label)"
+        await diagnosticsLog.log("切换 2.4G 流畅度档位为 \(tier.rawValue)", category: .config, level: .info)
+        await refreshLogs()
+    }
+
+    public func togglePauseStreamingForOnboardPreview() async {
+        let nextPaused = !isPausedForOnboardPreview
+        isPausedForOnboardPreview = nextPaused
+        if nextPaused {
+            await aiMonitorService?.stop()
+            await lightingEngine.setStreamingPaused(true)
+            onboardActionMessage = "已暂停 App 联动推流并恢复原厂态，可在键盘上直接查看原厂效果。"
+            statusMessage = onboardActionMessage
+        } else {
+            await lightingEngine.setStreamingPaused(false)
+            if enableAIMonitoring {
+                await aiMonitorService?.start()
+            }
+            onboardActionMessage = "已恢复 App 实时灯效与 AI 联动推流。"
+            statusMessage = onboardActionMessage
+        }
+        await refreshLogs()
+    }
+
+    public func refreshOnboardSettings64() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        do {
+            let settings = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.readOnboardSettings64(transport: target)
+            }
+            onboardSettingsDraft = settings
+            if let existing = deviceSnapshot {
+                deviceSnapshot = YogoDeviceSnapshot(
+                    transport: target,
+                    info: existing.info,
+                    configuration: settings.rawBytes,
+                    battery: batteryStatus,
+                    onboardSettings: settings
+                )
+            }
+            onboardActionMessage = "已读取完整 64B 板载设置（\(target.label)）。"
+            statusMessage = onboardActionMessage
+        } catch {
+            onboardActionMessage = "读取 64B 板载设置失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "读取板载设置失败", category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    /// Updates only the local in-memory preview draft while dragging sliders / picking colors (zero HID writes).
+    public func previewOnboardSettingsPatch(_ patch: OnboardSettingsPatch) {
+        let base = effectiveOnboardSettingsForPreview
+        guard base.rawBytes.count == YogoOnboardSettings.fullByteCount,
+              let next = try? base.applying(patch) else {
+            return
+        }
+        onboardSettingsDraft = next
+    }
+
+    /// Enqueues a debounced (400ms) coalesced `0x15` write so dragging never spams Flash.
+    public func commitOnboardSettingsPatch(_ patch: OnboardSettingsPatch, debounceMilliseconds: UInt64 = 400) {
+        previewOnboardSettingsPatch(patch)
+        let uptime = ProcessInfo.processInfo.systemUptime
+        onboardDebouncer.enqueue(patch, now: uptime)
+        hasPendingOnboardSave = onboardDebouncer.pending != nil
+
+        onboardDebounceTask?.cancel()
+        onboardDebounceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
+            guard !Task.isCancelled else { return }
+            await self.flushPendingOnboardPatch()
+        }
+    }
+
+    public func flushPendingOnboardPatch() async {
+        guard let patch = onboardDebouncer.drain(), !patch.isEmpty else {
+            hasPendingOnboardSave = false
+            return
+        }
+        hasPendingOnboardSave = false
+        let target = selectedTransport
+        guard availableTransports.contains(target) else {
+            onboardActionMessage = "设备离线，更改仅保留在界面预览中（未写入键盘）。"
+            return
+        }
+        guard !isWritingOnboard else {
+            // Re-enqueue so nothing is dropped while another write is finishing.
+            onboardDebouncer.enqueue(patch, now: ProcessInfo.processInfo.systemUptime)
+            hasPendingOnboardSave = true
+            return
+        }
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring {
+            await aiMonitorService?.stop()
+        }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
+
+        do {
+            let result = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.writeOnboardSettings64(
+                    transport: target,
+                    patch: patch,
+                    backupDirectory: backupDir,
+                    reason: "yogopulse-ui-settings"
+                )
+            }
+            onboardSettingsDraft = result.settings
+            if let existing = deviceSnapshot {
+                deviceSnapshot = YogoDeviceSnapshot(
+                    transport: target,
+                    info: existing.info,
+                    configuration: result.appliedBytes,
+                    battery: batteryStatus,
+                    onboardSettings: result.settings
+                )
+            }
+            refreshOnboardBackupPresence()
+            onboardActionMessage = "已安全写入并回读校验 64B 板载设置（\(target.label)）。"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "板载设置已写入", category: .hid, level: .info)
+        } catch {
+            if let last = deviceSnapshot?.onboardSettings {
+                onboardSettingsDraft = last
+            }
+            onboardActionMessage = "写入板载设置失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "写入板载设置失败", category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func restoreOnboardSettingsBackup() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
+        do {
+            let loaded = try OnboardSettingsCodec.loadLatestBackup(
+                latestFileName: OnboardSettingsCodec.settingsLatestFileName,
+                expectedLength: YogoOnboardSettings.fullByteCount,
+                from: backupDir
+            )
+            let restored = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.restoreOnboardSettings64(
+                    transport: target,
+                    originalBytes: loaded.backup.originalBytes
+                )
+            }
+            onboardSettingsDraft = restored
+            if let existing = deviceSnapshot {
+                deviceSnapshot = YogoDeviceSnapshot(
+                    transport: target,
+                    info: existing.info,
+                    configuration: restored.rawBytes,
+                    battery: batteryStatus,
+                    onboardSettings: restored
+                )
+            }
+            onboardActionMessage = "已从备份恢复 64B 板载设置并通过回读校验。"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "已恢复板载设置", category: .hid, level: .info)
+        } catch {
+            onboardActionMessage = "还原板载设置失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "还原板载设置失败", category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func updateCustomBacklightKey(index: Int, color: YogoCore.RGBColor) {
+        guard (0..<YogoKeyLayout.keyCount).contains(index) else { return }
+        if onboardCustomBacklightKeys.count != YogoKeyLayout.keyCount {
+            onboardCustomBacklightKeys = Array(repeating: YogoCore.RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
+        }
+        onboardCustomBacklightKeys[index] = color
+    }
+
+    public func readOnboardCustomBacklight() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        do {
+            let bytes = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.readOnboardCustomBacklight(transport: target)
+            }
+            onboardCustomBacklightBase384 = bytes
+            onboardCustomBacklightKeys = try OnboardCustomBacklightCodec.decodeKeys(from: bytes)
+            onboardActionMessage = "已从键盘读取板载自定义背光（0x22 · 384B）。"
+            statusMessage = onboardActionMessage
+        } catch {
+            onboardActionMessage = "读取自定义背光失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+        }
+        await refreshLogs()
+    }
+
+    public func writeOnboardCustomBacklight() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        let keysSnapshot = onboardCustomBacklightKeys
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
+        do {
+            let result = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.writeOnboardCustomBacklight(
+                    transport: target,
+                    keys: keysSnapshot,
+                    backupDirectory: backupDir
+                )
+            }
+            onboardCustomBacklightBase384 = result.applied384
+            refreshOnboardBackupPresence()
+            onboardActionMessage = "已备份并烧录自定义背光（0x23 · 384B），校验通过。"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "烧录自定义背光成功", category: .hid, level: .info)
+        } catch {
+            onboardActionMessage = "烧录自定义背光失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "烧录自定义背光失败", category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func restoreOnboardCustomBacklightBackup() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        do {
+            let loaded = try OnboardSettingsCodec.loadLatestBackup(
+                latestFileName: OnboardSettingsCodec.customBacklightLatestFileName,
+                expectedLength: OnboardCustomBacklightCodec.blockByteCount,
+                from: backupDir
+            )
+            try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.restoreOnboardCustomBacklight(
+                    transport: target,
+                    original384: loaded.backup.originalBytes
+                )
+            }
+            onboardCustomBacklightBase384 = loaded.backup.originalBytes
+            onboardCustomBacklightKeys = try OnboardCustomBacklightCodec.decodeKeys(from: loaded.backup.originalBytes)
+            onboardActionMessage = "已从备份还原板载自定义背光（0x23）并通过回读校验。"
+            statusMessage = onboardActionMessage
+        } catch {
+            onboardActionMessage = "还原自定义背光失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+        }
+        await refreshLogs()
+    }
+
+    public func updateOnboardDotSlotPixels(index: Int, pixels: [YogoCore.RGBColor]) {
+        guard let pos = onboardDotSlots.firstIndex(where: { $0.index == index }) else { return }
+        onboardDotSlots[pos].pixels = pixels
+        onboardDotSlots[pos].updatedAt = Date()
+        do {
+            try onboardDotSlotStore.save(onboardDotSlots)
+        } catch {
+            onboardActionMessage = "保存本地点阵槽位失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func importHardwareDotMatrixToSlot1IfNeeded() async {
+        guard !hasImportedHardwareDotToSlot1,
+              availableTransports.contains(selectedTransport),
+              !isWritingOnboard else {
+            return
+        }
+        await readOnboardDotMatrixIntoSlot(index: 1, markAutoImported: true)
+    }
+
+    public func readOnboardDotMatrixIntoSlot(index: Int, markAutoImported: Bool = false) async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        do {
+            let bytes = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.readOnboardDotMatrix(transport: target)
+            }
+            let pixels = try OnboardStaticDotSlot.decode108Bytes(bytes)
+            if let pos = onboardDotSlots.firstIndex(where: { $0.index == index }) {
+                onboardDotSlots[pos].pixels = pixels
+                onboardDotSlots[pos].updatedAt = Date()
+                onboardDotSlots[pos].importedFromHardware = true
+                try onboardDotSlotStore.save(onboardDotSlots)
+            }
+            if markAutoImported { hasImportedHardwareDotToSlot1 = true }
+            onboardActionMessage = "已从键盘读取静态点阵原图（0x3A · 108B）至本地槽位 #\(index)。"
+            statusMessage = onboardActionMessage
+        } catch {
+            onboardActionMessage = "读取硬件点阵图失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+        }
+        await refreshLogs()
+    }
+
+    public func writeOnboardDotSlotToHardware(index: Int) async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        guard let slot = onboardDotSlots.first(where: { $0.index == index }) else { return }
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
+        do {
+            _ = try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.writeOnboardDotMatrix(
+                    transport: target,
+                    pixels: slot.pixels,
+                    backupDirectory: backupDir
+                )
+            }
+            refreshOnboardBackupPresence()
+            onboardActionMessage = "已备份并将本地槽位 #\(index) 写入键盘静态图（0x3B · 108B），校验通过。"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "写入静态点阵图成功", category: .hid, level: .info)
+        } catch {
+            onboardActionMessage = "写入静态点阵图失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+            await diagnosticsLog.log(onboardActionMessage ?? "写入静态点阵图失败", category: .hid, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func restoreOnboardDotMatrixBackup() async {
+        let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        isWritingOnboard = true
+        defer { isWritingOnboard = false }
+        do {
+            let loaded = try OnboardSettingsCodec.loadLatestBackup(
+                latestFileName: OnboardSettingsCodec.dotMatrixLatestFileName,
+                expectedLength: OnboardStaticDotSlot.byteCount,
+                from: backupDir
+            )
+            try await lightingEngine.performOnboardWriteTransaction(
+                transport: target,
+                pauseResumeAfter: isPausedForOnboardPreview
+            ) {
+                try YogoDeviceReader.restoreOnboardDotMatrix(
+                    transport: target,
+                    original108: loaded.backup.originalBytes
+                )
+            }
+            let pixels = try OnboardStaticDotSlot.decode108Bytes(loaded.backup.originalBytes)
+            if let pos = onboardDotSlots.firstIndex(where: { $0.index == selectedDotSlotIndex }) {
+                onboardDotSlots[pos].pixels = pixels
+                onboardDotSlots[pos].updatedAt = Date()
+                try? onboardDotSlotStore.save(onboardDotSlots)
+            }
+            onboardActionMessage = "已从备份还原硬件点阵静态图（0x3B）并通过回读校验。"
+            statusMessage = onboardActionMessage
+        } catch {
+            onboardActionMessage = "还原硬件点阵静态图失败：\(error.localizedDescription)"
+            statusMessage = onboardActionMessage
+        }
+        await refreshLogs()
+    }
+
+    public func sendAnimationFrameToOnboardDotSlot(pixels: [YogoCore.RGBColor], slotIndex: Int) {
+        selectedDotSlotIndex = min(5, max(1, slotIndex))
+        updateOnboardDotSlotPixels(index: selectedDotSlotIndex, pixels: pixels)
+        onboardActionMessage = "已将当前帧 6×6 点阵存入原厂静态槽位 #\(selectedDotSlotIndex)。"
+        statusMessage = onboardActionMessage
+    }
+
+    public func sendAnimationFrameToOnboardBacklightDraft(keys: [YogoCore.RGBColor]) {
+        guard keys.count == YogoKeyLayout.keyCount else { return }
+        onboardCustomBacklightKeys = keys
+        previewOnboardSettingsPatch(OnboardSettingsPatch(backlightEnabled: true, backlightMode: 253))
+        onboardActionMessage = "已将当前帧 84 键配色送入「原厂板载 → 自定义背光」草稿。"
+        statusMessage = onboardActionMessage
     }
 
     public func recoverOrRestore() async {
@@ -1639,6 +2151,8 @@ public final class AppCoordinator {
 
         triggerHighlightClearTask?.cancel()
         triggerHighlightClearTask = nil
+        onboardDebounceTask?.cancel()
+        onboardDebounceTask = nil
         cancelBatteryPolling(clearCache: false)
         batteryCooldownTask?.cancel()
         batteryCooldownTask = nil

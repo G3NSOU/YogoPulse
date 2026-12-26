@@ -132,6 +132,8 @@ public actor LightingEngine {
     private var activeCompositeFrame: LightingFrame?
     private var backlightCalibration: BacklightColorCalibration = .neutral
     private var dotMatrixBrightness: Double = 1.0
+    private var wirelessSmoothnessTier: WirelessSmoothnessTier = .conservative
+    private var isStreamingPaused = false
     private var hasPendingRecovery = false
     private var pendingRecoveryTransport: YogoTransport?
     private var lastErrorMessage: String?
@@ -643,15 +645,57 @@ public actor LightingEngine {
         }
     }
 
-    /// Serializes a persistent onboard keymap transaction (`0x1A / 0x1B`):
-    /// stops and restores any active lighting session first, aborts if recovery is pending,
-    /// holds `deviceLock` for the caller's operation, then reconciles lighting layers afterward.
-    public func performOnboardKeymapTransaction<T: Sendable>(
+    public func setWirelessSmoothnessTier(_ tier: WirelessSmoothnessTier) async {
+        guard wirelessSmoothnessTier != tier else { return }
+        wirelessSmoothnessTier = tier
+        if activeMachine != nil {
+            await reconcile()
+        } else {
+            emitStatus(at: nowProvider())
+        }
+    }
+
+    public func setStreamingPaused(_ paused: Bool) async {
+        guard isStreamingPaused != paused else { return }
+        isStreamingPaused = paused
+        if paused {
+            cancelScheduler()
+            if let machine = activeMachine {
+                var restoreError: Error?
+                do {
+                    try machine.endAndRestore()
+                } catch {
+                    machine.handleDisconnect()
+                    restoreError = error
+                }
+                resetActiveSessionState()
+                if let restoreError {
+                    updateStateAfterSessionFailure(error: restoreError)
+                } else {
+                    phase = .idle
+                    lastErrorMessage = nil
+                }
+            }
+            emitStatus(at: nowProvider())
+        } else {
+            await reconcile()
+        }
+    }
+
+    /// Serializes a persistent onboard write transaction (`0x15` / `0x23` / `0x3B`):
+    /// stops and restores any active lighting session first, verifies device online & no pending recovery,
+    /// holds `deviceLock` for the caller's operation, verifies the device stayed online,
+    /// and optionally resumes lighting reconciliation afterward.
+    public func performOnboardWriteTransaction<T: Sendable>(
         transport: YogoTransport,
+        pauseResumeAfter: Bool = false,
         operation: @escaping @Sendable () throws -> T
     ) async throws -> T {
         guard !suspendedForSleep, !hasPendingRecovery, phase != .recoveryPending else {
             throw YogoHIDError.recoveryPending
+        }
+        guard availableTransports.contains(transport) else {
+            throw YogoHIDError.unavailable(transport)
         }
         if let machine = activeMachine {
             cancelScheduler()
@@ -668,21 +712,42 @@ public actor LightingEngine {
             phase = .idle
             emitStatus(at: nowProvider())
         }
-        guard !hasPendingRecovery else {
+        guard !hasPendingRecovery, phase != .recoveryPending else {
             throw YogoHIDError.recoveryPending
+        }
+        guard availableTransports.contains(transport) else {
+            throw YogoHIDError.unavailable(transport)
         }
 
         let token = try deviceLock.acquire()
         let result: Result<T, Error>
         do {
-            result = .success(try operation())
+            let value = try operation()
+            guard availableTransports.contains(transport) else {
+                throw OnboardSettingsError.deviceDisconnectedDuringWrite
+            }
+            result = .success(value)
         } catch {
             result = .failure(error)
         }
         token.release()
 
-        await reconcile()
+        if !pauseResumeAfter && !isStreamingPaused {
+            await reconcile()
+        } else {
+            emitStatus(at: nowProvider())
+        }
         return try result.get()
+    }
+
+    /// Serializes a persistent onboard keymap transaction (`0x1A / 0x1B`):
+    /// stops and restores any active lighting session first, aborts if recovery is pending,
+    /// holds `deviceLock` for the caller's operation, then reconciles lighting layers afterward.
+    public func performOnboardKeymapTransaction<T: Sendable>(
+        transport: YogoTransport,
+        operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await performOnboardWriteTransaction(transport: transport, pauseResumeAfter: false, operation: operation)
     }
 
     public func handleLifecycleEvent(_ event: SystemLifecycleEvent) async {
@@ -1149,7 +1214,7 @@ public actor LightingEngine {
             return
         }
 
-        if suspendedForSleep || isTerminating {
+        if suspendedForSleep || isTerminating || isStreamingPaused {
             cancelScheduler()
             if suspendedForSleep {
                 phase = .suspendedForSleep
@@ -1449,7 +1514,10 @@ public actor LightingEngine {
         guard let configured = streamRefreshInterval, configured.isFinite, configured > 0 else {
             return nil
         }
-        let minInterval = 1.0 / selectedTransport.maxAnimationFPS(includesBacklight: frame.keys != nil)
+        let minInterval = 1.0 / selectedTransport.maxAnimationFPS(
+            includesBacklight: frame.keys != nil,
+            wirelessTier: wirelessSmoothnessTier
+        )
         return max(configured, minInterval)
     }
 
@@ -1463,7 +1531,10 @@ public actor LightingEngine {
             let isAdvancing = anim.loops || elapsed < anim.duration
             guard isAdvancing else { continue }
             let safeFPS = fps.isFinite ? fps : 3.0
-            let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: composite.frame?.keys != nil)
+            let maxFPS = selectedTransport.maxAnimationFPS(
+                includesBacklight: composite.frame?.keys != nil,
+                wirelessTier: wirelessSmoothnessTier
+            )
             let clampedFPS = min(maxFPS, max(1.0, safeFPS))
             minimumDelay = min(minimumDelay, 1.0 / clampedFPS)
         }
