@@ -34,6 +34,8 @@ private final class Stage2MockSession: HIDTransportSession, @unchecked Sendable 
         var backlightWrites: [(offset: Int, length: Int)] = []
         var dotWrites: [(offset: Int, length: Int)] = []
         var corruptNextCommandReadBack: UInt8?
+        var transientReadFailuresRemaining: Int = 0
+        var failReadCommand: UInt8?
         var commands: [UInt8] = []
     }
 
@@ -43,7 +45,9 @@ private final class Stage2MockSession: HIDTransportSession, @unchecked Sendable 
     init(
         transport: YogoTransport,
         config64: [UInt8]? = nil,
-        corruptNextCommandReadBack: UInt8? = nil
+        corruptNextCommandReadBack: UInt8? = nil,
+        failReadCommand: UInt8? = nil,
+        transientReadFailuresRemaining: Int = 0
     ) {
         self.transport = transport
         var cfg = config64 ?? [UInt8]((0..<64).map { UInt8($0) })
@@ -60,7 +64,9 @@ private final class Stage2MockSession: HIDTransportSession, @unchecked Sendable 
             config64: cfg,
             customBacklight384: bl,
             dotMatrix108: dot,
-            corruptNextCommandReadBack: corruptNextCommandReadBack
+            corruptNextCommandReadBack: corruptNextCommandReadBack,
+            transientReadFailuresRemaining: transientReadFailuresRemaining,
+            failReadCommand: failReadCommand
         ))
     }
 
@@ -127,8 +133,12 @@ private final class Stage2MockSession: HIDTransportSession, @unchecked Sendable 
     }
 
     func read(command: UInt8, count: Int) throws -> [UInt8] {
-        state.withLock { s in
+        try state.withLock { s in
             s.commands.append(command)
+            if command == s.failReadCommand && s.transientReadFailuresRemaining > 0 && (command != 0x3A || !s.dotWrites.isEmpty) && (command != 0x22 || !s.backlightWrites.isEmpty) {
+                s.transientReadFailuresRemaining -= 1
+                throw YogoHIDError.timeout(command)
+            }
             switch command {
             case 0x12:
                 return makeValidInfo39()
@@ -269,10 +279,28 @@ struct OnboardSettingsTransactionTests {
             try OnboardDotMatrixTransaction.apply(
                 session: wirelessBad,
                 pixels: pixels,
-                backupDirectory: dir
+                backupDirectory: dir,
+                maxVerifyPolls: 1,
+                sleepAction: { _ in }
             )
         }
         #expect(wirelessBad.dotMatrix108 == origDot)
+
+        // Transient 0x3A timeouts during Flash commit settle cleanly on subsequent verify poll without rollback.
+        let wirelessSettle = Stage2MockSession(
+            transport: .wireless,
+            failReadCommand: 0x3A,
+            transientReadFailuresRemaining: 2
+        )
+        let settled = try OnboardDotMatrixTransaction.apply(
+            session: wirelessSettle,
+            pixels: pixels,
+            backupDirectory: dir,
+            maxVerifyPolls: 6,
+            pollInterval: 0,
+            sleepAction: { _ in }
+        )
+        #expect(wirelessSettle.dotMatrix108 == settled.applied108)
     }
 
     @Test("LightingEngine stops active stream before onboard write, supports pause, and applies wireless tier FPS")

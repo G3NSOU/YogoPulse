@@ -168,7 +168,7 @@ struct OnboardLightingStudioView: View {
             if activeBacklightInfo.isCustom {
                 return "实景预览自定义背光 · 切回右下角「画板」可逐键涂色"
             }
-            return "原厂板载实时模拟：背光「\(activeBacklightInfo.name)」· 点阵「\(activeDotInfo.name)」"
+            return "原厂背光「\(activeBacklightInfo.name)」由键盘硬件渲染（仅 253 自定义支持画板编辑）；点阵实时预览「\(activeDotInfo.name)」"
         }()
 
         return TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
@@ -293,9 +293,13 @@ struct OnboardLightingStudioView: View {
                             }
                         }
                     )) {
-                        ForEach(OnboardBacklightModeInfo.selectableModes) { item in
-                            Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
-                                .tag(item.id)
+                        ForEach(OnboardBacklightModeInfo.selectableCategories, id: \.self) { category in
+                            Section(category) {
+                                ForEach(OnboardBacklightModeInfo.selectableModes.filter { $0.category == category }) { item in
+                                    Text(item.isCustom ? item.name : "\(item.id) · \(item.name)")
+                                        .tag(item.id)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()

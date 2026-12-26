@@ -134,11 +134,19 @@ struct OnboardStage2Tests {
         #expect(OnboardDotMatrixModeInfo.all.allSatisfy { !$0.supportsColorful })
         #expect(OnboardBacklightModeInfo.all.allSatisfy { !$0.supportsDirection })
 
-        // Inherently full-color backlight modes hide colorful/color controls; single-color keeps picker only.
-        #expect(OnboardBacklightModeInfo.info(for: 2).supportsColorful == false)
-        #expect(OnboardBacklightModeInfo.info(for: 4).supportsColorful == false)
-        #expect(OnboardBacklightModeInfo.info(for: 12).supportsColorful == false)
-        #expect(OnboardBacklightModeInfo.info(for: 20).supportsColorful == false)
+        // Backlight categories and color support:
+        // Only 2 (彩色呼吸) and 12 (霓虹) are fixed full-color; 4 (彩虹) & 20 (动态彩虹) support color & full-color toggle.
+        #expect(OnboardBacklightModeInfo.selectableCategories == ["自动循环灯效", "按键交互灯效", "自定义"])
+        let interactiveIDs = OnboardBacklightModeInfo.all.filter { $0.category == "按键交互灯效" }.map(\.id)
+        #expect(interactiveIDs == [5, 6, 14, 15, 16, 18, 20])
+        let fixedFullColorIDs = OnboardBacklightModeInfo.all
+            .filter { (1...20).contains($0.id) && !$0.supportsColorful && !$0.supportsColorPicker }
+            .map(\.id)
+        #expect(fixedFullColorIDs == [2, 12])
+        #expect(OnboardBacklightModeInfo.info(for: 4).supportsColorful == true)
+        #expect(OnboardBacklightModeInfo.info(for: 4).supportsColorPicker == true)
+        #expect(OnboardBacklightModeInfo.info(for: 20).supportsColorful == true)
+        #expect(OnboardBacklightModeInfo.info(for: 20).supportsColorPicker == true)
         #expect(OnboardBacklightModeInfo.info(for: 3).supportsColorful == false)
         #expect(OnboardBacklightModeInfo.info(for: 3).supportsColorPicker == true)
 
@@ -157,10 +165,26 @@ struct OnboardStage2Tests {
             ))
             let keys = OnboardEffectPreviewRenderer.renderBacklightKeys(settings: s, customKeys: customKeys, phase: 0.7)
             #expect(keys.count == YogoKeyLayout.keyCount)
-            if mode.id == 0 {
+            if mode.id != 253 {
+                // Factory presets 1...20 (and 0 / 254) are not faked on the canvas.
                 #expect(keys.allSatisfy { $0 == RGBColor(red: 0, green: 0, blue: 0) })
+            } else {
+                #expect(keys[0] == RGBColor(red: 100, green: 150, blue: 200))
             }
         }
+
+        // Dot matrix mode 2 (扫描) advances smoothly every 100ms at level 4 (50%).
+        let scanSettings = try baseSettings.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: true,
+            dotMatrixMode: 2,
+            dotMatrixBrightness: 90,
+            dotMatrixSpeedUI: 4,
+            dotMatrixColor: RGBColor(red: 255, green: 160, blue: 220)
+        ))
+        let s0 = OnboardEffectPreviewRenderer.renderDotMatrixPixels(settings: scanSettings, customPixels: [], phase: 0.0)
+        let s1 = OnboardEffectPreviewRenderer.renderDotMatrixPixels(settings: scanSettings, customPixels: [], phase: 0.1)
+        let s2 = OnboardEffectPreviewRenderer.renderDotMatrixPixels(settings: scanSettings, customPixels: [], phase: 0.2)
+        #expect(s0 != s1 && s1 != s2)
 
         for mode in OnboardDotMatrixModeInfo.all {
             let s = try baseSettings.applying(OnboardSettingsPatch(

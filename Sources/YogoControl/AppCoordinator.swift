@@ -1186,11 +1186,28 @@ public final class AppCoordinator {
         onboardCustomBacklightKeys[index] = color
     }
 
+    private func flushPendingOnboardDebounceBeforeDirectIO() async {
+        onboardDebounceTask?.cancel()
+        onboardDebounceTask = nil
+        if onboardDebouncer.pending != nil {
+            await flushPendingOnboardPatch()
+        }
+    }
+
     public func readOnboardCustomBacklight() async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
         isWritingOnboard = true
         defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
         do {
             let bytes = try await lightingEngine.performOnboardWriteTransaction(
                 transport: target,
@@ -1211,6 +1228,8 @@ public final class AppCoordinator {
 
     public func writeOnboardCustomBacklight() async {
         let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
         guard availableTransports.contains(target), !isWritingOnboard else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
         let keysSnapshot = onboardCustomBacklightKeys
@@ -1250,9 +1269,18 @@ public final class AppCoordinator {
     public func restoreOnboardCustomBacklightBackup() async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
         isWritingOnboard = true
         defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
         do {
             let loaded = try OnboardSettingsCodec.loadLatestBackup(
                 latestFileName: OnboardSettingsCodec.customBacklightLatestFileName,
@@ -1302,8 +1330,17 @@ public final class AppCoordinator {
     public func readOnboardDotMatrixIntoSlot(index: Int, markAutoImported: Bool = false) async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
         isWritingOnboard = true
         defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
         do {
             let bytes = try await lightingEngine.performOnboardWriteTransaction(
                 transport: target,
@@ -1330,6 +1367,8 @@ public final class AppCoordinator {
 
     public func writeOnboardDotSlotToHardware(index: Int) async {
         let target = selectedTransport
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
         guard availableTransports.contains(target), !isWritingOnboard else { return }
         guard let slot = onboardDotSlots.first(where: { $0.index == index }) else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
@@ -1368,9 +1407,18 @@ public final class AppCoordinator {
     public func restoreOnboardDotMatrixBackup() async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
+        await flushPendingOnboardDebounceBeforeDirectIO()
+        guard availableTransports.contains(target), !isWritingOnboard else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
         isWritingOnboard = true
         defer { isWritingOnboard = false }
+        let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
+        if wasAIMonitoring { await aiMonitorService?.stop() }
+        defer {
+            if wasAIMonitoring && !isPausedForOnboardPreview && !isPreparedForTermination {
+                Task { await self.aiMonitorService?.start() }
+            }
+        }
         do {
             let loaded = try OnboardSettingsCodec.loadLatestBackup(
                 latestFileName: OnboardSettingsCodec.dotMatrixLatestFileName,

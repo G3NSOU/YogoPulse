@@ -552,8 +552,37 @@ public enum YogoDeviceReader {
         )
     }
 
+    private static func isTransientIOError(_ error: Error) -> Bool {
+        if case YogoHIDError.timeout = error { return true }
+        if case YogoHIDError.sendFailed = error { return true }
+        return false
+    }
+
+    private static func retryOnTransientIO<T>(
+        attempts: Int = 2,
+        delay: TimeInterval = 0.12,
+        _ operation: () throws -> T
+    ) throws -> T {
+        var lastError: Error?
+        for attempt in 0..<max(1, attempts) {
+            do {
+                return try operation()
+            } catch {
+                lastError = error
+                if attempt + 1 < attempts && isTransientIOError(error) {
+                    Thread.sleep(forTimeInterval: delay)
+                    continue
+                }
+                throw error
+            }
+        }
+        throw lastError!
+    }
+
     public static func readOnboardCustomBacklight(transport: YogoTransport) throws -> [UInt8] {
-        try OnboardCustomBacklightTransaction.read(session: HIDSession(transport: transport))
+        try retryOnTransientIO {
+            try OnboardCustomBacklightTransaction.read(session: HIDSession(transport: transport))
+        }
     }
 
     public static func writeOnboardCustomBacklight(
@@ -562,26 +591,50 @@ public enum YogoDeviceReader {
         backupDirectory: URL,
         reason: String = "yogopulse-custom-backlight"
     ) throws -> (backupURL: URL, latestBackupURL: URL, applied384: [UInt8]) {
-        try OnboardCustomBacklightTransaction.apply(
-            session: HIDSession(transport: transport),
-            keys: keys,
-            backupDirectory: backupDirectory,
-            reason: reason
-        )
+        var didBeginWrite = false
+        do {
+            return try OnboardCustomBacklightTransaction.apply(
+                session: HIDSession(transport: transport),
+                keys: keys,
+                backupDirectory: backupDirectory,
+                reason: reason,
+                onBeforeWrite: { didBeginWrite = true }
+            )
+        } catch where !didBeginWrite && isTransientIOError(error) {
+            Thread.sleep(forTimeInterval: 0.12)
+            return try OnboardCustomBacklightTransaction.apply(
+                session: HIDSession(transport: transport),
+                keys: keys,
+                backupDirectory: backupDirectory,
+                reason: reason
+            )
+        }
     }
 
     public static func restoreOnboardCustomBacklight(
         transport: YogoTransport,
         original384: [UInt8]
     ) throws {
-        try OnboardCustomBacklightTransaction.restore(
-            session: HIDSession(transport: transport),
-            original384: original384
-        )
+        var didBeginWrite = false
+        do {
+            try OnboardCustomBacklightTransaction.restore(
+                session: HIDSession(transport: transport),
+                original384: original384,
+                onBeforeWrite: { didBeginWrite = true }
+            )
+        } catch where !didBeginWrite && isTransientIOError(error) {
+            Thread.sleep(forTimeInterval: 0.12)
+            try OnboardCustomBacklightTransaction.restore(
+                session: HIDSession(transport: transport),
+                original384: original384
+            )
+        }
     }
 
     public static func readOnboardDotMatrix(transport: YogoTransport) throws -> [UInt8] {
-        try OnboardDotMatrixTransaction.read(session: HIDSession(transport: transport))
+        try retryOnTransientIO {
+            try OnboardDotMatrixTransaction.read(session: HIDSession(transport: transport))
+        }
     }
 
     public static func writeOnboardDotMatrix(
@@ -590,22 +643,44 @@ public enum YogoDeviceReader {
         backupDirectory: URL,
         reason: String = "yogopulse-custom-dot-matrix"
     ) throws -> (backupURL: URL, latestBackupURL: URL, applied108: [UInt8]) {
-        try OnboardDotMatrixTransaction.apply(
-            session: HIDSession(transport: transport),
-            pixels: pixels,
-            backupDirectory: backupDirectory,
-            reason: reason
-        )
+        var didBeginWrite = false
+        do {
+            return try OnboardDotMatrixTransaction.apply(
+                session: HIDSession(transport: transport),
+                pixels: pixels,
+                backupDirectory: backupDirectory,
+                reason: reason,
+                onBeforeWrite: { didBeginWrite = true }
+            )
+        } catch where !didBeginWrite && isTransientIOError(error) {
+            Thread.sleep(forTimeInterval: 0.12)
+            return try OnboardDotMatrixTransaction.apply(
+                session: HIDSession(transport: transport),
+                pixels: pixels,
+                backupDirectory: backupDirectory,
+                reason: reason
+            )
+        }
     }
 
     public static func restoreOnboardDotMatrix(
         transport: YogoTransport,
         original108: [UInt8]
     ) throws {
-        try OnboardDotMatrixTransaction.restore(
-            session: HIDSession(transport: transport),
-            original108: original108
-        )
+        var didBeginWrite = false
+        do {
+            try OnboardDotMatrixTransaction.restore(
+                session: HIDSession(transport: transport),
+                original108: original108,
+                onBeforeWrite: { didBeginWrite = true }
+            )
+        } catch where !didBeginWrite && isTransientIOError(error) {
+            Thread.sleep(forTimeInterval: 0.12)
+            try OnboardDotMatrixTransaction.restore(
+                session: HIDSession(transport: transport),
+                original108: original108
+            )
+        }
     }
 
     private static func readSnapshot(transport: YogoTransport) throws -> YogoDeviceSnapshot {
@@ -894,6 +969,10 @@ public enum OnboardCustomBacklightTransaction {
         keys: [RGBColor],
         backupDirectory: URL,
         reason: String = "yogopulse-custom-backlight",
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        onBeforeWrite: (() -> Void)? = nil,
         now: Date = Date()
     ) throws -> (backupURL: URL, latestBackupURL: URL, applied384: [UInt8]) {
         try session.open()
@@ -927,17 +1006,32 @@ public enum OnboardCustomBacklightTransaction {
         )
 
         let updated = try OnboardCustomBacklightCodec.encodeKeys(keys, preserving: original)
+        onBeforeWrite?()
         try writeFragments(command: 0x23, payload: updated, on: session)
-        let readBack = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
-        if readBack != updated {
-            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: readBack)
+        let verified = try verifyWithFlashSettle(
+            session: session,
+            command: 0x22,
+            expected: updated,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified.matched {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: verified.lastReadBack)
             try? writeFragments(command: 0x23, payload: original, on: session)
             throw OnboardSettingsError.readBackMismatch(command: 0x23, offset: offset)
         }
         return (saved.timestampedURL, saved.latestURL, updated)
     }
 
-    public static func restore(session: HIDTransportSession, original384: [UInt8]) throws {
+    public static func restore(
+        session: HIDTransportSession,
+        original384: [UInt8],
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        onBeforeWrite: (() -> Void)? = nil
+    ) throws {
         guard original384.count == OnboardCustomBacklightCodec.blockByteCount else {
             throw OnboardSettingsError.invalidLength(expected: OnboardCustomBacklightCodec.blockByteCount, actual: original384.count)
         }
@@ -950,13 +1044,57 @@ public enum OnboardCustomBacklightTransaction {
             throw YogoHIDError.mismatchedDevice
         }
         let before = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
+        onBeforeWrite?()
         try writeFragments(command: 0x23, payload: original384, on: session)
-        let readBack = try session.read(command: 0x22, count: OnboardCustomBacklightCodec.blockByteCount)
-        if readBack != original384 {
-            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original384, actual: readBack)
+        let verified = try verifyWithFlashSettle(
+            session: session,
+            command: 0x22,
+            expected: original384,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified.matched {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original384, actual: verified.lastReadBack)
             try? writeFragments(command: 0x23, payload: before, on: session)
             throw OnboardSettingsError.readBackMismatch(command: 0x23, offset: offset)
         }
+    }
+
+    private static func verifyWithFlashSettle(
+        session: HIDTransportSession,
+        command: UInt8,
+        expected: [UInt8],
+        maxVerifyPolls: Int,
+        pollInterval: TimeInterval,
+        sleepAction: (TimeInterval) -> Void
+    ) throws -> (matched: Bool, lastReadBack: [UInt8]) {
+        var lastReadBack = [UInt8]()
+        let polls = max(1, maxVerifyPolls)
+        for attempt in 0..<polls {
+            if pollInterval > 0 {
+                sleepAction(pollInterval)
+            }
+            do {
+                lastReadBack = try session.read(command: command, count: expected.count)
+                if lastReadBack == expected {
+                    return (true, lastReadBack)
+                }
+            } catch {
+                if attempt + 1 < polls,
+                   (isTransient(error)) {
+                    continue
+                }
+                throw error
+            }
+        }
+        return (false, lastReadBack)
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if case YogoHIDError.timeout = error { return true }
+        if case YogoHIDError.sendFailed = error { return true }
+        return false
     }
 
     private static func writeFragments(command: UInt8, payload: [UInt8], on session: HIDTransportSession) throws {
@@ -989,6 +1127,10 @@ public enum OnboardDotMatrixTransaction {
         pixels: [RGBColor],
         backupDirectory: URL,
         reason: String = "yogopulse-custom-dot-matrix",
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        onBeforeWrite: (() -> Void)? = nil,
         now: Date = Date()
     ) throws -> (backupURL: URL, latestBackupURL: URL, applied108: [UInt8]) {
         try session.open()
@@ -1022,17 +1164,32 @@ public enum OnboardDotMatrixTransaction {
         )
 
         let updated = try OnboardStaticDotSlot.encode108Bytes(from: pixels)
+        onBeforeWrite?()
         try writeFragments(command: 0x3B, payload: updated, on: session)
-        let readBack = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
-        if readBack != updated {
-            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: readBack)
+        let verified = try verifyWithFlashSettle(
+            session: session,
+            command: 0x3A,
+            expected: updated,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified.matched {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: updated, actual: verified.lastReadBack)
             try? writeFragments(command: 0x3B, payload: original, on: session)
             throw OnboardSettingsError.readBackMismatch(command: 0x3B, offset: offset)
         }
         return (saved.timestampedURL, saved.latestURL, updated)
     }
 
-    public static func restore(session: HIDTransportSession, original108: [UInt8]) throws {
+    public static func restore(
+        session: HIDTransportSession,
+        original108: [UInt8],
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        onBeforeWrite: (() -> Void)? = nil
+    ) throws {
         guard original108.count == OnboardStaticDotSlot.byteCount else {
             throw OnboardSettingsError.invalidLength(expected: OnboardStaticDotSlot.byteCount, actual: original108.count)
         }
@@ -1045,13 +1202,56 @@ public enum OnboardDotMatrixTransaction {
             throw YogoHIDError.mismatchedDevice
         }
         let before = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
+        onBeforeWrite?()
         try writeFragments(command: 0x3B, payload: original108, on: session)
-        let readBack = try session.read(command: 0x3A, count: OnboardStaticDotSlot.byteCount)
-        if readBack != original108 {
-            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original108, actual: readBack)
+        let verified = try verifyWithFlashSettle(
+            session: session,
+            command: 0x3A,
+            expected: original108,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified.matched {
+            let offset = OnboardSettingsCodec.firstMismatchOffset(expected: original108, actual: verified.lastReadBack)
             try? writeFragments(command: 0x3B, payload: before, on: session)
             throw OnboardSettingsError.readBackMismatch(command: 0x3B, offset: offset)
         }
+    }
+
+    private static func verifyWithFlashSettle(
+        session: HIDTransportSession,
+        command: UInt8,
+        expected: [UInt8],
+        maxVerifyPolls: Int,
+        pollInterval: TimeInterval,
+        sleepAction: (TimeInterval) -> Void
+    ) throws -> (matched: Bool, lastReadBack: [UInt8]) {
+        var lastReadBack = [UInt8]()
+        let polls = max(1, maxVerifyPolls)
+        for attempt in 0..<polls {
+            if pollInterval > 0 {
+                sleepAction(pollInterval)
+            }
+            do {
+                lastReadBack = try session.read(command: command, count: expected.count)
+                if lastReadBack == expected {
+                    return (true, lastReadBack)
+                }
+            } catch {
+                if attempt + 1 < polls, isTransient(error) {
+                    continue
+                }
+                throw error
+            }
+        }
+        return (false, lastReadBack)
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if case YogoHIDError.timeout = error { return true }
+        if case YogoHIDError.sendFailed = error { return true }
+        return false
     }
 
     private static func writeFragments(command: UInt8, payload: [UInt8], on session: HIDTransportSession) throws {
