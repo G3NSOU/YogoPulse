@@ -28,10 +28,10 @@ public enum WirelessSmoothnessTier: String, CaseIterable, Codable, Hashable, Sen
 
     public var summary: String {
         switch self {
-        case .adaptive: "推荐默认：轻载自动升至 20 FPS，打字或高负载自动降至 6 FPS 保同步防卡键"
-        case .conservative: "默认安全值：纯点阵最高 6 FPS，含背光最高 3 FPS"
-        case .balanced: "差分优化后均衡档：纯点阵最高 12 FPS，含背光最高 6 FPS"
-        case .smooth: "固定高速档：纯点阵最高 20 FPS，含背光最高 10 FPS（打字时仍自动保护限幅）"
+        case .adaptive: "推荐默认：纯点阵 6–20 FPS（含背光 3–6 FPS）自动调节，打字或系统繁忙时自动放慢保护输入"
+        case .conservative: "低帧率稳态：纯点阵最高 6 FPS，含背光最高 3 FPS，无线通道余量最大"
+        case .balanced: "中等帧率上限：纯点阵最高 12 FPS，含背光最高 6 FPS，打字时自动让位保护"
+        case .smooth: "固定高速上限：纯点阵最高 20 FPS，含背光最高 10 FPS（重负载下可能掉帧或影响输入，建议优先使用自适应）"
         }
     }
 

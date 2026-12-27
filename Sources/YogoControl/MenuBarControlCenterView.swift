@@ -26,23 +26,6 @@ struct MenuBarControlCenterView: View {
             controlTileGrid
             brightnessModule
 
-            if showsWirelessBacklightWarning {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                    Text(wirelessBacklightWarningText)
-                        .font(.caption2.weight(.medium))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.orange.opacity(0.14))
-                )
-            }
-
             dynamicContextStrip
 
             if coordinator.engineStatus.hasPendingRecovery && coordinator.engineStatus.phase == .recoveryPending {
@@ -590,18 +573,6 @@ struct MenuBarControlCenterView: View {
 
     private var isSelectedTransportOnline: Bool {
         coordinator.availableTransports.contains(coordinator.selectedTransport)
-    }
-
-    private var showsWirelessBacklightWarning: Bool {
-        coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
-    }
-
-    private var wirelessBacklightWarningText: String {
-        let tier = coordinator.wirelessSmoothnessTier
-        if tier == .adaptive {
-            return "2.4G 含背光自适应 3–6 FPS，打字或高负载自动让位"
-        }
-        return "2.4G 背光限幅 \(Int(tier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧"
     }
 
     private var policySymbol: String {

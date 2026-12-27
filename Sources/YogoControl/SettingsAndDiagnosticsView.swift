@@ -485,7 +485,7 @@ struct SettingsAndDiagnosticsView: View {
                                 filled: false
                             )
                         } else {
-                            StatusChip(text: "差分发包 + 单包保活已开启", color: .green, filled: false)
+                            StatusChip(text: "轻载流畅 · 打字优先", color: .green, filled: false)
                         }
                     }
                     CapsuleSegmentedControl(
@@ -499,10 +499,40 @@ struct SettingsAndDiagnosticsView: View {
                         style: .regular,
                         expandsToFill: true
                     )
-                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 yogopulse-cli wireless-bench 确认打字零干扰后再切换固定高速档。）")
+                    Text(coordinator.wirelessSmoothnessTier.summary)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        wirelessExplainRow(
+                            icon: "gauge.with.dots.needle.33percent",
+                            tint: .blue,
+                            title: "自适应范围：",
+                            detail: "纯点阵在 6–20 FPS 间平滑变化（含背光联动为 3–6 FPS；有线 USB 最高支持 30 FPS）。"
+                        )
+                        wirelessExplainRow(
+                            icon: "keyboard",
+                            tint: .green,
+                            title: "打字避让：",
+                            detail: "2.4G 接收器同时负责传输按键与灯光。你一开始打字，动画就会立刻放慢，把无线通道优先让给按键输入；停打片刻后自动恢复流畅。"
+                        )
+                        wirelessExplainRow(
+                            icon: "shield.lefthalf.filled",
+                            tint: .mint,
+                            title: "为什么要用低帧率：",
+                            detail: "电脑跑重任务或连续打字时降回低帧率，可避免无线拥堵引发的卡键、吞键、画面卡顿或点阵屏失去同步。"
+                        )
+                        wirelessExplainRow(
+                            icon: "exclamationmark.triangle",
+                            tint: .orange,
+                            title: "固定高帧率可能出现的问题：",
+                            detail: "若强行固定高帧率，在后台重负载或快速打字时灯光画面会抢占按键通道，容易出现输入延迟、偶发卡键或动画掉帧。"
+                        )
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .liquidGlassTile(isActive: false, cornerRadius: 10)
                 }
 
                 Divider().opacity(0.35)
@@ -526,6 +556,20 @@ struct SettingsAndDiagnosticsView: View {
                     .controlSize(.small)
                 }
             }
+        }
+    }
+
+    private func wirelessExplainRow(icon: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 14)
+                .padding(.top, 1.5)
+            (Text(title).fontWeight(.semibold).foregroundStyle(.primary)
+                + Text(detail).foregroundStyle(.secondary))
+                .font(.caption2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

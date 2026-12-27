@@ -12,7 +12,7 @@ struct OnboardingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var currentPage: Int = 0
 
-    private let totalPages = 7
+    private let totalPages = 8
 
     private var bundledAppIcon: NSImage? {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
@@ -41,8 +41,9 @@ struct OnboardingView: View {
                     case 1: hardwarePage
                     case 2: aiSignalsPage
                     case 3: studioAndWidgetsPage
-                    case 4: permissionsPage
-                    case 5: sideKeyKnobPage
+                    case 4: wirelessAdaptivePage
+                    case 5: permissionsPage
+                    case 6: sideKeyKnobPage
                     default: finishPage
                     }
                 }
@@ -402,7 +403,7 @@ struct OnboardingView: View {
                 miniInfoCard(
                     number: "4",
                     title: "有线 ↔ 2.4G 自动守护",
-                    detail: "有线 USB 最高 30 FPS 流畅动画，2.4G 接收器自动切换与限流，拔插/休眠后自动安全恢复原厂。",
+                    detail: "有线 USB 最高 30 FPS；2.4G 自动在 6–20 FPS 间调节并支持打字避让，拔插/休眠后自动安全恢复原厂。",
                     icon: "cable.connector.horizontal",
                     tint: .green
                 )
@@ -513,7 +514,7 @@ struct OnboardingView: View {
 
                     HStack(spacing: 6) {
                         StatusChip(text: "有线 30 FPS", systemImage: "bolt.fill", color: .green, filled: true)
-                        StatusChip(text: "2.4G 纯点阵 6 FPS", systemImage: "wave.3.right", color: .blue, filled: true)
+                        StatusChip(text: "2.4G 自适应 6–20 FPS", systemImage: "wave.3.right", color: .blue, filled: true)
                     }
                 }
                 .padding(16)
@@ -575,7 +576,76 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Page 5: Permissions
+    // MARK: - Page 5: 2.4G Adaptive FPS & Typing Yield
+
+    private var wirelessAdaptivePage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            pageHeading(
+                title: "2.4G 无线自适应与打字避让",
+                subtitle: "有线稳跑 30 FPS，2.4G 无线则按电脑忙闲自动调节，始终优先保证打字跟手。"
+            )
+
+            HStack(spacing: 10) {
+                StatusChip(text: "有线 USB · 30 FPS", systemImage: "cable.connector", color: .green, filled: true)
+                StatusChip(text: "2.4G 纯点阵 · 6–20 FPS", systemImage: "square.grid.3x3.fill", color: .blue, filled: true)
+                StatusChip(text: "2.4G 含背光 · 3–6 FPS", systemImage: "wave.3.right", color: .purple, filled: true)
+                Spacer(minLength: 0)
+            }
+
+            VStack(spacing: 12) {
+                wirelessGuideCard(
+                    icon: "keyboard.fill",
+                    tint: .green,
+                    title: "打字避让（输入永远优先）",
+                    detail: "2.4G 接收器同时传输按键信号和灯光动画。你一开始打字，YogoPulse 会自动放慢动画把通道让给键盘，停打后立刻恢复流畅。"
+                )
+
+                wirelessGuideCard(
+                    icon: "shield.checkered",
+                    tint: .blue,
+                    title: "为什么忙时要自动降到低帧率",
+                    detail: "当电脑正在编译、导出或运行大型任务时，主动降回 6 FPS 可避免无线拥堵造成的卡键、吞键、动画掉帧与点阵屏失同步。"
+                )
+
+                wirelessGuideCard(
+                    icon: "exclamationmark.triangle.fill",
+                    tint: .orange,
+                    title: "固定高帧率可能遇到什么问题",
+                    detail: "在「设置与诊断」可随时切换档位；但强行固定高帧率在重负载或快打字时容易抢占通道、引发输入延迟或卡键，日常推荐保持「自适应」。"
+                )
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func wirelessGuideCard(icon: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(0.15))
+                    .frame(width: 46, height: 46)
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassCard(cornerRadius: 14)
+    }
+
+    // MARK: - Page 6: Permissions
 
     private var permissionsPage: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -638,7 +708,7 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Page 6: Side Keys & Rotary Knob Mapping Guide
+    // MARK: - Page 7: Side Keys & Rotary Knob Mapping Guide
 
     private var sideKeyKnobPage: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -653,7 +723,7 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Page 7: Finish & Attribution
+    // MARK: - Page 8: Finish & Attribution
 
     private var finishPage: some View {
         VStack(alignment: .leading, spacing: 16) {
