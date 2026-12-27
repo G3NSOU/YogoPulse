@@ -109,7 +109,7 @@ public enum BacklightCalibrationPreset: String, CaseIterable, Codable, Hashable,
     public var defaultGains: (red: Double, green: Double, blue: Double) {
         switch self {
         case .neutral: (1.00, 1.00, 1.00)
-        case .blueTranslucentSwitch: (1.00, 0.27, 0.27)
+        case .blueTranslucentSwitch: (1.00, 0.40, 0.45)
         case .warmTintedKeycap: (1.00, 0.72, 0.65)
         case .custom: (1.00, 1.00, 1.00)
         }
@@ -131,7 +131,7 @@ public struct BacklightColorCalibration: Codable, Equatable, Sendable {
         preset: .neutral, redGain: 1.00, greenGain: 1.00, blueGain: 1.00
     )
     public static let blueTranslucentSwitch = BacklightColorCalibration(
-        preset: .blueTranslucentSwitch, redGain: 1.00, greenGain: 0.27, blueGain: 0.27
+        preset: .blueTranslucentSwitch, redGain: 1.00, greenGain: 0.40, blueGain: 0.45
     )
     public static let warmTintedKeycap = BacklightColorCalibration(
         preset: .warmTintedKeycap, redGain: 1.00, greenGain: 0.72, blueGain: 0.65
@@ -189,9 +189,67 @@ public struct BacklightColorCalibration: Codable, Equatable, Sendable {
         return (try? LightingFrame(pixels: frame.pixels, keys: calibratedKeys)) ?? frame
     }
 
+    /// Approximate inverse mapping from hardware-calibrated RGB back to logical uncalibrated RGB
+    /// so Lighting Studio can always present clean user-facing colors.
+    public func invert(_ hardwareColor: RGBColor) -> RGBColor {
+        guard !isIdentity else { return hardwareColor }
+        return RGBColor(
+            red: UInt8(min(255.0, max(0.0, (Double(hardwareColor.red) / redGain).rounded()))),
+            green: UInt8(min(255.0, max(0.0, (Double(hardwareColor.green) / greenGain).rounded()))),
+            blue: UInt8(min(255.0, max(0.0, (Double(hardwareColor.blue) / blueGain).rounded())))
+        )
+    }
+
     private static func clamp(_ value: Double) -> Double {
         guard value.isFinite else { return 1.0 }
         return min(maxGain, max(minGain, value))
+    }
+}
+
+/// Standard 7-color per-row + rightmost-column calibration pattern matching ATK YOGO 75 PRO
+/// physical rows (R0 F-row White → R5 Space-row Blue, rightmost column Magenta/Purple).
+public enum BacklightCalibrationTestPattern {
+    public struct Band: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let regionHint: String
+        public let color: RGBColor
+
+        public init(id: String, label: String, regionHint: String, color: RGBColor) {
+            self.id = id
+            self.label = label
+            self.regionHint = regionHint
+            self.color = color
+        }
+    }
+
+    public static let rightmostColumnIndices: Set<Int> = [15, 30, 45, 59, 73, 83]
+
+    public static let bands: [Band] = [
+        Band(id: "white", label: "纯白", regionHint: "F 行", color: RGBColor(red: 255, green: 255, blue: 255)),
+        Band(id: "red", label: "红 R", regionHint: "数字行", color: RGBColor(red: 255, green: 0, blue: 0)),
+        Band(id: "yellow", label: "黄 Y", regionHint: "Q 行", color: RGBColor(red: 255, green: 255, blue: 0)),
+        Band(id: "green", label: "绿 G", regionHint: "A 行", color: RGBColor(red: 0, green: 255, blue: 0)),
+        Band(id: "cyan", label: "青 C", regionHint: "Z 行", color: RGBColor(red: 0, green: 255, blue: 255)),
+        Band(id: "blue", label: "蓝 B", regionHint: "Space 行", color: RGBColor(red: 0, green: 0, blue: 255)),
+        Band(id: "magenta", label: "紫 M", regionHint: "最右列", color: RGBColor(red: 255, green: 0, blue: 255))
+    ]
+
+    public static func sevenColorKeys() -> [RGBColor] {
+        var keys = [RGBColor](repeating: RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
+        let magenta = bands[6].color
+        for pos in YogoKeyLayout.positions {
+            if rightmostColumnIndices.contains(pos.index) {
+                keys[pos.index] = magenta
+            } else if (0..<6).contains(pos.row) {
+                keys[pos.index] = bands[pos.row].color
+            }
+        }
+        return keys
+    }
+
+    public static func sevenColorFrame() throws -> LightingFrame {
+        try LightingFrame(pixels: nil, keys: sevenColorKeys())
     }
 }
 

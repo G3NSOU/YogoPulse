@@ -259,6 +259,16 @@ struct OnboardSettingsTransactionTests {
         )
         #expect(wired.customBacklight384[350] == 0xAA && wired.customBacklight384[383] == 0xBB)
         #expect(FileManager.default.fileExists(atPath: blResult.latestBackupURL.path))
+        let existingLatestData = try Data(contentsOf: blResult.latestBackupURL)
+        let liveKeys = (0..<84).map { _ in RGBColor(red: 10, green: 20, blue: 30) }
+        _ = try OnboardCustomBacklightTransaction.apply(
+            session: wired,
+            keys: liveKeys,
+            backupDirectory: dir,
+            saveBackup: false
+        )
+        #expect(try Data(contentsOf: blResult.latestBackupURL) == existingLatestData)
+        #expect(wired.customBacklight384[0] == 10 && wired.customBacklight384[1] == 20 && wired.customBacklight384[2] == 30)
         try OnboardCustomBacklightTransaction.restore(session: wired, original384: origBL)
         #expect(wired.customBacklight384 == origBL)
 

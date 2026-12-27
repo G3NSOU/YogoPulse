@@ -110,8 +110,12 @@ public final class AppCoordinator {
     }
     public private(set) var lastActiveBacklightMode: UInt8 = 6
     public private(set) var lastActiveDotMatrixMode: UInt8 = 5
-    public private(set) var onboardCustomBacklightKeys: [YogoCore.RGBColor] = Array(repeating: YogoCore.RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
+    public private(set) var onboardCustomBacklightKeys: [YogoCore.RGBColor] = BacklightCalibrationTestPattern.sevenColorKeys()
     public private(set) var onboardCustomBacklightBase384: [UInt8]?
+    public private(set) var onboardBacklightSlots: [OnboardStaticBacklightSlot] = OnboardBacklightSlotStore.defaultSlots()
+    public var selectedBacklightSlotIndex: Int = 1
+    public var liveSyncCustomBacklight: Bool = true
+    public private(set) var isBacklightCalibrationPreviewActive = false
     public private(set) var onboardDotSlots: [OnboardStaticDotSlot] = OnboardDotMatrixSlotStore.defaultSlots()
     public var selectedDotSlotIndex: Int = 1
     public private(set) var isLightingStreamingPaused = false
@@ -161,8 +165,13 @@ public final class AppCoordinator {
 
     private let supportDirectoryURL: URL
     private let onboardDotSlotStore: OnboardDotMatrixSlotStore
+    private let onboardBacklightSlotStore: OnboardBacklightSlotStore
     private var onboardDebouncer = OnboardSettingsDebouncer(delay: OnboardSettingsDebouncer.defaultDelaySeconds)
     private var onboardDebounceTask: Task<Void, Never>?
+    private var customBacklightSyncTask: Task<Void, Never>?
+    private var hasSessionCustomBacklightBackup = false
+    private var hasPendingCustomBacklightResync = false
+    private var backlightCalibrationPreviewTask: Task<Void, Never>?
     private let triggerKeySuppressor = BoundTriggerKeySuppressor()
     private let knobAIConfigLock = OSAllocatedUnfairLock(initialState: KnobAIConfigSnapshot())
     private var recognizedGestureCount = 0
@@ -228,6 +237,7 @@ public final class AppCoordinator {
 
         self.supportDirectoryURL = resolvedSupportDir
         self.onboardDotSlotStore = OnboardDotMatrixSlotStore(supportDirectoryURL: resolvedSupportDir)
+        self.onboardBacklightSlotStore = OnboardBacklightSlotStore(supportDirectoryURL: resolvedSupportDir)
         self.configurationStore = YogoConfigurationStore(
             fileURL: resolvedSupportDir.appendingPathComponent("config.json")
         )
@@ -342,6 +352,8 @@ public final class AppCoordinator {
         observeWorkspaceActivation()
         observeSystemWake()
         onboardDotSlots = onboardDotSlotStore.load()
+        onboardBacklightSlots = onboardBacklightSlotStore.load()
+        onboardCustomBacklightKeys = selectedOnboardBacklightSlot.keys
         refreshOnboardBackupPresence()
 
         selectedTransport = configuration.preferences.preferredTransport
@@ -498,6 +510,9 @@ public final class AppCoordinator {
     public func applyBacklightCalibrationLive(_ calibration: BacklightColorCalibration) async {
         backlightColorCalibration = calibration
         await lightingEngine.setBacklightCalibration(calibration)
+        if isBacklightCalibrationPreviewActive {
+            await upsertSevenColorCalibrationFrame(duration: 15.0)
+        }
     }
 
     public func applyDotMatrixBrightnessLive(_ brightness: Double, syncOnboardPreview: Bool = true) async {
@@ -639,7 +654,52 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
+    public func startBacklightCalibrationSevenColorPreview(duration: TimeInterval = 15.0) async {
+        isBacklightCalibrationPreviewActive = true
+        await upsertSevenColorCalibrationFrame(duration: duration)
+        var note = "已开启全键七色分色测色（F 行白 / 数字红 / Q 黄 / A 绿 / Z 青 / Space 蓝 / 最右列紫），拖动 R/G/B 滑块可实时观察；\(Int(duration))s 自动恢复。"
+        if disturbancePolicy == .pixelsOnly {
+            note += "（当前为「仅点阵」策略，背光不会接管）"
+        }
+        statusMessage = note
+        await diagnosticsLog.log("开启全键七色分色测色", category: .lighting, level: .info)
+        backlightCalibrationPreviewTask?.cancel()
+        backlightCalibrationPreviewTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            self.isBacklightCalibrationPreviewActive = false
+        }
+        await refreshLogs()
+    }
+
+    public func stopBacklightCalibrationPreview() async {
+        backlightCalibrationPreviewTask?.cancel()
+        backlightCalibrationPreviewTask = nil
+        isBacklightCalibrationPreviewActive = false
+        await lightingEngine.removeLayer(id: Self.libraryPreviewLayerID)
+        statusMessage = "已停止全键七色测色并恢复原灯效。"
+        await refreshLogs()
+    }
+
+    private func upsertSevenColorCalibrationFrame(duration: TimeInterval) async {
+        guard let frame = try? BacklightCalibrationTestPattern.sevenColorFrame() else { return }
+        let now = Date()
+        await lightingEngine.upsertLayer(
+            EngineLayerSpec(
+                id: Self.libraryPreviewLayerID,
+                priority: .manualPreview,
+                content: .staticFrame(frame),
+                expiresAt: now.addingTimeInterval(duration),
+                startedAt: now
+            ),
+            forceRefresh: true
+        )
+    }
+
     public func previewBacklightCalibrationSwatch(_ color: YogoCore.RGBColor, label: String) async {
+        backlightCalibrationPreviewTask?.cancel()
+        backlightCalibrationPreviewTask = nil
+        isBacklightCalibrationPreviewActive = false
         do {
             let frame = try LightingFrame(pixels: nil, keys: Array(repeating: color, count: YogoKeyLayout.keyCount))
             let now = Date()
@@ -1064,6 +1124,28 @@ public final class AppCoordinator {
         onboardDotSlots.first { $0.index == selectedDotSlotIndex } ?? onboardDotSlots[0]
     }
 
+    public var selectedOnboardBacklightSlot: OnboardStaticBacklightSlot {
+        onboardBacklightSlots.first { $0.index == selectedBacklightSlotIndex } ?? onboardBacklightSlots[0]
+    }
+
+    /// Clean uncalibrated logical color corresponding to the current hardware onboard backlight color.
+    public var logicalOnboardBacklightColor: YogoCore.RGBColor {
+        backlightColorCalibration.invert(effectiveOnboardSettingsForPreview.backlightColor)
+    }
+
+    public func previewOnboardBacklightLogicalColor(_ color: YogoCore.RGBColor) {
+        let calibrated = backlightColorCalibration.apply(to: color)
+        previewOnboardSettingsPatch(OnboardSettingsPatch(backlightColor: calibrated))
+    }
+
+    public func commitOnboardBacklightLogicalColor(_ color: YogoCore.RGBColor, colorIndex: UInt8? = nil) {
+        let calibrated = backlightColorCalibration.apply(to: color)
+        commitOnboardSettingsPatch(OnboardSettingsPatch(
+            backlightColorIndex: colorIndex,
+            backlightColor: calibrated
+        ))
+    }
+
     public func setWirelessSmoothnessTier(_ tier: WirelessSmoothnessTier) async {
         wirelessSmoothnessTier = tier
         configuration.preferences.wirelessSmoothnessTier = tier
@@ -1288,6 +1370,67 @@ public final class AppCoordinator {
             onboardCustomBacklightKeys = Array(repeating: YogoCore.RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
         }
         onboardCustomBacklightKeys[index] = color
+        persistCurrentBacklightSlot(importedFromHardware: false)
+        if liveSyncCustomBacklight && availableTransports.contains(selectedTransport) && effectiveOnboardSettingsForPreview.backlightMode == 253 {
+            scheduleCustomBacklightLiveSync()
+        }
+    }
+
+    public func fillCustomBacklightKeys(color: YogoCore.RGBColor) {
+        onboardCustomBacklightKeys = Array(repeating: color, count: YogoKeyLayout.keyCount)
+        persistCurrentBacklightSlot(importedFromHardware: false)
+        if liveSyncCustomBacklight && availableTransports.contains(selectedTransport) && effectiveOnboardSettingsForPreview.backlightMode == 253 {
+            scheduleCustomBacklightLiveSync()
+        }
+    }
+
+    public func selectOnboardBacklightSlot(index: Int) {
+        let clamped = min(5, max(1, index))
+        selectedBacklightSlotIndex = clamped
+        onboardCustomBacklightKeys = selectedOnboardBacklightSlot.keys
+        if liveSyncCustomBacklight && availableTransports.contains(selectedTransport) && effectiveOnboardSettingsForPreview.backlightMode == 253 {
+            scheduleCustomBacklightLiveSync()
+        }
+    }
+
+    private func persistCurrentBacklightSlot(importedFromHardware: Bool?) {
+        guard let pos = onboardBacklightSlots.firstIndex(where: { $0.index == selectedBacklightSlotIndex }) else { return }
+        onboardBacklightSlots[pos].keys = onboardCustomBacklightKeys
+        onboardBacklightSlots[pos].updatedAt = Date()
+        if let importedFromHardware {
+            onboardBacklightSlots[pos].importedFromHardware = importedFromHardware
+        }
+        do {
+            try onboardBacklightSlotStore.save(onboardBacklightSlots)
+        } catch {
+            onboardActionMessage = "保存本地背光槽位失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleCustomBacklightLiveSync(debounceMilliseconds: UInt64 = 200) {
+        customBacklightSyncTask?.cancel()
+        customBacklightSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
+            guard !Task.isCancelled else { return }
+            await self.flushCustomBacklightLiveSync()
+        }
+    }
+
+    private func flushCustomBacklightLiveSync() async {
+        guard liveSyncCustomBacklight,
+              availableTransports.contains(selectedTransport),
+              effectiveOnboardSettingsForPreview.backlightMode == 253 else {
+            return
+        }
+        guard !isWritingOnboard else {
+            hasPendingCustomBacklightResync = true
+            return
+        }
+        await writeOnboardCustomBacklight(
+            saveBackup: !hasSessionCustomBacklightBackup,
+            silent: true
+        )
     }
 
     private func flushPendingOnboardDebounceBeforeDirectIO() async {
@@ -1320,8 +1463,14 @@ public final class AppCoordinator {
                 try YogoDeviceReader.readOnboardCustomBacklight(transport: target)
             }
             onboardCustomBacklightBase384 = bytes
-            onboardCustomBacklightKeys = try OnboardCustomBacklightCodec.decodeKeys(from: bytes)
-            onboardActionMessage = "已从键盘读取板载自定义背光（0x22 · 384B）。"
+            let hardwareKeys = try OnboardCustomBacklightCodec.decodeKeys(from: bytes)
+            let logicalKeys = hardwareKeys.map { backlightColorCalibration.invert($0) }
+            onboardCustomBacklightKeys = logicalKeys
+            persistCurrentBacklightSlot(importedFromHardware: true)
+            hasSessionCustomBacklightBackup = false
+            onboardActionMessage = backlightColorCalibration.isIdentity
+                ? "已从键盘读取板载自定义背光（0x22 · 384B）并存入当前槽位 #\(selectedBacklightSlotIndex)。"
+                : "已从键盘读取自定义背光（0x22），已按当前校准还原为逻辑原色显示。"
             statusMessage = onboardActionMessage
         } catch {
             onboardActionMessage = "读取自定义背光失败：\(error.localizedDescription)"
@@ -1330,15 +1479,21 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
-    public func writeOnboardCustomBacklight() async {
+    public func writeOnboardCustomBacklight(saveBackup: Bool = true, silent: Bool = false) async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
         await flushPendingOnboardDebounceBeforeDirectIO()
         guard availableTransports.contains(target), !isWritingOnboard else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
-        let keysSnapshot = onboardCustomBacklightKeys
+        let calibratedKeys = onboardCustomBacklightKeys.map { backlightColorCalibration.apply(to: $0) }
         isWritingOnboard = true
-        defer { isWritingOnboard = false }
+        defer {
+            isWritingOnboard = false
+            if hasPendingCustomBacklightResync {
+                hasPendingCustomBacklightResync = false
+                scheduleCustomBacklightLiveSync(debounceMilliseconds: 60)
+            }
+        }
         let wasAIMonitoring = enableAIMonitoring && !isPausedForOnboardPreview
         if wasAIMonitoring { await aiMonitorService?.stop() }
         defer {
@@ -1353,26 +1508,40 @@ public final class AppCoordinator {
             ) {
                 try YogoDeviceReader.writeOnboardCustomBacklight(
                     transport: target,
-                    keys: keysSnapshot,
-                    backupDirectory: backupDir
+                    keys: calibratedKeys,
+                    backupDirectory: backupDir,
+                    saveBackup: saveBackup
                 )
             }
             onboardCustomBacklightBase384 = result.applied384
+            hasSessionCustomBacklightBackup = true
             refreshOnboardBackupPresence()
-            onboardActionMessage = "已备份并烧录自定义背光（0x23 · 384B），校验通过。"
-            statusMessage = onboardActionMessage
-            await diagnosticsLog.log(onboardActionMessage ?? "烧录自定义背光成功", category: .hid, level: .info)
+            if silent {
+                onboardActionMessage = backlightColorCalibration.isIdentity
+                    ? "已实时同步自定义背光至键盘（0x23）。"
+                    : "已应用色彩校准并实时同步至键盘（0x23）。"
+            } else {
+                onboardActionMessage = backlightColorCalibration.isIdentity
+                    ? "已备份并烧录自定义背光（0x23 · 384B），校验通过。"
+                    : "已应用色彩校准、备份并烧录自定义背光（0x23 · 384B），校验通过。"
+                statusMessage = onboardActionMessage
+                await diagnosticsLog.log(onboardActionMessage ?? "烧录自定义背光成功", category: .hid, level: .info)
+            }
         } catch {
-            onboardActionMessage = "烧录自定义背光失败：\(error.localizedDescription)"
+            onboardActionMessage = "写入自定义背光失败：\(error.localizedDescription)"
             statusMessage = onboardActionMessage
             await diagnosticsLog.log(onboardActionMessage ?? "烧录自定义背光失败", category: .hid, level: .error)
         }
-        await refreshLogs()
+        if !silent {
+            await refreshLogs()
+        }
     }
 
     public func restoreOnboardCustomBacklightBackup() async {
         let target = selectedTransport
         guard availableTransports.contains(target), !isWritingOnboard else { return }
+        customBacklightSyncTask?.cancel()
+        customBacklightSyncTask = nil
         await flushPendingOnboardDebounceBeforeDirectIO()
         guard availableTransports.contains(target), !isWritingOnboard else { return }
         let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
@@ -1401,7 +1570,10 @@ public final class AppCoordinator {
                 )
             }
             onboardCustomBacklightBase384 = loaded.backup.originalBytes
-            onboardCustomBacklightKeys = try OnboardCustomBacklightCodec.decodeKeys(from: loaded.backup.originalBytes)
+            let hardwareKeys = try OnboardCustomBacklightCodec.decodeKeys(from: loaded.backup.originalBytes)
+            onboardCustomBacklightKeys = hardwareKeys.map { backlightColorCalibration.invert($0) }
+            persistCurrentBacklightSlot(importedFromHardware: true)
+            hasSessionCustomBacklightBackup = false
             onboardActionMessage = "已从备份还原板载自定义背光（0x23）并通过回读校验。"
             statusMessage = onboardActionMessage
         } catch {
@@ -1554,18 +1726,30 @@ public final class AppCoordinator {
     }
 
     public func sendAnimationFrameToOnboardDotSlot(pixels: [YogoCore.RGBColor], slotIndex: Int) {
-        selectedDotSlotIndex = min(5, max(1, slotIndex))
-        updateOnboardDotSlotPixels(index: selectedDotSlotIndex, pixels: pixels)
-        onboardActionMessage = "已将当前帧 6×6 点阵存入原厂静态槽位 #\(selectedDotSlotIndex)。"
+        let clamped = min(5, max(1, slotIndex))
+        selectedDotSlotIndex = clamped
+        if clamped == 1 {
+            hasImportedHardwareDotToSlot1 = true
+        }
+        updateOnboardDotSlotPixels(index: clamped, pixels: pixels)
+        previewOnboardSettingsPatch(OnboardSettingsPatch(dotMatrixEnabled: true, dotMatrixMode: 6))
+        onboardActionMessage = "已将当前帧 6×6 点阵存入原厂静态槽位 #\(clamped)，可点击「写入模式 6 (0x3B)」上键。"
+        statusMessage = onboardActionMessage
+    }
+
+    public func sendAnimationFrameToOnboardBacklightSlot(keys: [YogoCore.RGBColor], slotIndex: Int) {
+        guard keys.count == YogoKeyLayout.keyCount else { return }
+        let clamped = min(5, max(1, slotIndex))
+        selectedBacklightSlotIndex = clamped
+        onboardCustomBacklightKeys = keys
+        persistCurrentBacklightSlot(importedFromHardware: false)
+        previewOnboardSettingsPatch(OnboardSettingsPatch(backlightEnabled: true, backlightMode: 253))
+        onboardActionMessage = "已将当前帧 84 键配色存入本地背光槽位 #\(clamped)。"
         statusMessage = onboardActionMessage
     }
 
     public func sendAnimationFrameToOnboardBacklightDraft(keys: [YogoCore.RGBColor]) {
-        guard keys.count == YogoKeyLayout.keyCount else { return }
-        onboardCustomBacklightKeys = keys
-        previewOnboardSettingsPatch(OnboardSettingsPatch(backlightEnabled: true, backlightMode: 253))
-        onboardActionMessage = "已将当前帧 84 键配色送入「原厂板载 → 自定义背光」草稿。"
-        statusMessage = onboardActionMessage
+        sendAnimationFrameToOnboardBacklightSlot(keys: keys, slotIndex: selectedBacklightSlotIndex)
     }
 
     public func recoverOrRestore() async {

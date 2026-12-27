@@ -597,7 +597,8 @@ public enum YogoDeviceReader {
         transport: YogoTransport,
         keys: [RGBColor],
         backupDirectory: URL,
-        reason: String = "yogopulse-custom-backlight"
+        reason: String = "yogopulse-custom-backlight",
+        saveBackup: Bool = true
     ) throws -> (backupURL: URL, latestBackupURL: URL, applied384: [UInt8]) {
         var didBeginWrite = false
         do {
@@ -606,6 +607,7 @@ public enum YogoDeviceReader {
                 keys: keys,
                 backupDirectory: backupDirectory,
                 reason: reason,
+                saveBackup: saveBackup,
                 onBeforeWrite: { didBeginWrite = true }
             )
         } catch where !didBeginWrite && isTransientIOError(error) {
@@ -614,7 +616,8 @@ public enum YogoDeviceReader {
                 session: HIDSession(transport: transport),
                 keys: keys,
                 backupDirectory: backupDirectory,
-                reason: reason
+                reason: reason,
+                saveBackup: saveBackup
             )
         }
     }
@@ -977,6 +980,7 @@ public enum OnboardCustomBacklightTransaction {
         keys: [RGBColor],
         backupDirectory: URL,
         reason: String = "yogopulse-custom-backlight",
+        saveBackup: Bool = true,
         maxVerifyPolls: Int = 6,
         pollInterval: TimeInterval = 0.05,
         sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
@@ -998,20 +1002,26 @@ public enum OnboardCustomBacklightTransaction {
             throw OnboardSettingsError.invalidLength(expected: OnboardCustomBacklightCodec.blockByteCount, actual: original.count)
         }
 
-        let backup = OnboardBinaryBackup(
-            createdAt: now,
-            transport: session.transport,
-            firmwareVersion: info.firmwareVersion,
-            command: 0x22,
-            originalBytes: original,
-            reason: reason
-        )
-        let saved = try OnboardSettingsCodec.saveBackup(
-            backup,
-            prefix: "onboard-custom-backlight",
-            latestFileName: OnboardSettingsCodec.customBacklightLatestFileName,
-            in: backupDirectory
-        )
+        let latestURL = backupDirectory.appendingPathComponent(OnboardSettingsCodec.customBacklightLatestFileName)
+        let saved: (timestampedURL: URL, latestURL: URL)
+        if saveBackup {
+            let backup = OnboardBinaryBackup(
+                createdAt: now,
+                transport: session.transport,
+                firmwareVersion: info.firmwareVersion,
+                command: 0x22,
+                originalBytes: original,
+                reason: reason
+            )
+            saved = try OnboardSettingsCodec.saveBackup(
+                backup,
+                prefix: "onboard-custom-backlight",
+                latestFileName: OnboardSettingsCodec.customBacklightLatestFileName,
+                in: backupDirectory
+            )
+        } else {
+            saved = (latestURL, latestURL)
+        }
 
         let updated = try OnboardCustomBacklightCodec.encodeKeys(keys, preserving: original)
         onBeforeWrite?()

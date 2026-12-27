@@ -289,6 +289,102 @@ public struct OnboardDotMatrixSlotStore: Sendable {
     }
 }
 
+/// Persistent software-side static backlight slot (`#1–#5`) storing 84-key logical RGB colors.
+public struct OnboardStaticBacklightSlot: Codable, Equatable, Identifiable, Sendable {
+    public let index: Int
+    public var name: String
+    public var keys: [RGBColor]
+    public var updatedAt: Date
+    public var importedFromHardware: Bool
+
+    public var id: Int { index }
+
+    public init(
+        index: Int,
+        name: String,
+        keys: [RGBColor],
+        updatedAt: Date = Date(),
+        importedFromHardware: Bool = false
+    ) {
+        self.index = min(5, max(1, index))
+        self.name = name
+        if keys.count == YogoKeyLayout.keyCount {
+            self.keys = keys
+        } else {
+            var padded = Array(keys.prefix(YogoKeyLayout.keyCount))
+            while padded.count < YogoKeyLayout.keyCount {
+                padded.append(RGBColor(red: 0, green: 0, blue: 0))
+            }
+            self.keys = padded
+        }
+        self.updatedAt = updatedAt
+        self.importedFromHardware = importedFromHardware
+    }
+}
+
+public struct OnboardBacklightSlotStore: Sendable {
+    public static let fileName = "onboard-backlight-slots.json"
+    public let fileURL: URL
+
+    public init(supportDirectoryURL: URL = HookEventIngestion.defaultSupportDirectoryURL()) {
+        self.fileURL = supportDirectoryURL.appendingPathComponent(Self.fileName)
+    }
+
+    public static func defaultSlots(now: Date = Date()) -> [OnboardStaticBacklightSlot] {
+        let sevenColor = BacklightCalibrationTestPattern.sevenColorKeys()
+        let white = [RGBColor](repeating: RGBColor(red: 255, green: 255, blue: 255), count: YogoKeyLayout.keyCount)
+        let amber = [RGBColor](repeating: RGBColor(red: 255, green: 168, blue: 0), count: YogoKeyLayout.keyCount)
+        var esports = [RGBColor](repeating: RGBColor(red: 48, green: 120, blue: 255), count: YogoKeyLayout.keyCount)
+        for idx in [33, 47, 48, 49, 72, 81, 82, 83] where idx < esports.count {
+            esports[idx] = RGBColor(red: 0, green: 235, blue: 195)
+        }
+        let blank = [RGBColor](repeating: RGBColor(red: 0, green: 0, blue: 0), count: YogoKeyLayout.keyCount)
+
+        return [
+            OnboardStaticBacklightSlot(index: 1, name: "槽位 1 · 七色校准阵", keys: sevenColor, updatedAt: now),
+            OnboardStaticBacklightSlot(index: 2, name: "槽位 2 · 纯净全白", keys: white, updatedAt: now),
+            OnboardStaticBacklightSlot(index: 3, name: "槽位 3 · 暖琥珀", keys: amber, updatedAt: now),
+            OnboardStaticBacklightSlot(index: 4, name: "槽位 4 · 电竞分区", keys: esports, updatedAt: now),
+            OnboardStaticBacklightSlot(index: 5, name: "槽位 5 · 空白画布", keys: blank, updatedAt: now)
+        ]
+    }
+
+    public func load() -> [OnboardStaticBacklightSlot] {
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else {
+            return Self.defaultSlots()
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode([OnboardStaticBacklightSlot].self, from: data),
+              !decoded.isEmpty else {
+            let backupURL = fileURL.deletingLastPathComponent()
+                .appendingPathComponent("onboard-backlight-slots.corrupt.json")
+            try? FileManager.default.removeItem(at: backupURL)
+            try? data.write(to: backupURL, options: .atomic)
+            return Self.defaultSlots()
+        }
+        let defaults = Self.defaultSlots()
+        return (1...5).map { idx in
+            decoded.first { $0.index == idx } ?? defaults[idx - 1]
+        }
+    }
+
+    public func save(_ slots: [OnboardStaticBacklightSlot]) throws {
+        let dir = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let defaults = Self.defaultSlots()
+        let normalized = (1...5).map { idx in
+            slots.first { $0.index == idx } ?? defaults[idx - 1]
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(normalized)
+        try data.write(to: fileURL, options: .atomic)
+    }
+}
+
 /// Pure deterministic software preview renderer simulating all onboard main-backlight
 /// and 6×6 dot-matrix presets on the Lighting Studio canvases (zero HID traffic).
 public enum OnboardEffectPreviewRenderer {

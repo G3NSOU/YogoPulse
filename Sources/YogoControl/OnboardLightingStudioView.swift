@@ -163,7 +163,9 @@ struct OnboardLightingStudioView: View {
         let canPaintKeys = activeBacklightInfo.isCustom && !showBoardRealistic
         let hint: String = {
             if canPaintKeys {
-                return "自定义背光模式（253）· 点击或拖动按键涂色，完成编辑后在左卡「烧录到键盘 (0x23)」"
+                return coordinator.liveSyncCustomBacklight
+                    ? "自定义背光模式（253）· 点击或拖动按键涂色（开启实时同步将立即同步至键盘）"
+                    : "自定义背光模式（253）· 点击或拖动按键涂色，完成编辑后在左卡「烧录到键盘 (0x23)」"
             }
             if activeBacklightInfo.isCustom {
                 return "实景预览自定义背光 · 切回右下角「画板」可逐键涂色"
@@ -382,23 +384,28 @@ struct OnboardLightingStudioView: View {
                 }
 
                 if displayedModeInfo.supportsColorPicker {
-                    colorSwatchPickerRow(
-                        label: "颜色",
-                        selectedColor: s.backlightColor,
-                        isDisabled: displayedModeInfo.supportsColorful && s.backlightColorful,
-                        onSelectSwatch: { index, color in
-                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(
-                                backlightColorIndex: index,
-                                backlightColor: color
-                            ))
-                        },
-                        onCustomColorChange: { color in
-                            coordinator.previewOnboardSettingsPatch(OnboardSettingsPatch(backlightColor: color))
-                        },
-                        onCommitCustomColor: { color in
-                            coordinator.commitOnboardSettingsPatch(OnboardSettingsPatch(backlightColor: color))
+                    VStack(alignment: .leading, spacing: 4) {
+                        colorSwatchPickerRow(
+                            label: "颜色",
+                            selectedColor: coordinator.logicalOnboardBacklightColor,
+                            isDisabled: displayedModeInfo.supportsColorful && s.backlightColorful,
+                            onSelectSwatch: { index, color in
+                                coordinator.commitOnboardBacklightLogicalColor(color, colorIndex: index)
+                            },
+                            onCustomColorChange: { color in
+                                coordinator.previewOnboardBacklightLogicalColor(color)
+                            },
+                            onCommitCustomColor: { color in
+                                coordinator.commitOnboardBacklightLogicalColor(color)
+                            }
+                        )
+                        if !coordinator.backlightColorCalibration.isIdentity {
+                            Text("下发至键盘时已应用背光色彩校准（界面保持原色展示）。")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .padding(.leading, 64)
                         }
-                    )
+                    }
                 }
 
                 if displayedModeInfo.isMusicRhythm {
@@ -429,9 +436,52 @@ struct OnboardLightingStudioView: View {
     private var customBacklightEditorSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Label("逐键自定义画笔（0x22 / 0x23）", systemImage: "paintbrush.pointed")
+                Label("本地 5 槽静态背光（#1–#5）", systemImage: "square.grid.3x2")
                     .font(.caption.weight(.semibold))
                 Spacer(minLength: 6)
+                Toggle("实时同步", isOn: Binding(
+                    get: { coordinator.liveSyncCustomBacklight },
+                    set: { coordinator.liveSyncCustomBacklight = $0 }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(coordinator.onboardBacklightSlots) { slot in
+                    let isSelected = coordinator.selectedBacklightSlotIndex == slot.index
+                    Button {
+                        coordinator.selectOnboardBacklightSlot(index: slot.index)
+                    } label: {
+                        VStack(spacing: 3) {
+                            customBacklightSlotThumbnail(keys: slot.keys)
+                                .frame(height: 18)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+                                )
+                            Text("#\(slot.index)")
+                                .font(.caption2.weight(isSelected ? .bold : .medium).monospacedDigit())
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        }
+                        .padding(4)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.03))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.3 : 0.7)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(slot.name)
+                }
+            }
+
+            HStack(spacing: 6) {
                 CapsuleSegmentedControl(
                     selection: $keyTool,
                     options: Tool.allCases.map {
@@ -439,6 +489,17 @@ struct OnboardLightingStudioView: View {
                     },
                     style: .compact
                 )
+                Spacer(minLength: 4)
+                Button("全填") {
+                    coordinator.fillCustomBacklightKeys(color: keyBrushColor)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                Button("清空") {
+                    coordinator.fillCustomBacklightKeys(color: YogoCore.RGBColor(red: 0, green: 0, blue: 0))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             }
 
             HStack(spacing: 6) {
@@ -472,7 +533,7 @@ struct OnboardLightingStudioView: View {
                 .controlSize(.small)
                 .disabled(!isOnline || coordinator.isWritingOnboard)
 
-                Button("烧录到键盘 (0x23)") {
+                Button("立即写入 (0x23)") {
                     Task { await coordinator.writeOnboardCustomBacklight() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -487,13 +548,34 @@ struct OnboardLightingStudioView: View {
                 .disabled(!isOnline || !coordinator.hasCustomBacklightBackup || coordinator.isWritingOnboard)
             }
 
-            Text("仅改写前 252B（84 键 RGB），其余 132B 保留字节原样不动；烧录前自动备份并回读校验。")
+            Text("多槽位保存在本机软件中；开启「实时同步」时，涂色停顿 200ms 即自动写入键盘（首次修改自动备份）。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
         .liquidGlassTile(isActive: false, accent: .accentColor, cornerRadius: 10)
+    }
+
+    private func customBacklightSlotThumbnail(keys: [YogoCore.RGBColor]) -> some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(YogoBoardPalette.screenBezel))
+            let rows = Double(YogoKeyLayout.rowCount)
+            let cols = Double(YogoKeyLayout.mainBlockWidthUnits)
+            for frame in YogoKeyLayout.physicalFrames.enumerated() {
+                let idx = frame.offset
+                guard idx < keys.count else { continue }
+                let color = keys[idx]
+                let f = frame.element
+                let rect = CGRect(
+                    x: (f.x / cols) * size.width + 0.3,
+                    y: (f.y / rows) * size.height + 0.3,
+                    width: max(1, (f.width / cols) * size.width - 0.6),
+                    height: max(1, (f.height / rows) * size.height - 0.6)
+                )
+                context.fill(Path(rect), with: .color(color.swiftUIColor))
+            }
+        }
     }
 
     // MARK: - Right Card: Dot Matrix (6×6 · 14 presets + 5 Local Static Slots)

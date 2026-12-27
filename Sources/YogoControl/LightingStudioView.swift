@@ -814,11 +814,13 @@ struct LightingStudioView: View {
                                 }
                             }
                             if let keys = currentDisplayFrame?.keys, keys.count == YogoKeyLayout.keyCount {
-                                Section("当前帧 84 键背光 → 原厂自定义草稿") {
-                                    Button("送入原厂自定义背光 (253)") {
-                                        coordinator.sendAnimationFrameToOnboardBacklightDraft(keys: keys)
-                                        withAnimation(.easeInOut(duration: 0.18)) {
-                                            studioMode = .onboard
+                                Section("当前帧 84 键背光 → 本地背光静态槽") {
+                                    ForEach(1...5, id: \.self) { slotIdx in
+                                        Button("存入背光槽位 #\(slotIdx)") {
+                                            coordinator.sendAnimationFrameToOnboardBacklightSlot(keys: keys, slotIndex: slotIdx)
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                studioMode = .onboard
+                                            }
                                         }
                                     }
                                 }

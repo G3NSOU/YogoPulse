@@ -342,4 +342,52 @@ struct OnboardStage2Tests {
         let decodedPrefs = try? JSONDecoder().decode(AppPreferences.self, from: Data(legacyJSON.utf8))
         #expect(decodedPrefs?.wirelessSmoothnessTier == .adaptive)
     }
+
+    @Test("OnboardBacklightSlotStore persists 5 slots, recovers from corruption, and saveBackup prunes old timestamps")
+    func backlightSlotsAndBackupRotation() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yogopulse-stage2-blslots-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = OnboardBacklightSlotStore(supportDirectoryURL: dir)
+        var slots = store.load()
+        #expect(slots.count == 5)
+        #expect(slots[0].keys == BacklightCalibrationTestPattern.sevenColorKeys())
+
+        slots[2].keys[0] = RGBColor(red: 12, green: 34, blue: 56)
+        try store.save(slots)
+        let reloaded = store.load()
+        #expect(reloaded[2].keys[0] == RGBColor(red: 12, green: 34, blue: 56))
+
+        try Data("not-json".utf8).write(to: store.fileURL, options: .atomic)
+        let recovered = store.load()
+        #expect(recovered.count == 5)
+        #expect(recovered[0].keys == BacklightCalibrationTestPattern.sevenColorKeys())
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("onboard-backlight-slots.corrupt.json").path))
+
+        // Backup rotation retains at most `maxRetained` timestamped files plus latest.json.
+        let backupDir = dir.appendingPathComponent("backups", isDirectory: true)
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<35 {
+            let backup = OnboardBinaryBackup(
+                createdAt: baseDate.addingTimeInterval(Double(i)),
+                transport: .wired,
+                firmwareVersion: "1.26",
+                command: 0x14,
+                originalBytes: [UInt8](repeating: UInt8(i), count: 64),
+                reason: "rotation-test"
+            )
+            _ = try OnboardSettingsCodec.saveBackup(
+                backup,
+                prefix: "onboard-settings",
+                latestFileName: OnboardSettingsCodec.settingsLatestFileName,
+                in: backupDir,
+                maxRetained: 30
+            )
+        }
+        let entries = try FileManager.default.contentsOfDirectory(atPath: backupDir.path)
+        let timestamped = entries.filter { $0.hasPrefix("onboard-settings-") && $0.hasSuffix(".json") }
+        #expect(timestamped.count == 30)
+        #expect(entries.contains(OnboardSettingsCodec.settingsLatestFileName))
+    }
 }

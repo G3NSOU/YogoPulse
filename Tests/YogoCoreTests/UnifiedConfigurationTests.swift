@@ -208,8 +208,27 @@ import YogoCore
     #expect(calibrated.pixels == frame.pixels)
     let calibratedKey = try #require(calibrated.keys?.first)
     #expect(calibratedKey.red == 255)
-    #expect(calibratedKey.green == 48) // 178 * 0.27 = 48.06 -> 48
-    #expect(calibratedKey.blue == 27)  // 100 * 0.27 = 27.0 -> 27
+    #expect(calibratedKey.green == 71) // 178 * 0.40 = 71.2 -> 71
+    #expect(calibratedKey.blue == 45)  // 100 * 0.45 = 45.0 -> 45
+
+    // Measured ATK HUB 7-color calibration round-trips cleanly with invert(_:).
+    let sevenKeys = BacklightCalibrationTestPattern.sevenColorKeys()
+    #expect(sevenKeys.count == YogoKeyLayout.keyCount)
+    #expect(sevenKeys[0] == RGBColor(red: 255, green: 255, blue: 255))   // R0 White
+    #expect(sevenKeys[16] == RGBColor(red: 255, green: 0, blue: 0))      // R1 Red
+    #expect(sevenKeys[31] == RGBColor(red: 255, green: 255, blue: 0))    // R2 Yellow
+    #expect(sevenKeys[46] == RGBColor(red: 0, green: 255, blue: 0))      // R3 Green
+    #expect(sevenKeys[60] == RGBColor(red: 0, green: 255, blue: 255))    // R4 Cyan
+    #expect(sevenKeys[74] == RGBColor(red: 0, green: 0, blue: 255))      // R5 Blue
+    for idx in BacklightCalibrationTestPattern.rightmostColumnIndices {
+        #expect(sevenKeys[idx] == RGBColor(red: 255, green: 0, blue: 255)) // Rightmost Magenta
+    }
+    let cal = BacklightColorCalibration.blueTranslucentSwitch
+    #expect(cal.apply(to: RGBColor(red: 255, green: 255, blue: 255)) == RGBColor(red: 255, green: 102, blue: 115))
+    for band in BacklightCalibrationTestPattern.bands {
+        let hw = cal.apply(to: band.color)
+        #expect(cal.invert(hw) == band.color)
+    }
 
     // Legacy config lacking backlightColorCalibration decodes to `.neutral`.
     let legacyJSON = """

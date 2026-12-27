@@ -23,13 +23,6 @@ struct SettingsAndDiagnosticsView: View {
         ("[", 33), ("]", 30), ("-", 27), ("=", 24)
     ]
 
-    private let testSwatches: [(label: String, color: YogoCore.RGBColor)] = [
-        ("暖琥珀", YogoCore.RGBColor(red: 255, green: 168, blue: 0)),
-        ("纯白", YogoCore.RGBColor(red: 255, green: 255, blue: 255)),
-        ("青绿", YogoCore.RGBColor(red: 0, green: 235, blue: 175)),
-        ("正黄", YogoCore.RGBColor(red: 255, green: 235, blue: 0))
-    ]
-
     var body: some View {
         ConsolePage {
             disturbancePolicyCard
@@ -333,7 +326,7 @@ struct SettingsAndDiagnosticsView: View {
 
     private var backlightCalibrationCard: some View {
         SectionCard("背光 RGB 白平衡校准", systemImage: "paintpalette") {
-            StatusChip(text: "仅作用于全键背光 0x2E", color: .secondary)
+            StatusChip(text: "作用于实时背光与原厂下发", color: .secondary)
         } content: {
             VStack(alignment: .leading, spacing: 14) {
                 CapsuleSegmentedControl(
@@ -371,38 +364,72 @@ struct SettingsAndDiagnosticsView: View {
                     }
                 }
 
-                AdaptiveColumnsLayout(minColumnWidth: 145, maxColumns: 4, spacing: 10) {
-                    ForEach(testSwatches, id: \.label) { swatch in
-                        let output = draftCalibration.apply(to: swatch.color)
-                        VStack(spacing: 6) {
-                            HStack(spacing: 0) {
-                                Rectangle().fill(swatch.color.swiftUIColor)
-                                Rectangle().fill(output.swiftUIColor)
-                            }
-                            .frame(height: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
-                            )
-
-                            HStack {
-                                Text(swatch.label)
-                                    .font(.caption.weight(.medium))
-                                Spacer(minLength: 4)
-                                Button("测色") {
-                                    Task { await coordinator.previewBacklightCalibrationSwatch(swatch.color, label: swatch.label) }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Button {
+                            Task {
+                                if coordinator.isBacklightCalibrationPreviewActive {
+                                    await coordinator.stopBacklightCalibrationPreview()
+                                } else {
+                                    await coordinator.startBacklightCalibrationSevenColorPreview()
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
                             }
+                        } label: {
+                            Label(
+                                coordinator.isBacklightCalibrationPreviewActive ? "停止七色测色" : "全键七色分色测色（15s）",
+                                systemImage: coordinator.isBacklightCalibrationPreviewActive ? "stop.fill" : "swatchpalette.fill"
+                            )
                         }
-                        .padding(8)
-                        .liquidGlassTile(isActive: false, cornerRadius: 10)
+                        .buttonStyle(.borderedProminent)
+                        .tint(coordinator.isBacklightCalibrationPreviewActive ? .orange : .accentColor)
+                        .controlSize(.small)
+
+                        Text("F 行白 · 数字红 · Q 黄 · A 绿 · Z 青 · Space 蓝 · 最右列紫")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+
+                    AdaptiveColumnsLayout(minColumnWidth: 88, maxColumns: 7, spacing: 6) {
+                        ForEach(BacklightCalibrationTestPattern.bands) { band in
+                            let output = draftCalibration.apply(to: band.color)
+                            Button {
+                                Task { await coordinator.previewBacklightCalibrationSwatch(band.color, label: band.label) }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    VStack(spacing: 0) {
+                                        Rectangle().fill(band.color.swiftUIColor)
+                                        Rectangle().fill(output.swiftUIColor)
+                                    }
+                                    .frame(height: 30)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                                    )
+
+                                    Text(band.label)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(band.regionHint)
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(6)
+                                .frame(maxWidth: .infinity)
+                                .liquidGlassTile(isActive: false, cornerRadius: 9)
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击单独在整把键盘预览「\(band.label)」（上：逻辑原色 / 下：校准下发色）")
+                        }
                     }
                 }
 
-                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认，避免对已调优的紧急琥珀色双重衰减；若自定义素材库动画使用标准逻辑色，可切到「粉孤岛轴」预设 (1.00 / 0.27 / 0.27)。")
+                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认；「粉孤岛轴」预设 (1.00 / 0.40 / 0.45) 取自 ATK HUB 七色实测。此校准同时作用于实时背光与灯效工作室下发给原厂背光的颜色，灯效工作室界面始终展示干净原色（上：原色，下：校准色）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

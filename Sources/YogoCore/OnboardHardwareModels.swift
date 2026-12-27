@@ -905,11 +905,14 @@ public enum OnboardSettingsCodec {
         return expected.count == actual.count ? nil : count
     }
 
+    public static let maxRetainedTimestampedBackups = 30
+
     public static func saveBackup(
         _ backup: OnboardBinaryBackup,
         prefix: String,
         latestFileName: String,
         in directory: URL,
+        maxRetained: Int = maxRetainedTimestampedBackups,
         fileManager: FileManager = .default
     ) throws -> (timestampedURL: URL, latestURL: URL) {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -928,7 +931,29 @@ public enum OnboardSettingsCodec {
 
         try data.write(to: timestampedURL, options: .atomic)
         try data.write(to: latestURL, options: .atomic)
+        pruneBackups(prefix: prefix, latestFileName: latestFileName, in: directory, maxRetained: maxRetained, fileManager: fileManager)
         return (timestampedURL, latestURL)
+    }
+
+    private static func pruneBackups(
+        prefix: String,
+        latestFileName: String,
+        in directory: URL,
+        maxRetained: Int,
+        fileManager: FileManager
+    ) {
+        guard maxRetained > 0,
+              let entries = try? fileManager.contentsOfDirectory(atPath: directory.path) else {
+            return
+        }
+        let matching = entries
+            .filter { $0.hasPrefix("\(prefix)-") && $0.hasSuffix(".json") && $0 != latestFileName }
+            .sorted()
+        guard matching.count > maxRetained else { return }
+        let removeCount = matching.count - maxRetained
+        for name in matching.prefix(removeCount) {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     public static func loadLatestBackup(
