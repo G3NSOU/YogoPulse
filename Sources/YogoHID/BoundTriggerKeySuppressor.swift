@@ -18,9 +18,64 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
     private final class Resources: @unchecked Sendable {
         private struct State: Sendable {
             var suppressedKeyCodes: Set<UInt16> = []
+            var suppressedMaskLow: UInt64 = 0
+            var suppressedMaskHigh: UInt64 = 0
+            var suppressedExtra: Set<UInt16> = []
+            var hasSuppressedKeys = false
             var brightnessShortcut: DotMatrixBrightnessShortcutConfig = .default
+            var hasBrightnessShortcut = false
+            var brightnessKeyA: UInt16 = .max
+            var brightnessKeyB: UInt16 = .max
             var onBrightnessDelta: (@Sendable (Double) -> Void)?
+            var lastTypingActivityUptime: TimeInterval = 0
             var active = false
+
+            mutating func rebuildFastPaths() {
+                var low: UInt64 = 0
+                var high: UInt64 = 0
+                var extra: Set<UInt16> = []
+                for code in suppressedKeyCodes {
+                    if code < 64 {
+                        low |= (UInt64(1) << code)
+                    } else if code < 128 {
+                        high |= (UInt64(1) << (code - 64))
+                    } else {
+                        extra.insert(code)
+                    }
+                }
+                suppressedMaskLow = low
+                suppressedMaskHigh = high
+                suppressedExtra = extra
+                hasSuppressedKeys = !suppressedKeyCodes.isEmpty
+
+                hasBrightnessShortcut = (brightnessShortcut.mode != .disabled)
+                switch brightnessShortcut.mode {
+                case .displayBrightnessF1F2, .bothSystemBrightnessKeys:
+                    brightnessKeyA = DotMatrixBrightnessShortcutConfig.f1KeyCode
+                    brightnessKeyB = DotMatrixBrightnessShortcutConfig.f2KeyCode
+                case .customShortcut:
+                    brightnessKeyA = brightnessShortcut.decreaseKeyCode
+                    brightnessKeyB = brightnessShortcut.increaseKeyCode
+                case .disabled, .systemKeyboardBrightness:
+                    brightnessKeyA = .max
+                    brightnessKeyB = .max
+                }
+            }
+
+            func isSuppressed(_ keyCode: UInt16) -> Bool {
+                guard hasSuppressedKeys else { return false }
+                if keyCode < 64 {
+                    return (suppressedMaskLow & (UInt64(1) << keyCode)) != 0
+                }
+                if keyCode < 128 {
+                    return (suppressedMaskHigh & (UInt64(1) << (keyCode - 64))) != 0
+                }
+                return suppressedExtra.contains(keyCode)
+            }
+
+            func isBrightnessCandidate(_ keyCode: UInt16) -> Bool {
+                hasBrightnessShortcut && (keyCode == brightnessKeyA || keyCode == brightnessKeyB)
+            }
         }
 
         private let state = OSAllocatedUnfairLock(initialState: State())
@@ -31,9 +86,15 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
             state.withLock { $0.active }
         }
 
+        /// Monotonic uptime of the most recent keyboard event (no keycode or text ever stored).
+        var lastTypingActivityUptime: TimeInterval {
+            state.withLock { $0.lastTypingActivityUptime }
+        }
+
         func setSuppressedKeyCodes(_ keyCodes: Set<UInt16>) {
             state.withLock { s in
                 s.suppressedKeyCodes = keyCodes
+                s.rebuildFastPaths()
             }
         }
 
@@ -46,6 +107,7 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
                 s.suppressedKeyCodes = suppressedKeyCodes
                 s.brightnessShortcut = brightnessShortcut
                 s.onBrightnessDelta = onBrightnessDelta
+                s.rebuildFastPaths()
             }
         }
 
@@ -154,35 +216,56 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             }
             let rawCode = event.getIntegerValueField(.keyboardEventKeycode)
-            let snapshot = state.withLock { ($0.suppressedKeyCodes, $0.brightnessShortcut, $0.onBrightnessDelta) }
-            if let keyCode = UInt16(exactly: rawCode) {
-                if snapshot.0.contains(keyCode) {
+            let nowUptime = ProcessInfo.processInfo.systemUptime
+            let keyCode = UInt16(exactly: rawCode)
+
+            // Fast zero-allocation decision inside the lock: record only monotonic uptime
+            // (never keycodes or characters) and check bitmask suppression / brightness candidates.
+            enum FastDecision {
+                case passThrough
+                case suppress
+                case checkBrightness(DotMatrixBrightnessShortcutConfig, (@Sendable (Double) -> Void)?)
+            }
+            let decision: FastDecision = state.withLock { s in
+                s.lastTypingActivityUptime = nowUptime
+                guard let keyCode else { return .passThrough }
+                if s.isSuppressed(keyCode) {
+                    return .suppress
+                }
+                if s.isBrightnessCandidate(keyCode) {
+                    return .checkBrightness(s.brightnessShortcut, s.onBrightnessDelta)
+                }
+                return .passThrough
+            }
+
+            switch decision {
+            case .passThrough:
+                return Unmanaged.passUnretained(event)
+            case .suppress:
+                return nil
+            case .checkBrightness(let shortcut, let callback):
+                guard let keyCode else { return Unmanaged.passUnretained(event) }
+                // Explicitly ignore .maskSecondaryFn and .maskNumericPad so plain F1/F2 match cleanly.
+                var modifiers: Set<ActionModifier> = []
+                let flags = event.flags
+                if flags.contains(.maskCommand) { modifiers.insert(.command) }
+                if flags.contains(.maskControl) { modifiers.insert(.control) }
+                if flags.contains(.maskAlternate) { modifiers.insert(.option) }
+                if flags.contains(.maskShift) { modifiers.insert(.shift) }
+                switch shortcut.match(.keyEvent(keyCode: keyCode, modifiers: modifiers, isKeyDown: type == .keyDown)) {
+                case .ignore:
+                    return Unmanaged.passUnretained(event)
+                case .consumeOnly:
+                    return nil
+                case .adjust(let delta):
+                    callback?(delta)
                     return nil
                 }
-                if snapshot.1.mode != .disabled {
-                    // Explicitly ignore .maskSecondaryFn and .maskNumericPad so plain F1/F2 match cleanly.
-                    var modifiers: Set<ActionModifier> = []
-                    let flags = event.flags
-                    if flags.contains(.maskCommand) { modifiers.insert(.command) }
-                    if flags.contains(.maskControl) { modifiers.insert(.control) }
-                    if flags.contains(.maskAlternate) { modifiers.insert(.option) }
-                    if flags.contains(.maskShift) { modifiers.insert(.shift) }
-                    switch snapshot.1.match(.keyEvent(keyCode: keyCode, modifiers: modifiers, isKeyDown: type == .keyDown)) {
-                    case .ignore:
-                        break
-                    case .consumeOnly:
-                        return nil
-                    case .adjust(let delta):
-                        snapshot.2?(delta)
-                        return nil
-                    }
-                }
             }
-            return Unmanaged.passUnretained(event)
         }
     }
 
-    private let worker = HIDRunLoopThread(name: "local.yogopulse.trigger-suppressor")
+    private let worker = HIDRunLoopThread(name: "local.yogopulse.trigger-suppressor", qos: .userInteractive)
     private let resources = Resources()
 
     public init() {}
@@ -197,6 +280,11 @@ public final class BoundTriggerKeySuppressor: @unchecked Sendable {
 
     public var isActive: Bool {
         resources.isActive
+    }
+
+    /// Monotonic uptime of the most recent keyboard event (no keycode or text ever stored).
+    public var lastTypingActivityUptime: TimeInterval {
+        resources.lastTypingActivityUptime
     }
 
     @discardableResult

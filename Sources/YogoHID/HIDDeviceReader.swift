@@ -196,9 +196,17 @@ final class HIDSession: HIDTransportSession, @unchecked Sendable {
                 IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, reportID, $0.baseAddress!, $0.count)
             }
             guard result == kIOReturnSuccess else { throw YogoHIDError.sendFailed(result) }
-            let deadline = Date().addingTimeInterval(0.8)
-            while response == nil && !removed && Date() < deadline {
-                CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0.01, true)
+            let timeout: TimeInterval
+            if command == 0x3C || command == 0x2E {
+                // Keep wireless streaming timeouts well below firmware 1.26's ~0.5s watchdog
+                // so a dropped packet fails fast and triggers recovery without stalling frames.
+                timeout = (transport == .wireless) ? 0.18 : 0.45
+            } else {
+                timeout = 0.8
+            }
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
+            while response == nil && !removed && ProcessInfo.processInfo.systemUptime < deadline {
+                CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0.002, true)
             }
             guard !removed else { throw YogoHIDError.unavailable(transport) }
             guard let response else { throw YogoHIDError.timeout(command) }

@@ -185,6 +185,20 @@ public final class AppCoordinator {
     private var autoFellBackToWireless = false
     private var lastNonZeroDotMatrixBrightness: Double = 1.0
     private var lastConfirmedHardwareOnboardSettings: YogoOnboardSettings?
+    private var isConsoleWindowVisible = false
+    private var isMenuBarPopoverVisible = false
+    private var lastLoggedEngineSignature: EngineLogSignature?
+
+    private struct EngineLogSignature: Equatable {
+        let phase: LightingEnginePhase
+        let selectedTransport: YogoTransport
+        let availableTransports: [YogoTransport]
+        let hasPendingRecovery: Bool
+        let isStreamingPaused: Bool
+        let lastErrorMessage: String?
+        let activePixelLayerID: String?
+        let activeKeyLayerID: String?
+    }
 
     private static let batteryPollInterval: Duration = .seconds(BatteryPollingPolicy.pollIntervalSeconds)
     private static let batteryAttachDelay: Duration = .seconds(BatteryPollingPolicy.attachDelaySeconds)
@@ -356,6 +370,10 @@ public final class AppCoordinator {
         await lightingEngine.setBacklightCalibration(configuration.preferences.backlightColorCalibration)
         await lightingEngine.setDotMatrixBrightness(configuration.preferences.dotMatrixBrightness)
         await lightingEngine.setWirelessSmoothnessTier(configuration.preferences.wirelessSmoothnessTier)
+        await lightingEngine.setTypingActivityProvider { [triggerKeySuppressor] in
+            triggerKeySuppressor.lastTypingActivityUptime
+        }
+        await lightingEngine.setLiveFrameMirrorEnabled(isConsoleWindowVisible || isMenuBarPopoverVisible)
         await lightingEngine.start()
 
         let imService = InputMethodIndicatorService(
@@ -1898,12 +1916,18 @@ public final class AppCoordinator {
     public var currentAnimationFPSDescription: String {
         switch selectedTransport {
         case .wired:
-            "有线 USB：最高 30 FPS 流畅动画"
+            return "有线 USB：最高 30 FPS 流畅动画"
         case .wireless:
-            if disturbancePolicy == .bothChannels {
-                "2.4G 双通道背光同步：限幅 3 FPS（动画可能掉帧）"
+            if wirelessSmoothnessTier == .adaptive {
+                if let adaptive = engineStatus.wirelessAdaptive {
+                    return "2.4G 自适应（6–20 FPS）：当前 \(Int(adaptive.effectiveFPS.rounded())) FPS · \(adaptive.loadState.label)"
+                } else {
+                    return "2.4G 自适应：轻载最高 20 FPS，打字或高负载自动降至 6 FPS 保同步防卡键"
+                }
             } else {
-                "2.4G 纯点阵默认：最高 6 FPS（紧急提醒联动背光时限幅 3 FPS）"
+                let pixelCap = Int(wirelessSmoothnessTier.maxFPS(includesBacklight: false))
+                let blCap = Int(wirelessSmoothnessTier.maxFPS(includesBacklight: true))
+                return "2.4G \(wirelessSmoothnessTier.shortLabel)档：纯点阵最高 \(pixelCap) FPS，含背光最高 \(blCap) FPS"
             }
         }
     }
@@ -2642,7 +2666,10 @@ public final class AppCoordinator {
     ) async {
         let now = Date()
         let includesBacklight = animation.keyframes.first?.frame.keys != nil
-        let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: includesBacklight)
+        let maxFPS = selectedTransport.maxAnimationFPS(
+            includesBacklight: includesBacklight,
+            wirelessTier: wirelessSmoothnessTier
+        )
         let content: LightingContent
         if animation.keyframes.count == 1, let onlyFrame = animation.keyframes.first?.frame {
             content = .staticFrame(onlyFrame)
@@ -2672,7 +2699,11 @@ public final class AppCoordinator {
         )
         var notes: [String] = []
         if selectedTransport == .wireless && includesBacklight {
-            notes.append("2.4G 含背光限幅 3 FPS，动画可能掉帧")
+            if wirelessSmoothnessTier == .adaptive {
+                notes.append("2.4G 含背光自适应 3–6 FPS，打字或高负载自动让位防卡键")
+            } else {
+                notes.append("2.4G 含背光限幅 \(Int(maxFPS)) FPS，动画可能掉帧")
+            }
         }
         if disturbancePolicy == .pixelsOnly && includesBacklight {
             notes.append("当前为「仅点阵」策略，背光通道未接管")
@@ -2902,6 +2933,24 @@ public final class AppCoordinator {
         }
     }
 
+    public func setConsoleWindowVisible(_ visible: Bool) {
+        guard isConsoleWindowVisible != visible else { return }
+        isConsoleWindowVisible = visible
+        let mirrorEnabled = isConsoleWindowVisible || isMenuBarPopoverVisible
+        Task { [lightingEngine] in
+            await lightingEngine.setLiveFrameMirrorEnabled(mirrorEnabled)
+        }
+    }
+
+    public func setMenuBarPopoverVisible(_ visible: Bool) {
+        guard isMenuBarPopoverVisible != visible else { return }
+        isMenuBarPopoverVisible = visible
+        let mirrorEnabled = isConsoleWindowVisible || isMenuBarPopoverVisible
+        Task { [lightingEngine] in
+            await lightingEngine.setLiveFrameMirrorEnabled(mirrorEnabled)
+        }
+    }
+
     // MARK: - Private Helpers
 
     private func applyEngineStatus(_ status: LightingEngineStatus) {
@@ -3006,8 +3055,21 @@ public final class AppCoordinator {
             statusMessage = nil
         }
 
-        Task { [weak self] in
-            await self?.refreshLogs()
+        let logSignature = EngineLogSignature(
+            phase: status.phase,
+            selectedTransport: status.selectedTransport,
+            availableTransports: status.availableTransports,
+            hasPendingRecovery: status.hasPendingRecovery,
+            isStreamingPaused: status.isStreamingPaused,
+            lastErrorMessage: status.lastErrorMessage,
+            activePixelLayerID: status.activePixelLayerID,
+            activeKeyLayerID: status.activeKeyLayerID
+        )
+        if logSignature != lastLoggedEngineSignature {
+            lastLoggedEngineSignature = logSignature
+            Task { [weak self] in
+                await self?.refreshLogs()
+            }
         }
     }
 
@@ -3147,7 +3209,10 @@ public final class AppCoordinator {
         if anim.keyframes.count == 1, let onlyFrame = anim.keyframes.first?.frame {
             content = .staticFrame(onlyFrame)
         } else {
-            let maxFPS = selectedTransport.maxAnimationFPS(includesBacklight: includesBacklight)
+            let maxFPS = selectedTransport.maxAnimationFPS(
+                includesBacklight: includesBacklight,
+                wirelessTier: wirelessSmoothnessTier
+            )
             content = .animation(anim, framesPerSecond: min(20.0, maxFPS))
         }
         activeSceneAmbientAnimationID = animationID

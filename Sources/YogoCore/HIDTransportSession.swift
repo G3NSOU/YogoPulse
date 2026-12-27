@@ -135,6 +135,18 @@ public extension HIDTransportSession {
     }
 }
 
+public struct LightingApplyMetrics: Equatable, Sendable {
+    public let transmitted: Bool
+    public let packetCount: Int
+    public let usedKeepaliveOnly: Bool
+
+    public init(transmitted: Bool, packetCount: Int, usedKeepaliveOnly: Bool) {
+        self.transmitted = transmitted
+        self.packetCount = packetCount
+        self.usedKeepaliveOnly = usedKeepaliveOnly
+    }
+}
+
 /// Long-lived lighting session state machine. Captures the hardware configuration
 /// snapshot once on `idle -> active`, suppresses duplicate static channel writes,
 /// keeps the vendor session alive every 2 seconds, and writes `0x15` at most once
@@ -143,6 +155,8 @@ public final class LightingSessionStateMachine {
     /// Safely below YOGO 75 PRO 1.26 firmware's ~0.5s `0x3C` dot-matrix
     /// blanking watchdog so static frames stay visible without dropping to black.
     public static let defaultStreamRefreshInterval: TimeInterval = 0.25
+    /// Tighter watchdog ceiling for 2.4G links so even low FPS + transient drops stay synced.
+    public static let wirelessStreamRefreshInterval: TimeInterval = 0.22
     private static let timeEpsilon: TimeInterval = 1e-6
 
     private let session: HIDTransportSession
@@ -216,6 +230,12 @@ public final class LightingSessionStateMachine {
         }
     }
 
+    /// Clears the cached 6×6 differential baseline so the next apply transmits a full 72B frame.
+    public func invalidatePixelDiffBaseline() {
+        lastPixelsPayload = nil
+        lastPixelsSentTime = nil
+    }
+
     /// Applies a composed frame. Returns `true` if any channel payload was transmitted.
     /// Shrinking active channels safely ends and restores the previous session before
     /// starting the narrower channel set, avoiding unverified mid-stream `0x15` writes.
@@ -226,12 +246,30 @@ public final class LightingSessionStateMachine {
         refreshInterval: TimeInterval? = nil,
         forceRefresh: Bool = false
     ) throws -> Bool {
+        try applyDetailed(
+            frame: frame,
+            now: now,
+            refreshInterval: refreshInterval,
+            forceRefresh: forceRefresh,
+            interFragmentDelay: 0
+        ).transmitted
+    }
+
+    /// Applies a composed frame with optional inter-fragment pacing and returns send metrics.
+    @discardableResult
+    public func applyDetailed(
+        frame: LightingFrame,
+        now: TimeInterval = 0,
+        refreshInterval: TimeInterval? = defaultStreamRefreshInterval,
+        forceRefresh: Bool = false,
+        interFragmentDelay: TimeInterval = 0
+    ) throws -> LightingApplyMetrics {
         if let current = activeRecovery {
             let droppingPixels = current.pixelsStarted && frame.pixels == nil
             let droppingKeys = current.keysStarted && frame.keys == nil
             if droppingKeys && !droppingPixels && current.pixelsStarted, let pixels = frame.pixelPayload {
                 try releaseKeysChannelPreservingPixels(recovery: current, pixelPayload: pixels, now: now)
-                return true
+                return LightingApplyMetrics(transmitted: true, packetCount: 1, usedKeepaliveOnly: false)
             }
             if droppingPixels || droppingKeys {
                 try endAndRestore()
@@ -254,6 +292,8 @@ public final class LightingSessionStateMachine {
         }
 
         var transmitted = false
+        var packetCount = 0
+        var usedNonKeepalive = false
         if let pixels = frame.pixelPayload {
             let isFirstPixelFrame = !recovery.pixelsStarted
             let changed = pixels != lastPixelsPayload
@@ -281,7 +321,8 @@ public final class LightingSessionStateMachine {
                     activeRecovery = recovery
                 }
                 if isFirstPixelFrame || forceRefresh || !enableDifferentialStreaming {
-                    try send(command: 0x3C, payload: pixels)
+                    packetCount += try send(command: 0x3C, payload: pixels, interFragmentDelay: interFragmentDelay)
+                    usedNonKeepalive = true
                 } else if changed {
                     let diffs = HIDRequest.differentialFragments(
                         command: 0x3C,
@@ -290,7 +331,8 @@ public final class LightingSessionStateMachine {
                         activeByteCount: 72,
                         transport: session.transport
                     )
-                    try sendFragments(diffs)
+                    packetCount += try sendFragments(diffs, interFragmentDelay: interFragmentDelay)
+                    usedNonKeepalive = true
                 } else if let keepalive = HIDRequest.watchdogKeepaliveFragment(command: 0x3C, payload: pixels) {
                     try session.request(
                         command: keepalive.command,
@@ -298,6 +340,7 @@ public final class LightingSessionStateMachine {
                         length: keepalive.length,
                         payload: keepalive.payload
                     )
+                    packetCount += 1
                 }
                 // Firmware 1.26 reactive dot-matrix modes (e.g. mode 5 "Terminal")
                 // keep painting on keypress/encoder events while 0x3C streams run.
@@ -305,7 +348,9 @@ public final class LightingSessionStateMachine {
                 // then immediately re-sending 0x3C paints onto a quiet matrix.
                 if isFirstPixelFrame && muteOnboardDotModeOnStart && recovery.original.count > 30 && recovery.original[30] != 0 {
                     try session.request(command: 0x3D)
-                    try send(command: 0x3C, payload: pixels)
+                    packetCount += 1
+                    packetCount += try send(command: 0x3C, payload: pixels, interFragmentDelay: interFragmentDelay)
+                    usedNonKeepalive = true
                 }
                 lastPixelsPayload = pixels
                 lastPixelsSentTime = now
@@ -328,7 +373,8 @@ public final class LightingSessionStateMachine {
                     activeRecovery = recovery
                 }
                 if isFirstKeyFrame || !enableDifferentialStreaming {
-                    try send(command: 0x2E, payload: keys)
+                    packetCount += try send(command: 0x2E, payload: keys, interFragmentDelay: interFragmentDelay)
+                    usedNonKeepalive = true
                 } else if changed {
                     let diffs = HIDRequest.differentialFragments(
                         command: 0x2E,
@@ -337,7 +383,8 @@ public final class LightingSessionStateMachine {
                         activeByteCount: 168,
                         transport: session.transport
                     )
-                    try sendFragments(diffs)
+                    packetCount += try sendFragments(diffs, interFragmentDelay: interFragmentDelay)
+                    usedNonKeepalive = true
                 } else if let keepalive = HIDRequest.watchdogKeepaliveFragment(command: 0x2E, payload: keys) {
                     try session.request(
                         command: keepalive.command,
@@ -345,13 +392,18 @@ public final class LightingSessionStateMachine {
                         length: keepalive.length,
                         payload: keepalive.payload
                     )
+                    packetCount += 1
                 }
                 lastKeysPayload = keys
                 lastKeysSentTime = now
                 transmitted = true
             }
         }
-        return transmitted
+        return LightingApplyMetrics(
+            transmitted: transmitted,
+            packetCount: packetCount,
+            usedKeepaliveOnly: transmitted && !usedNonKeepalive
+        )
     }
 
     public func nextStreamRefreshDelay(now: TimeInterval, refreshInterval: TimeInterval?) -> TimeInterval {
@@ -540,17 +592,28 @@ public final class LightingSessionStateMachine {
         }
     }
 
-    private func send(command: UInt8, payload: [UInt8]) throws {
-        for offset in stride(from: 0, to: payload.count, by: session.transport.payloadCapacity) {
+    @discardableResult
+    private func send(command: UInt8, payload: [UInt8], interFragmentDelay: TimeInterval = 0) throws -> Int {
+        let offsets = Array(stride(from: 0, to: payload.count, by: session.transport.payloadCapacity))
+        for (index, offset) in offsets.enumerated() {
             let chunk = Array(payload[offset..<min(payload.count, offset + session.transport.payloadCapacity)])
             try session.request(command: command, offset: offset, length: chunk.count, payload: chunk)
+            if interFragmentDelay > 0 && index + 1 < offsets.count {
+                sleepAction(interFragmentDelay)
+            }
         }
+        return offsets.count
     }
 
-    private func sendFragments(_ fragments: [HIDRequest]) throws {
-        for req in fragments {
+    @discardableResult
+    private func sendFragments(_ fragments: [HIDRequest], interFragmentDelay: TimeInterval = 0) throws -> Int {
+        for (index, req) in fragments.enumerated() {
             try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
+            if interFragmentDelay > 0 && index + 1 < fragments.count {
+                sleepAction(interFragmentDelay)
+            }
         }
+        return fragments.count
     }
 
     private func restore(original: [UInt8], keysStarted: Bool, pixelsStarted: Bool) throws {

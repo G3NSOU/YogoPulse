@@ -50,6 +50,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
     public var pendingRecoveryTransport: YogoTransport?
     public var isSessionOpen: Bool
     public var isStreamingPaused: Bool
+    public var wirelessAdaptive: WirelessAdaptiveSnapshot?
     public var lastErrorMessage: String?
     public var lastUpdatedAt: Date
 
@@ -67,6 +68,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         pendingRecoveryTransport: YogoTransport? = nil,
         isSessionOpen: Bool = false,
         isStreamingPaused: Bool = false,
+        wirelessAdaptive: WirelessAdaptiveSnapshot? = nil,
         lastErrorMessage: String? = nil,
         lastUpdatedAt: Date = Date()
     ) {
@@ -83,6 +85,7 @@ public struct LightingEngineStatus: Equatable, Sendable {
         self.pendingRecoveryTransport = pendingRecoveryTransport
         self.isSessionOpen = isSessionOpen
         self.isStreamingPaused = isStreamingPaused
+        self.wirelessAdaptive = wirelessAdaptive
         self.lastErrorMessage = lastErrorMessage
         self.lastUpdatedAt = lastUpdatedAt
     }
@@ -152,7 +155,31 @@ public actor LightingEngine {
     private var backlightCalibration: BacklightColorCalibration = .neutral
     private var dotMatrixBrightness: Double = 1.0
     private var wirelessSmoothnessTier: WirelessSmoothnessTier = .conservative
+    private var adaptiveFPSController = WirelessAdaptiveFPSController()
+    private var typingActivityProvider: (@Sendable () -> TimeInterval)?
+    private var liveFrameMirrorEnabled: Bool = true
+    private var consecutiveTransientTimeouts: Int = 0
+    private var expectedWakeUptime: TimeInterval?
+    private var lastEmittedRoundedFPS: Int?
+    private var lastEmittedLoadState: WirelessLoadState?
+    private var lastEmittedStructuralKey: StructuralStatusKey?
     private var isStreamingPaused = false
+
+    private struct StructuralStatusKey: Equatable {
+        let phase: LightingEnginePhase
+        let selectedTransport: YogoTransport
+        let availableTransports: [YogoTransport]
+        let policy: LightingDisturbancePolicy
+        let activePixelLayerID: String?
+        let activeKeyLayerID: String?
+        let layerCount: Int
+        let activeLayerIDs: [String]
+        let hasPendingRecovery: Bool
+        let pendingRecoveryTransport: YogoTransport?
+        let isSessionOpen: Bool
+        let isStreamingPaused: Bool
+        let lastErrorMessage: String?
+    }
     private var hasPendingRecovery = false
     private var pendingRecoveryTransport: YogoTransport?
     private var lastErrorMessage: String?
@@ -689,9 +716,22 @@ public actor LightingEngine {
     public func setWirelessSmoothnessTier(_ tier: WirelessSmoothnessTier) async {
         guard wirelessSmoothnessTier != tier else { return }
         wirelessSmoothnessTier = tier
+        adaptiveFPSController.reset(now: uptimeProvider())
         if activeMachine != nil {
             await reconcile()
         } else {
+            emitStatus(at: nowProvider())
+        }
+    }
+
+    public func setTypingActivityProvider(_ provider: (@Sendable () -> TimeInterval)?) {
+        typingActivityProvider = provider
+    }
+
+    public func setLiveFrameMirrorEnabled(_ enabled: Bool) {
+        guard liveFrameMirrorEnabled != enabled else { return }
+        liveFrameMirrorEnabled = enabled
+        if enabled {
             emitStatus(at: nowProvider())
         }
     }
@@ -1142,7 +1182,7 @@ public actor LightingEngine {
 
     // MARK: - Private Reconciliation & Scheduling
 
-    private func reconcile(forceRefresh: Bool = false) async {
+    private func reconcile(forceRefresh: Bool = false, schedulerLag: TimeInterval = 0) async {
         let now = nowProvider()
         let uptime = uptimeProvider()
 
@@ -1174,45 +1214,46 @@ public actor LightingEngine {
         activeKeyLayerID = composite.activeKeyLayerID
         activeCompositeFrame = composite.frame
 
-        switch inspectRecoveryStore() {
-        case .corrupt(let error):
-            let shouldLog = phase != .error || lastErrorMessage != error.localizedDescription
-            cancelScheduler()
-            isCorruptRecoveryError = true
-            phase = .error
-            hasPendingRecovery = false
-            pendingRecoveryTransport = nil
-            lastErrorMessage = error.localizedDescription
-            emitStatus(at: now)
-            if shouldLog {
-                await diagnosticsLog.log(
-                    "恢复快照格式无效，已阻塞灯效会话: \(error.localizedDescription)",
-                    category: .lighting,
-                    level: .error,
-                    timestamp: now
-                )
-            }
-            return
-
-        case .none:
-            if hasPendingRecovery || isCorruptRecoveryError {
+        // Skip synchronous disk recovery reads while an active in-memory session is streaming.
+        if activeMachine == nil {
+            switch inspectRecoveryStore() {
+            case .corrupt(let error):
+                let shouldLog = phase != .error || lastErrorMessage != error.localizedDescription
+                cancelScheduler()
+                isCorruptRecoveryError = true
+                phase = .error
                 hasPendingRecovery = false
                 pendingRecoveryTransport = nil
-                isCorruptRecoveryError = false
-                if let monitorStartErrorMessage {
-                    phase = .error
-                    lastErrorMessage = monitorStartErrorMessage
-                } else {
-                    lastErrorMessage = nil
-                    if phase == .recoveryPending || phase == .error {
-                        phase = .idle
+                lastErrorMessage = error.localizedDescription
+                emitStatus(at: now)
+                if shouldLog {
+                    await diagnosticsLog.log(
+                        "恢复快照格式无效，已阻塞灯效会话: \(error.localizedDescription)",
+                        category: .lighting,
+                        level: .error,
+                        timestamp: now
+                    )
+                }
+                return
+
+            case .none:
+                if hasPendingRecovery || isCorruptRecoveryError {
+                    hasPendingRecovery = false
+                    pendingRecoveryTransport = nil
+                    isCorruptRecoveryError = false
+                    if let monitorStartErrorMessage {
+                        phase = .error
+                        lastErrorMessage = monitorStartErrorMessage
+                    } else {
+                        lastErrorMessage = nil
+                        if phase == .recoveryPending || phase == .error {
+                            phase = .idle
+                        }
                     }
                 }
-            }
 
-        case .pending(let record):
-            isCorruptRecoveryError = false
-            if activeMachine == nil {
+            case .pending(let record):
+                isCorruptRecoveryError = false
                 cancelScheduler()
                 hasPendingRecovery = true
                 pendingRecoveryTransport = record.transport
@@ -1325,7 +1366,16 @@ public actor LightingEngine {
             return
         }
 
-        let refreshInterval = effectiveStreamRefreshInterval(for: frame)
+        let refreshInterval = effectiveStreamRefreshInterval(for: frame, now: uptime)
+        let isWireless = (selectedTransport == .wireless)
+        let isTypingActive = isWireless && adaptiveFPSController.isTypingActive(
+            now: uptime,
+            lastTypingActivityUptime: typingActivityProvider?()
+        )
+        let interFragmentDelay = isWireless
+            ? adaptiveFPSController.recommendedInterFragmentDelay(isTypingActive: isTypingActive, now: uptime)
+            : 0
+        var applyMetrics = LightingApplyMetrics(transmitted: false, packetCount: 0, usedKeepaliveOnly: false)
         do {
             if activeMachine == nil {
                 let token = try deviceLock.acquire()
@@ -1338,19 +1388,25 @@ public actor LightingEngine {
                 )
                 activeTransport = selectedTransport
                 lastKeepaliveUptime = uptime
+                consecutiveTransientTimeouts = 0
+                adaptiveFPSController.reset(now: uptime)
             }
             let calibratedFrame = backlightCalibration.apply(to: frame)
             let outputFrame = DotMatrixBrightness.apply(dotMatrixBrightness, to: calibratedFrame)
             let restartedFullSession = (lastAppliedHasPixels && outputFrame.pixels == nil)
-            _ = try activeMachine?.apply(
-                frame: outputFrame,
-                now: uptime,
-                refreshInterval: refreshInterval,
-                forceRefresh: forceRefresh
-            )
+            if let machine = activeMachine {
+                applyMetrics = try machine.applyDetailed(
+                    frame: outputFrame,
+                    now: uptime,
+                    refreshInterval: refreshInterval,
+                    forceRefresh: forceRefresh,
+                    interFragmentDelay: interFragmentDelay
+                )
+            }
             if restartedFullSession {
                 lastKeepaliveUptime = uptime
             }
+            consecutiveTransientTimeouts = 0
             lastAppliedHasPixels = outputFrame.pixels != nil
             lastAppliedHasKeys = outputFrame.keys != nil
             hasPendingRecovery = false
@@ -1358,6 +1414,29 @@ public actor LightingEngine {
             lastErrorMessage = nil
             phase = .active
         } catch {
+            if Self.isTransientStreamTimeout(error),
+               (lastAppliedHasPixels || lastAppliedHasKeys),
+               activeMachine?.hasOpenSession == true,
+               availableTransports.contains(selectedTransport),
+               consecutiveTransientTimeouts < 4 {
+                consecutiveTransientTimeouts += 1
+                let errorUptime = uptimeProvider()
+                adaptiveFPSController.recordTransientTimeout(now: errorUptime)
+                activeMachine?.invalidatePixelDiffBaseline()
+                phase = .active
+                lastErrorMessage = nil
+                scheduleNextWake(after: 0.08)
+                emitStatus(at: now, onlyIfStructuralOrMirrorEnabled: true)
+                if consecutiveTransientTimeouts == 1 {
+                    await diagnosticsLog.log(
+                        "2.4G 灯效包偶发超时（已降频保同步重试）: \(error.localizedDescription)",
+                        category: .lighting,
+                        level: .notice,
+                        timestamp: now
+                    )
+                }
+                return
+            }
             activeMachine?.handleDisconnect()
             resetActiveSessionState()
             updateStateAfterSessionFailure(error: error)
@@ -1374,33 +1453,50 @@ public actor LightingEngine {
 
         let postApplyUptime = uptimeProvider()
         let sendElapsed = max(0, postApplyUptime - uptime)
+        if isWireless && applyMetrics.transmitted && applyMetrics.packetCount > 0 {
+            adaptiveFPSController.recordFrame(
+                sendDuration: sendElapsed,
+                packetCount: applyMetrics.packetCount,
+                schedulerLag: schedulerLag,
+                now: postApplyUptime,
+                isTypingActive: isTypingActive
+            )
+        }
+        let updatedRefreshInterval = effectiveStreamRefreshInterval(for: frame, now: postApplyUptime)
         let keepaliveDelay = max(0.01, 2.0 - max(0, postApplyUptime - (lastKeepaliveUptime ?? postApplyUptime)))
         let expiryDelay = earliestExpiryDelay(now: nowProvider())
-        let rawAnimationDelay = computeAnimationDelay(composite: composite, now: now)
+        let rawAnimationDelay = computeAnimationDelay(composite: composite, now: now, uptime: postApplyUptime)
         let animationDelay = rawAnimationDelay.isFinite ? max(0.005, rawAnimationDelay - sendElapsed) : .infinity
-        let streamRefreshDelay = activeMachine?.nextStreamRefreshDelay(now: postApplyUptime, refreshInterval: refreshInterval) ?? .infinity
+        let streamRefreshDelay = activeMachine?.nextStreamRefreshDelay(now: postApplyUptime, refreshInterval: updatedRefreshInterval) ?? .infinity
         let nextDelay = min(keepaliveDelay, expiryDelay, animationDelay, streamRefreshDelay)
         scheduleNextWake(after: nextDelay)
-        emitStatus(at: now)
+        emitStatus(at: now, onlyIfStructuralOrMirrorEnabled: true)
     }
 
     private func onSchedulerTick(generation: UInt64) async {
         guard generation == scheduleGeneration, !Task.isCancelled else { return }
         schedulerTask = nil
+        let tickUptime = uptimeProvider()
+        let schedulerLag: TimeInterval
+        if let expected = expectedWakeUptime {
+            schedulerLag = max(0, tickUptime - expected)
+        } else {
+            schedulerLag = 0
+        }
+        expectedWakeUptime = nil
 
         if let machine = activeMachine {
-            let uptime = uptimeProvider()
             let shouldUpdateKeepalive: Bool
             if let last = lastKeepaliveUptime {
-                shouldUpdateKeepalive = (uptime - last) >= 2.0
+                shouldUpdateKeepalive = (tickUptime - last) >= 2.0
             } else {
                 shouldUpdateKeepalive = true
             }
 
             do {
-                try machine.sendKeepaliveIfNeeded(now: uptime, interval: 2.0)
+                try machine.sendKeepaliveIfNeeded(now: tickUptime, interval: 2.0)
                 if shouldUpdateKeepalive {
-                    lastKeepaliveUptime = uptime
+                    lastKeepaliveUptime = tickUptime
                 }
             } catch {
                 machine.handleDisconnect()
@@ -1419,7 +1515,7 @@ public actor LightingEngine {
             }
         }
 
-        await reconcile()
+        await reconcile(schedulerLag: schedulerLag)
     }
 
     private func recoveryCandidateTransports(for record: SessionRecoveryRecord) -> [(transport: YogoTransport, allowCrossTransport: Bool)] {
@@ -1578,8 +1674,21 @@ public actor LightingEngine {
         lastKeepaliveUptime = nil
         lastAppliedHasPixels = false
         lastAppliedHasKeys = false
+        consecutiveTransientTimeouts = 0
+        expectedWakeUptime = nil
+        adaptiveFPSController.reset(now: uptimeProvider())
         lockToken?.release()
         lockToken = nil
+    }
+
+    private static func isTransientStreamTimeout(_ error: Error) -> Bool {
+        switch error {
+        case YogoHIDError.timeout(0x3C), YogoHIDError.timeout(0x2E),
+             LightingSessionError.timeout(0x3C), LightingSessionError.timeout(0x2E):
+            return true
+        default:
+            return false
+        }
     }
 
     private func pruneExpiredLayers(at now: Date) {
@@ -1598,18 +1707,34 @@ public actor LightingEngine {
         return earliest
     }
 
-    private func effectiveStreamRefreshInterval(for frame: LightingFrame) -> TimeInterval? {
+    private func effectiveStreamRefreshInterval(for frame: LightingFrame, now: TimeInterval) -> TimeInterval? {
         guard let configured = streamRefreshInterval, configured.isFinite, configured > 0 else {
             return nil
         }
-        let minInterval = 1.0 / selectedTransport.maxAnimationFPS(
-            includesBacklight: frame.keys != nil,
-            wirelessTier: wirelessSmoothnessTier
-        )
-        return max(configured, minInterval)
+        let cappedConfigured = (selectedTransport == .wireless)
+            ? min(configured, LightingSessionStateMachine.wirelessStreamRefreshInterval)
+            : configured
+        let maxFPS = currentMaxAnimationFPS(includesBacklight: frame.keys != nil, uptime: now)
+        let minInterval = 1.0 / maxFPS
+        return max(cappedConfigured, minInterval)
     }
 
-    private func computeAnimationDelay(composite: LightingCompositeResult, now: Date) -> TimeInterval {
+    private func currentMaxAnimationFPS(includesBacklight: Bool, uptime: TimeInterval) -> Double {
+        if selectedTransport == .wireless {
+            return adaptiveFPSController.currentMaxFPS(
+                includesBacklight: includesBacklight,
+                tier: wirelessSmoothnessTier,
+                now: uptime,
+                lastTypingActivityUptime: typingActivityProvider?()
+            )
+        }
+        return selectedTransport.maxAnimationFPS(
+            includesBacklight: includesBacklight,
+            wirelessTier: wirelessSmoothnessTier
+        )
+    }
+
+    private func computeAnimationDelay(composite: LightingCompositeResult, now: Date, uptime: TimeInterval) -> TimeInterval {
         let winningIDs = Set([composite.activePixelLayerID, composite.activeKeyLayerID].compactMap { $0 })
         var minimumDelay: TimeInterval = .infinity
         for id in winningIDs {
@@ -1619,10 +1744,7 @@ public actor LightingEngine {
             let isAdvancing = anim.loops || elapsed < anim.duration
             guard isAdvancing else { continue }
             let safeFPS = fps.isFinite ? fps : 3.0
-            let maxFPS = selectedTransport.maxAnimationFPS(
-                includesBacklight: composite.frame?.keys != nil,
-                wirelessTier: wirelessSmoothnessTier
-            )
+            let maxFPS = currentMaxAnimationFPS(includesBacklight: composite.frame?.keys != nil, uptime: uptime)
             let clampedFPS = min(maxFPS, max(1.0, safeFPS))
             minimumDelay = min(minimumDelay, 1.0 / clampedFPS)
         }
@@ -1642,15 +1764,17 @@ public actor LightingEngine {
         scheduleGeneration &+= 1
         schedulerTask?.cancel()
         schedulerTask = nil
+        expectedWakeUptime = nil
     }
 
     private func scheduleNextWake(after delay: TimeInterval) {
         cancelScheduler()
         guard delay.isFinite else { return }
         let clampedDelay = max(0.001, delay)
+        expectedWakeUptime = uptimeProvider() + clampedDelay
         let generation = scheduleGeneration
         let clock = sleepClock
-        schedulerTask = Task { [weak self] in
+        schedulerTask = Task(priority: .userInitiated) { [weak self] in
             do {
                 try await clock(clampedDelay)
             } catch {
@@ -1661,7 +1785,7 @@ public actor LightingEngine {
         }
     }
 
-    private func emitStatus(at date: Date) {
+    private func emitStatus(at date: Date, onlyIfStructuralOrMirrorEnabled: Bool = false) {
         let activeLayerIDs = layerEntries.values
             .sorted { left, right in
                 if left.spec.priority != right.spec.priority {
@@ -1670,6 +1794,45 @@ public actor LightingEngine {
                 return left.revision > right.revision
             }
             .map(\.spec.id)
+
+        let adaptiveSnapshot: WirelessAdaptiveSnapshot?
+        if selectedTransport == .wireless && phase == .active {
+            adaptiveSnapshot = adaptiveFPSController.snapshot(
+                includesBacklight: activeCompositeFrame?.keys != nil,
+                tier: wirelessSmoothnessTier,
+                now: uptimeProvider(),
+                lastTypingActivityUptime: typingActivityProvider?()
+            )
+        } else {
+            adaptiveSnapshot = nil
+        }
+
+        let structuralKey = StructuralStatusKey(
+            phase: phase,
+            selectedTransport: selectedTransport,
+            availableTransports: availableTransports,
+            policy: currentPolicy,
+            activePixelLayerID: activePixelLayerID,
+            activeKeyLayerID: activeKeyLayerID,
+            layerCount: layerEntries.count,
+            activeLayerIDs: activeLayerIDs,
+            hasPendingRecovery: hasPendingRecovery,
+            pendingRecoveryTransport: pendingRecoveryTransport,
+            isSessionOpen: activeMachine?.hasOpenSession ?? false,
+            isStreamingPaused: isStreamingPaused,
+            lastErrorMessage: lastErrorMessage
+        )
+        let roundedFPS = adaptiveSnapshot.map { Int($0.effectiveFPS.rounded()) }
+        let loadState = adaptiveSnapshot?.loadState
+        let adaptiveChangedSignificantly: Bool
+        if lastEmittedLoadState != loadState {
+            adaptiveChangedSignificantly = true
+        } else if let prev = lastEmittedRoundedFPS, let next = roundedFPS {
+            adaptiveChangedSignificantly = abs(next - prev) >= 2
+        } else {
+            adaptiveChangedSignificantly = (lastEmittedRoundedFPS != roundedFPS)
+        }
+        let structuralChanged = (lastEmittedStructuralKey != structuralKey) || adaptiveChangedSignificantly
 
         let status = LightingEngineStatus(
             phase: phase,
@@ -1685,10 +1848,19 @@ public actor LightingEngine {
             pendingRecoveryTransport: pendingRecoveryTransport,
             isSessionOpen: activeMachine?.hasOpenSession ?? false,
             isStreamingPaused: isStreamingPaused,
+            wirelessAdaptive: adaptiveSnapshot,
             lastErrorMessage: lastErrorMessage,
             lastUpdatedAt: date
         )
         lastStatus = status
+
+        if onlyIfStructuralOrMirrorEnabled && !liveFrameMirrorEnabled && !structuralChanged {
+            return
+        }
+
+        lastEmittedStructuralKey = structuralKey
+        lastEmittedRoundedFPS = roundedFPS
+        lastEmittedLoadState = loadState
         for continuation in statusContinuations.values {
             continuation.yield(status)
         }

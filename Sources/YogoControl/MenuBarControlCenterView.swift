@@ -30,7 +30,7 @@ struct MenuBarControlCenterView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption2)
-                    Text("2.4G 背光限幅 3 FPS，动画可能掉帧")
+                    Text(wirelessBacklightWarningText)
                         .font(.caption2.weight(.medium))
                     Spacer(minLength: 0)
                 }
@@ -596,6 +596,14 @@ struct MenuBarControlCenterView: View {
         coordinator.selectedTransport == .wireless && coordinator.disturbancePolicy != .pixelsOnly
     }
 
+    private var wirelessBacklightWarningText: String {
+        let tier = coordinator.wirelessSmoothnessTier
+        if tier == .adaptive {
+            return "2.4G 含背光自适应 3–6 FPS，打字或高负载自动让位"
+        }
+        return "2.4G 背光限幅 \(Int(tier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧"
+    }
+
     private var policySymbol: String {
         switch coordinator.disturbancePolicy {
         case .dotMatrixWithUrgentBacklight: "circle.lefthalf.filled"
@@ -718,6 +726,7 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
         let panel = ensurePanel()
         resizeAndPositionPanel(panel)
         panel.makeKeyAndOrderFront(nil)
+        coordinator.setMenuBarPopoverVisible(true)
         NSApp.activate(ignoringOtherApps: true)
         installDismissMonitors()
         Task { @MainActor [weak self] in
@@ -733,6 +742,7 @@ final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     func closePanel() {
         removeDismissMonitors()
         panel?.orderOut(nil)
+        coordinator.setMenuBarPopoverVisible(false)
     }
 
     @objc private func togglePanel(_ sender: Any?) {

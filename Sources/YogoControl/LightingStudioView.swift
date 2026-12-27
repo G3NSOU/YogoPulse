@@ -157,7 +157,11 @@ struct LightingStudioView: View {
                 if coordinator.selectedTransport == .wireless && draftHasKeys {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                        Text("2.4G 下含背光动画当前档位限幅 \(Int(coordinator.wirelessSmoothnessTier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧（有线 USB 支持最高 30 FPS）")
+                        Text(
+                            coordinator.wirelessSmoothnessTier == .adaptive
+                                ? "2.4G 下含背光动画自适应 3–6 FPS，打字或高负载自动让位防卡键（有线 USB 支持最高 30 FPS）"
+                                : "2.4G 下含背光动画当前档位限幅 \(Int(coordinator.wirelessSmoothnessTier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧（有线 USB 支持最高 30 FPS）"
+                        )
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }

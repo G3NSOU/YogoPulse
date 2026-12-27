@@ -1,38 +1,43 @@
 import Foundation
 
-/// Configurable 2.4G wireless animation cap. Default stays `.conservative`
-/// until verified with `yogopulse-cli wireless-bench` and real typing tests.
+/// Configurable 2.4G wireless animation cap. Default is `.adaptive`, smoothly
+/// scaling between 6 and 20 FPS based on host load, RTT, and typing activity.
 public enum WirelessSmoothnessTier: String, CaseIterable, Codable, Hashable, Sendable {
+    case adaptive
     case conservative
     case balanced
     case smooth
 
     public var label: String {
         switch self {
+        case .adaptive: "自适应（6–20 FPS）"
         case .conservative: "保守（6 / 3 FPS）"
         case .balanced: "均衡（12 / 6 FPS）"
-        case .smooth: "流畅实验（20 / 10 FPS）"
+        case .smooth: "固定高速（20 / 10 FPS）"
         }
     }
 
     public var shortLabel: String {
         switch self {
+        case .adaptive: "自适应"
         case .conservative: "保守"
         case .balanced: "均衡"
-        case .smooth: "流畅实验"
+        case .smooth: "固定高速"
         }
     }
 
     public var summary: String {
         switch self {
+        case .adaptive: "推荐默认：轻载自动升至 20 FPS，打字或高负载自动降至 6 FPS 保同步防卡键"
         case .conservative: "默认安全值：纯点阵最高 6 FPS，含背光最高 3 FPS"
         case .balanced: "差分优化后均衡档：纯点阵最高 12 FPS，含背光最高 6 FPS"
-        case .smooth: "实验高帧率档：纯点阵最高 20 FPS，含背光最高 10 FPS（建议先跑 wireless-bench）"
+        case .smooth: "固定高速档：纯点阵最高 20 FPS，含背光最高 10 FPS（打字时仍自动保护限幅）"
         }
     }
 
     public func maxFPS(includesBacklight: Bool) -> Double {
         switch self {
+        case .adaptive: includesBacklight ? 6.0 : 20.0
         case .conservative: includesBacklight ? 3.0 : 6.0
         case .balanced: includesBacklight ? 6.0 : 12.0
         case .smooth: includesBacklight ? 10.0 : 20.0

@@ -323,6 +323,7 @@ struct OnboardSettingsTransactionTests {
             streamRefreshInterval: nil
         )
         await engine.start()
+        await engine.setWirelessSmoothnessTier(.adaptive)
 
         let anim = try LightingBuiltInPresets.makeStarterTemplate(name: "test", includeBacklight: false)
         await engine.upsertLayer(EngineLayerSpec(id: "live", priority: .aiWorking, content: .animation(anim, framesPerSecond: 20.0), startedAt: clock.now))
@@ -350,6 +351,189 @@ struct OnboardSettingsTransactionTests {
 
         await engine.setStreamingPaused(false)
         #expect(await engine.status().phase == .active)
+
+        await engine.stop()
+    }
+
+    @Test("LightingEngine tolerates transient 2.4G 0x3C timeouts, disconnects after repeated failures, skips per-frame disk reads, and gates hidden UI broadcasts")
+    func wirelessStabilityResilienceAndMirrorGating() async throws {
+        final class CountingRecoveryStore: RecoveryStore, @unchecked Sendable {
+            private let lock = OSAllocatedUnfairLock(initialState: (record: Optional<SessionRecoveryRecord>.none, loadCount: 0))
+            var loadCount: Int { lock.withLock { $0.loadCount } }
+            var record: SessionRecoveryRecord? { lock.withLock { $0.record } }
+            func load() throws -> SessionRecoveryRecord? {
+                lock.withLock { s in
+                    s.loadCount += 1
+                    return s.record
+                }
+            }
+            func save(_ record: SessionRecoveryRecord) throws {
+                lock.withLock { $0.record = record }
+            }
+            func clear() throws {
+                lock.withLock { $0.record = nil }
+            }
+        }
+
+        final class TimeoutInjectableSession: HIDTransportSession, @unchecked Sendable {
+            private struct S {
+                var config64: [UInt8]
+                var timeoutsRemainingFor3C: Int = 0
+                var pixelRequests: [(offset: Int, length: Int)] = []
+            }
+            let transport: YogoTransport = .wireless
+            private let state: OSAllocatedUnfairLock<S>
+
+            init() {
+                var cfg = [UInt8](repeating: 0, count: 64)
+                cfg[30] = 5
+                self.state = OSAllocatedUnfairLock(initialState: S(config64: cfg))
+            }
+
+            var isRemoved: Bool { false }
+            var pixelRequests: [(offset: Int, length: Int)] { state.withLock { $0.pixelRequests } }
+            func setTimeoutsFor3C(_ count: Int) { state.withLock { $0.timeoutsRemainingFor3C = count } }
+            func resetPixelRequests() { state.withLock { $0.pixelRequests.removeAll() } }
+
+            func open() throws {}
+            func close() {}
+            func deviceIdentity(info: YogoDeviceInfo) -> HIDDeviceIdentity {
+                HIDDeviceIdentity(
+                    transport: transport,
+                    vendorID: info.vendorID,
+                    productID: info.productID,
+                    firmwareVersion: info.firmwareVersion,
+                    serialNumber: "MOCK-TIMEOUT",
+                    locationID: 888
+                )
+            }
+
+            @discardableResult
+            func request(command: UInt8, offset: Int, length: Int, payload: [UInt8]) throws -> [UInt8] {
+                try state.withLock { s in
+                    if command == 0x3C {
+                        s.pixelRequests.append((offset, length))
+                        if s.timeoutsRemainingFor3C > 0 {
+                            s.timeoutsRemainingFor3C -= 1
+                            throw YogoHIDError.timeout(0x3C)
+                        }
+                        s.config64[30] = 0
+                    } else if command == 0x14 {
+                        return Array(s.config64[offset..<min(s.config64.count, offset + length)])
+                    } else if command == 0x15, offset + payload.count <= s.config64.count {
+                        s.config64.replaceSubrange(offset..<(offset + payload.count), with: payload)
+                    }
+                    return []
+                }
+            }
+
+            func read(command: UInt8, count: Int) throws -> [UInt8] {
+                if command == 0x12 { return makeValidInfo39() }
+                if command == 0x14 { return state.withLock { Array($0.config64.prefix(count)) } }
+                return [UInt8](repeating: 0, count: count)
+            }
+        }
+
+        let session = TimeoutInjectableSession()
+        let recoveryStore = CountingRecoveryStore()
+        let clock = MockTimeClock()
+        let sleepClock = MockSleepClock()
+        let engine = LightingEngine(
+            initialTransport: .wireless,
+            transportMonitor: Stage2StaticMonitor([.wireless]),
+            recoveryStore: recoveryStore,
+            deviceLock: MockDeviceLock(),
+            lifecycleObserver: Stage2NoopLifecycle(),
+            sessionFactory: { _ in session },
+            nowProvider: { clock.now },
+            uptimeProvider: { clock.uptime },
+            sleepClock: { try await sleepClock.sleep(for: $0) },
+            streamRefreshInterval: nil
+        )
+        await engine.start()
+        await engine.setWirelessSmoothnessTier(.adaptive)
+
+        let emittedCount = OSAllocatedUnfairLock(initialState: 0)
+        let stream = await engine.statusStream()
+        let observer = Task {
+            for await _ in stream {
+                emittedCount.withLock { $0 += 1 }
+            }
+        }
+        defer { observer.cancel() }
+
+        // Re-create a clear 2-frame looping pixel animation so every 0.1s step differs.
+        let frameA = try LightingFrame(pixels: Array(repeating: RGBColor(red: 0, green: 200, blue: 255), count: 36))
+        let frameB = try LightingFrame(pixels: Array(repeating: RGBColor(red: 255, green: 120, blue: 0), count: 36))
+        let anim = try LightingAnimation(
+            name: "wireless-anim",
+            duration: 0.2,
+            loops: true,
+            interpolation: .step,
+            keyframes: [
+                LightingKeyframe(time: 0.0, frame: frameA),
+                LightingKeyframe(time: 0.1, frame: frameB)
+            ]
+        )
+        await engine.upsertLayer(EngineLayerSpec(id: "live", priority: .aiWorking, content: .animation(anim, framesPerSecond: 12.0), startedAt: clock.now))
+        #expect(await engine.status().phase == .active)
+
+        let loadsAfterStart = recoveryStore.loadCount
+        // Disable live mirror and advance several frames: no extra disk recovery loads or redundant UI broadcasts.
+        await engine.setLiveFrameMirrorEnabled(false)
+        try? await Task.sleep(for: .milliseconds(25))
+        let emittedBeforeFrames = emittedCount.withLock { $0 }
+
+        for _ in 0..<4 {
+            clock.advance(by: 0.1)
+            _ = try await sleepClock.waitUntilScheduled()
+            try sleepClock.fireNext()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(recoveryStore.loadCount == loadsAfterStart)
+        let emittedAfterHiddenFrames = emittedCount.withLock { $0 }
+        #expect(emittedAfterHiddenFrames == emittedBeforeFrames)
+
+        // Re-enabling live mirror immediately emits the latest frame snapshot.
+        await engine.setLiveFrameMirrorEnabled(true)
+        try? await Task.sleep(for: .milliseconds(25))
+        #expect(emittedCount.withLock { $0 } > emittedAfterHiddenFrames)
+
+        // Single/double transient 0x3C timeouts keep the session alive and resend a full frame on recovery.
+        session.resetPixelRequests()
+        session.setTimeoutsFor3C(2)
+        clock.advance(by: 0.1)
+        _ = try await sleepClock.waitUntilScheduled()
+        try sleepClock.fireNext()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await engine.status().phase == .active)
+        #expect(await engine.status().wirelessAdaptive?.transientDropCount == 1)
+
+        clock.advance(by: 0.08)
+        _ = try await sleepClock.waitUntilScheduled()
+        try sleepClock.fireNext()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await engine.status().phase == .active)
+
+        // Recovery frame after clearing timeouts resets diff baseline (sends offset 0 full frame) and stays active.
+        session.resetPixelRequests()
+        clock.advance(by: 0.08)
+        _ = try await sleepClock.waitUntilScheduled()
+        try sleepClock.fireNext()
+        try? await Task.sleep(for: .milliseconds(25))
+        #expect(await engine.status().phase == .active)
+        #expect(session.pixelRequests.contains(where: { $0.offset == 0 && $0.length == 24 }))
+
+        // Five consecutive 0x3C timeouts safely tear down into recoveryPending.
+        session.setTimeoutsFor3C(10)
+        for _ in 0..<5 {
+            clock.advance(by: 0.08)
+            _ = try await sleepClock.waitUntilScheduled()
+            try sleepClock.fireNext()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await engine.status().phase == .recoveryPending)
+        #expect(recoveryStore.record != nil)
 
         await engine.stop()
     }

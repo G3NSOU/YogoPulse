@@ -331,13 +331,15 @@ struct OnboardStage2Tests {
         // Wireless smoothness tiers and backward-compatible default.
         #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: false) == 6.0)
         #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: true) == 3.0)
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: false, wirelessTier: .adaptive) == 20.0)
+        #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: true, wirelessTier: .adaptive) == 6.0)
         #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: false, wirelessTier: .balanced) == 12.0)
         #expect(YogoTransport.wireless.maxAnimationFPS(includesBacklight: true, wirelessTier: .smooth) == 10.0)
         #expect(YogoTransport.wired.maxAnimationFPS(includesBacklight: true, wirelessTier: .conservative) == 30.0)
 
-        // Old AppPreferences JSON without wirelessSmoothnessTier decodes cleanly as .conservative.
+        // Old AppPreferences JSON without wirelessSmoothnessTier decodes cleanly as .adaptive.
         let legacyJSON = #"{"preferredTransport":"wireless","disturbancePolicy":"dotMatrixWithUrgentBacklight"}"#
         let decodedPrefs = try? JSONDecoder().decode(AppPreferences.self, from: Data(legacyJSON.utf8))
-        #expect(decodedPrefs?.wirelessSmoothnessTier == .conservative)
+        #expect(decodedPrefs?.wirelessSmoothnessTier == .adaptive)
     }
 }

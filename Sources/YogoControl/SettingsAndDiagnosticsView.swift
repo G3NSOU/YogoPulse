@@ -71,7 +71,7 @@ struct SettingsAndDiagnosticsView: View {
                     policyOptionCard(
                         policy: .bothChannels,
                         title: "点阵与背光均联动",
-                        detail: "全通道跟随活动图层（2.4G 下限幅 3 FPS）",
+                        detail: "全通道跟随活动图层（2.4G 下自适应 3–6 FPS 或按档位限幅）",
                         symbol: "sun.max.fill"
                     )
                     policyOptionCard(
@@ -86,7 +86,11 @@ struct SettingsAndDiagnosticsView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
-                        Text("当前处于 2.4G 接收器模式，开启背光同步时限幅 3 FPS，动画可能掉帧；有线 USB 支持最高 30 FPS。")
+                        Text(
+                            coordinator.wirelessSmoothnessTier == .adaptive
+                                ? "当前处于 2.4G 接收器模式，含背光动画自适应 3–6 FPS，打字或高负载自动让位防卡键；有线 USB 支持最高 30 FPS。"
+                                : "当前处于 2.4G 接收器模式，开启背光同步时限幅 \(Int(coordinator.wirelessSmoothnessTier.maxFPS(includesBacklight: true))) FPS，动画可能掉帧；有线 USB 支持最高 30 FPS。"
+                        )
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -465,7 +469,24 @@ struct SettingsAndDiagnosticsView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
-                        StatusChip(text: "差分发包 + 单包保活已开启", color: .green, filled: false)
+                        if coordinator.selectedTransport == .wireless,
+                           coordinator.engineStatus.phase == .active,
+                           let adaptive = coordinator.engineStatus.wirelessAdaptive {
+                            let chipColor: Color = {
+                                switch adaptive.loadState {
+                                case .light: .green
+                                case .moderate: .blue
+                                case .heavy, .typingYield: .orange
+                                }
+                            }()
+                            StatusChip(
+                                text: "\(Int(adaptive.effectiveFPS.rounded())) FPS · \(adaptive.loadState.label)",
+                                color: chipColor,
+                                filled: false
+                            )
+                        } else {
+                            StatusChip(text: "差分发包 + 单包保活已开启", color: .green, filled: false)
+                        }
                     }
                     CapsuleSegmentedControl(
                         selection: Binding<WirelessSmoothnessTier>(
@@ -473,12 +494,12 @@ struct SettingsAndDiagnosticsView: View {
                             set: { tier in Task { await coordinator.setWirelessSmoothnessTier(tier) } }
                         ),
                         options: WirelessSmoothnessTier.allCases.map {
-                            CapsuleSegmentOption(value: $0, label: $0.label)
+                            CapsuleSegmentOption(value: $0, label: $0.shortLabel)
                         },
                         style: .regular,
                         expandsToFill: true
                     )
-                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 yogopulse-cli wireless-bench 确认打字零干扰后再上调。）")
+                    Text(coordinator.wirelessSmoothnessTier.summary + "（建议在 L3 运行 yogopulse-cli wireless-bench 确认打字零干扰后再切换固定高速档。）")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

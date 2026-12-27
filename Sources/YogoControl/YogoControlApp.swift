@@ -47,6 +47,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let window = ensureConsoleWindow(coordinator: coordinator)
         window.makeKeyAndOrderFront(nil)
+        coordinator.setConsoleWindowVisible(true)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -79,9 +80,11 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func consoleWindowDidAppear() {
         prepareToShowConsoleWindow()
+        coordinator?.setConsoleWindowVisible(true)
     }
 
     func consoleWindowDidDisappear() {
+        coordinator?.setConsoleWindowVisible(false)
         scheduleDockVisibilitySync()
     }
 
@@ -91,6 +94,7 @@ final class YogoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             coordinator?.completeOnboarding()
             scheduleDockVisibilitySync()
         } else if closed == consoleWindow {
+            coordinator?.setConsoleWindowVisible(false)
             scheduleDockVisibilitySync()
         }
     }

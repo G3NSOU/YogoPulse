@@ -769,7 +769,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         hasCompletedOnboarding: Bool = false,
         keyboardVisualStyle: KeyboardVisualStyle = .realistic,
         enable3DDotMatrixCloseUp: Bool = true,
-        wirelessSmoothnessTier: WirelessSmoothnessTier = .conservative
+        wirelessSmoothnessTier: WirelessSmoothnessTier = .adaptive
     ) {
         self.preferredTransport = preferredTransport
         self.disturbancePolicy = disturbancePolicy
@@ -819,7 +819,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.hasCompletedOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
         self.keyboardVisualStyle = try container.decodeIfPresent(KeyboardVisualStyle.self, forKey: .keyboardVisualStyle) ?? .realistic
         self.enable3DDotMatrixCloseUp = try container.decodeIfPresent(Bool.self, forKey: .enable3DDotMatrixCloseUp) ?? true
-        self.wirelessSmoothnessTier = try container.decodeIfPresent(WirelessSmoothnessTier.self, forKey: .wirelessSmoothnessTier) ?? .conservative
+        self.wirelessSmoothnessTier = try container.decodeIfPresent(WirelessSmoothnessTier.self, forKey: .wirelessSmoothnessTier) ?? .adaptive
     }
 }
 
