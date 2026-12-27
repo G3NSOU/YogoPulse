@@ -14,12 +14,13 @@
 
 ## 技术栈与安全红线
 
-- **纯原生 Swift**：使用 Apple Swift 6.4 工具链、Swift 6 严格并发模式、SwiftPM、SwiftUI / AppKit / IOKit（macOS 14+ target），**零第三方框架或外部运行时脚本依赖**（项目自带构建/测试脚本除外）。
+- **纯原生 Swift**：使用 Apple Swift 6.4 工具链、Swift 6 严格并发模式、SwiftPM、SwiftUI / AppKit / IOKit（macOS 15.0+ target），**零第三方框架或外部运行时脚本依赖**（项目自带构建/测试脚本除外）。
 - **硬件与固件边界**：仅适配有线 USB（`0x119B`）与 2.4G（`0x11FF`），蓝牙保持普通键盘功能；保留原厂 `1.26` 固件与板载配置/宏，不刷机、不盲写键位矩阵。键盘物理开关处于 2.4G 档位时有线接口仅充电。
 - **零打扰发现原则**：普通设备发现与启动读取不发送动态灯效或持久配置；长连接仅在 `idle → active` 时读一次 `0x14` 快照并写恢复记录，状态切换只换帧不写 `0x15`，全部结束或睡眠/退出前再统一恢复。
-- **默认打扰策略（方案 A）与差异化帧率**：点阵显示 AI/小组件，全键背光保留原厂效果，仅 `awaitingUser` / `failed` 及显式预览/场景常驻可接管背光。2.4G 默认仅刷 6×6 点阵（保留背光同步能力不删除，用户切到背光同步时需提示动画可能掉帧）；有线 USB 放开高帧率上限（最高 15 FPS）。
+- **默认打扰策略（方案 A）与差异化帧率**：点阵显示 AI/小组件，全键背光保留原厂效果，仅 `awaitingUser` / `failed` 及显式预览/场景常驻可接管背光。有线 USB 最高 30 FPS；2.4G 采用最小脏区间差分发包与自适应 `6–20 FPS`（含背光 `3–6 FPS`）+ 400ms 打字避让（保留背光同步能力不删除）。
+- **GitHub Release 命名与正文规范**：Release 标题与正文首行主标题统一使用标准格式 `YogoPulse vX.Y.Z` / `## YogoPulse vX.Y.Z`，禁止在版本号后添加括号标注（如 `（最新正式版）`、`（Build 1）` 或日期后缀）。
 - **签名与安装**：构建统一走 `scripts/build-app.sh`（优先使用本地证书 `YogoPulse Local Dev`，否则沿用已信任的 `YogoControl Local Dev`）；自 2026-12-21 起用户已常驻授权：每轮 L3 真机检查点交接前，由 AGY 先优雅退出旧版/开发版 `YogoPulse`，再运行 `scripts/install-app.sh debug --restart` 覆盖安装最新签名版 `/Applications/YogoPulse.app` 并启动（确保输入监控/辅助功能 TCC 授权稳定绑定在 `/Applications/YogoPulse.app`，Bundle ID 为 `local.yogopulse.app`，CLI 为 `yogopulse-cli`，配置目录为 `~/Library/Application Support/YogoPulse`）。未经授权不发送改变物理键盘灯效的真机报文，不发布远程仓库。
-- **架构边界**：`probes/` 仅作历史参考；App 与 CLI 共用 `YogoCore` / `YogoHID`；正式视觉 UI 与 App Icon 统一留到 M5。
+- **架构边界**：`probes/` 仅作历史参考；App 与 CLI 共用 `YogoCore` / `YogoHID`；正式 UI 与图标已按 v1.0–v1.3 基线落地。
 
 ## 开发与真机同步验证机制（Checkpoint 驱动）
 
