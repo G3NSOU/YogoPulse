@@ -390,4 +390,46 @@ struct OnboardStage2Tests {
         #expect(timestamped.count == 30)
         #expect(entries.contains(OnboardSettingsCodec.settingsLatestFileName))
     }
+
+    @Test("WiredPreferredTransportPolicy handles startup fallback, retries, wired priority, manual override and unhealthy wired")
+    func wiredPreferredAutoSwitchingPolicy() {
+        // Empty available list keeps current.
+        #expect(WiredPreferredTransportPolicy.decide(selected: .wired, available: [], manualOverride: nil, isWiredHealthy: true) == .keepCurrent)
+
+        // Startup with only 2.4G online auto-switches to 2.4G with backoff retries.
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wired, available: [.wireless], manualOverride: nil, isWiredHealthy: true)
+                == .probeAndSwitch(target: .wireless, retryDelaysSeconds: WiredPreferredTransportPolicy.wirelessFallbackRetryDelays)
+        )
+
+        // Reattaching wired switches back automatically (even without prior fallback memory flag).
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wireless, available: [.wired, .wireless], manualOverride: nil, isWiredHealthy: true)
+                == .probeAndSwitch(target: .wired, retryDelaysSeconds: WiredPreferredTransportPolicy.wiredAttachRetryDelays)
+        )
+
+        // Explicit manual override to wireless holds while both are attached.
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wireless, available: [.wired, .wireless], manualOverride: .wireless, isWiredHealthy: true)
+                == .keepCurrent
+        )
+
+        // Unhealthy wired with 2.4G online falls back to 2.4G even if wired is still enumerated.
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wired, available: [.wired, .wireless], manualOverride: nil, isWiredHealthy: false)
+                == .probeAndSwitch(target: .wireless, retryDelaysSeconds: WiredPreferredTransportPolicy.wirelessFallbackRetryDelays)
+        )
+
+        // Already selected healthy wired keeps current.
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wired, available: [.wired, .wireless], manualOverride: nil, isWiredHealthy: true)
+                == .keepCurrent
+        )
+
+        // Unplugged wireless with only wired online switches to wired even if manualOverride was wireless.
+        #expect(
+            WiredPreferredTransportPolicy.decide(selected: .wireless, available: [.wired], manualOverride: .wireless, isWiredHealthy: true)
+                == .probeAndSwitch(target: .wired, retryDelaysSeconds: WiredPreferredTransportPolicy.wiredAttachRetryDelays)
+        )
+    }
 }

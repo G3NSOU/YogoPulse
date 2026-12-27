@@ -76,6 +76,59 @@ public enum YogoTransport: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum TransportSwitchDecision: Equatable, Sendable {
+    case keepCurrent
+    case probeAndSwitch(target: YogoTransport, retryDelaysSeconds: [TimeInterval])
+}
+
+/// Wired-preferred dual-mode auto-switching policy.
+/// - Prefers wired USB whenever it is present and healthy (unless user explicitly overrode to `.wireless`).
+/// - Automatically probes and falls back to 2.4G with backoff retries when wired disappears or fails.
+public enum WiredPreferredTransportPolicy {
+    public static let wirelessFallbackRetryDelays: [TimeInterval] = [0.8, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
+    public static let wiredAttachRetryDelays: [TimeInterval] = [0.4, 1.0, 1.8]
+
+    public static func decide(
+        selected: YogoTransport,
+        available: [YogoTransport],
+        manualOverride: YogoTransport?,
+        isWiredHealthy: Bool
+    ) -> TransportSwitchDecision {
+        guard !available.isEmpty else { return .keepCurrent }
+
+        let wiredAvailable = available.contains(.wired)
+        let wirelessAvailable = available.contains(.wireless)
+
+        if manualOverride == selected && available.contains(selected) {
+            if !(selected == .wired && !isWiredHealthy) {
+                return .keepCurrent
+            }
+        }
+
+        // Wired preferred whenever wired is attached and healthy, unless explicitly overridden to wireless.
+        if wiredAvailable && isWiredHealthy && selected != .wired && manualOverride != .wireless {
+            return .probeAndSwitch(target: .wired, retryDelaysSeconds: wiredAttachRetryDelays)
+        }
+
+        // Auto fallback to 2.4G when wired is absent or unhealthy and 2.4G receiver is present.
+        if selected == .wired && (!wiredAvailable || !isWiredHealthy) && wirelessAvailable {
+            return .probeAndSwitch(target: .wireless, retryDelaysSeconds: wirelessFallbackRetryDelays)
+        }
+
+        // Single-endpoint fallback when the selected transport is absent.
+        if !available.contains(selected) {
+            if wiredAvailable && isWiredHealthy {
+                return .probeAndSwitch(target: .wired, retryDelaysSeconds: wiredAttachRetryDelays)
+            }
+            if wirelessAvailable {
+                return .probeAndSwitch(target: .wireless, retryDelaysSeconds: wirelessFallbackRetryDelays)
+            }
+        }
+
+        return .keepCurrent
+    }
+}
+
 public enum YogoProtocolError: Error, LocalizedError, Equatable {
     case invalidRequest
     case malformedResponse
