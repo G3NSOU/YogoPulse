@@ -626,6 +626,9 @@ public enum OnboardNormalLayerCodec {
     public static func saveBackup(
         _ backup: OnboardKeymapBackup,
         in directory: URL,
+        prefix: String = "onboard-normal-layer",
+        latestFileName: String = OnboardNormalLayerCodec.latestBackupFileName,
+        maxRetained: Int = OnboardSettingsCodec.maxRetainedTimestampedBackups,
         fileManager: FileManager = .default
     ) throws -> (timestampedURL: URL, latestURL: URL) {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -634,8 +637,8 @@ public enum OnboardNormalLayerCodec {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let stamp = formatter.string(from: backup.createdAt)
-        let timestampedURL = directory.appendingPathComponent("onboard-normal-layer-\(stamp).json")
-        let latestURL = directory.appendingPathComponent(latestBackupFileName)
+        let timestampedURL = directory.appendingPathComponent("\(prefix)-\(stamp).json")
+        let latestURL = directory.appendingPathComponent(latestFileName)
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -644,14 +647,22 @@ public enum OnboardNormalLayerCodec {
 
         try data.write(to: timestampedURL, options: .atomic)
         try data.write(to: latestURL, options: .atomic)
+        OnboardSettingsCodec.pruneBackups(
+            prefix: prefix,
+            latestFileName: latestFileName,
+            in: directory,
+            maxRetained: maxRetained,
+            fileManager: fileManager
+        )
         return (timestampedURL, latestURL)
     }
 
     public static func loadLatestBackup(
         from directory: URL,
+        latestFileName: String = OnboardNormalLayerCodec.latestBackupFileName,
         fileManager: FileManager = .default
     ) throws -> (backup: OnboardKeymapBackup, url: URL) {
-        let latestURL = directory.appendingPathComponent(latestBackupFileName)
+        let latestURL = directory.appendingPathComponent(latestFileName)
         guard fileManager.fileExists(atPath: latestURL.path) else {
             throw OnboardKeymapError.backupMissing(latestURL)
         }
@@ -935,7 +946,7 @@ public enum OnboardSettingsCodec {
         return (timestampedURL, latestURL)
     }
 
-    private static func pruneBackups(
+    static func pruneBackups(
         prefix: String,
         latestFileName: String,
         in directory: URL,

@@ -72,6 +72,7 @@ enum YogoCanvasMode {
     case liveMirror
     case controlPicker
     case keyPainter
+    case onboardKeyRemapper
 }
 
 /// Hit-testable element of the physical board.
@@ -100,6 +101,11 @@ struct YogoKeyboardCanvasView: View {
     var onTapKey: ((Int) -> Void)?
     var onTapPixel: ((Int) -> Void)?
     var onHoverStatusChange: ((String?) -> Void)? = nil
+    var selectedSlot: Int? = nil
+    var keycapLabelOverrides: [Int: String] = [:]
+    var modifiedSlots: Set<Int> = []
+    var protectedSlots: Set<Int> = []
+    var onSelectSlot: ((Int) -> Void)? = nil
 
     @State private var hovered: YogoBoardElement?
     @State private var lastPainted: YogoBoardElement?
@@ -198,6 +204,7 @@ struct YogoKeyboardCanvasView: View {
             case .liveMirror: return "实时镜像当前灯效合成帧（只读内存镜像，不占用 HID）"
             case .controlPicker: return "点击旋钮、旋钮左右两侧的 ↺ / ↻ 或两颗侧键选择要配置的控件"
             case .keyPainter: return "在键帽或 6×6 像素上点击 / 拖动涂色"
+            case .onboardKeyRemapper: return "点击任意按键、侧键 M1/M2 或旋钮（↺ / 按压 / ↻）编辑当前层映射"
             }
         }
     }
@@ -257,7 +264,7 @@ struct YogoKeyboardCanvasView: View {
 
     private func hitTest(_ point: CGPoint, size: CGSize) -> YogoBoardElement? {
         let m = Metrics(size: size)
-        if mode == .controlPicker {
+        if mode == .controlPicker || mode == .onboardKeyRemapper {
             if rotateTargetRect(clockwise: false, metrics: m).insetBy(dx: -3, dy: -3).contains(point) { return .control(.rotaryCounterclockwise) }
             if rotateTargetRect(clockwise: true, metrics: m).insetBy(dx: -3, dy: -3).contains(point) { return .control(.rotaryClockwise) }
         }
@@ -291,9 +298,20 @@ struct YogoKeyboardCanvasView: View {
             .onEnded { value in
                 defer { lastPainted = nil }
                 guard mode != .keyPainter else { return }
-                if case .control(let control)? = hitTest(value.location, size: size),
-                   hypot(value.translation.width, value.translation.height) < 6 {
+                guard hypot(value.translation.width, value.translation.height) < 6 else { return }
+                switch (mode, hitTest(value.location, size: size)) {
+                case (.onboardKeyRemapper, .key(let ledIndex)?):
+                    if let slot = OnboardKeySlotCatalog.slot(forLEDIndex: ledIndex) {
+                        onSelectSlot?(slot)
+                    }
+                case (.onboardKeyRemapper, .control(let control)?):
+                    if let slot = OnboardKeySlotCatalog.slot(forControl: control) {
+                        onSelectSlot?(slot)
+                    }
+                case (_, .control(let control)?):
                     onSelectControl?(control)
+                default:
+                    break
                 }
             }
     }
@@ -338,6 +356,10 @@ struct YogoKeyboardCanvasView: View {
             let color = frame?.keys.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             let lit = color.map { !$0.isOff } ?? false
             let isHovered = hovered == .key(index)
+            let slotID = OnboardKeySlotCatalog.slot(forLEDIndex: index)
+            let isSelectedKey = mode == .onboardKeyRemapper && slotID != nil && slotID == selectedSlot
+            let isModifiedKey = mode == .onboardKeyRemapper && slotID.map { modifiedSlots.contains($0) } == true
+            let isProtectedKey = mode == .onboardKeyRemapper && slotID.map { protectedSlots.contains($0) } == true
 
             if lit, let color {
                 var glow = ctx
@@ -345,23 +367,51 @@ struct YogoKeyboardCanvasView: View {
                 glow.fill(path, with: .color(color.swiftUIColor.opacity(0.92)))
             } else {
                 let isModifier = frameU.width > 1.0 || frameU.x >= 15.0 || frameU.y == 0
-                ctx.fill(path, with: .color((isModifier ? YogoBoardPalette.keyFaceModifier : YogoBoardPalette.keyFace).opacity(dimKeys ? 0.55 : 1)))
+                let baseFill: Color = {
+                    if isSelectedKey {
+                        return Color.accentColor.opacity(0.28)
+                    }
+                    if isModifiedKey {
+                        return Color.orange.opacity(0.20)
+                    }
+                    return (isModifier ? YogoBoardPalette.keyFaceModifier : YogoBoardPalette.keyFace).opacity(dimKeys ? 0.55 : 1)
+                }()
+                ctx.fill(path, with: .color(baseFill))
                 // Subtle top highlight to read as a keycap.
                 let top = Path(roundedRect: rect.insetBy(dx: u * 0.06, dy: u * 0.05).offsetBy(dx: 0, dy: -u * 0.02), cornerRadius: u * 0.09, style: .continuous)
                 ctx.stroke(top, with: .color(Color.white.opacity(dimKeys ? 0.015 : 0.035)), lineWidth: 0.6)
             }
-            ctx.stroke(path, with: .color(isHovered ? Color.white.opacity(0.85) : (lit ? Color.white.opacity(0.28) : YogoBoardPalette.keyEdge)), lineWidth: isHovered ? max(1, u * 0.04) : 0.6)
+            let strokeColor: Color = {
+                if isSelectedKey { return Color.accentColor }
+                if isModifiedKey { return Color.orange.opacity(0.92) }
+                if isHovered { return Color.white.opacity(0.85) }
+                if lit { return Color.white.opacity(0.28) }
+                return YogoBoardPalette.keyEdge
+            }()
+            ctx.stroke(path, with: .color(strokeColor), lineWidth: (isSelectedKey || isModifiedKey) ? max(1.3, u * 0.05) : (isHovered ? max(1, u * 0.04) : 0.6))
 
-            if u >= 16, let rawLabel = YogoKeyLayout.position(for: index)?.label {
-                let label = Self.v3Legend(for: rawLabel)
-                let textColor: Color = lit ? Color.black.opacity(0.75) : (dimKeys ? YogoBoardPalette.legendDim : YogoBoardPalette.legend)
-                let baseSize = legendSize * (label.count >= 4 && frameU.width <= 1.05 ? 0.78 : 0.96)
-                let initial = ctx.resolve(Text(label).font(.system(size: baseSize, weight: .regular, design: .rounded)).foregroundStyle(textColor))
+            if isModifiedKey {
+                let dotR = max(2.2, u * 0.065)
+                let dotRect = CGRect(x: rect.maxX - dotR - u * 0.08, y: rect.minY + u * 0.08, width: dotR, height: dotR)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(Color.orange))
+            } else if isProtectedKey {
+                let lockGlyph = Text(Image(systemName: "lock.fill"))
+                    .font(.system(size: max(5.5, u * 0.14)))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                ctx.draw(lockGlyph, at: CGPoint(x: rect.maxX - u * 0.14, y: rect.minY + u * 0.15), anchor: .center)
+            }
+
+            let overrideText = (mode == .onboardKeyRemapper ? slotID.flatMap { keycapLabelOverrides[$0] } : nil)
+            if u >= 16, let rawLabel = overrideText ?? YogoKeyLayout.position(for: index)?.label {
+                let label = overrideText ?? Self.v3Legend(for: rawLabel)
+                let textColor: Color = lit ? Color.black.opacity(0.75) : (isSelectedKey ? .white : (dimKeys ? YogoBoardPalette.legendDim : YogoBoardPalette.legend))
+                let baseSize = legendSize * (label.count >= 4 && frameU.width <= 1.05 ? 0.72 : 0.96)
+                let initial = ctx.resolve(Text(label).font(.system(size: baseSize, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)).foregroundStyle(textColor))
                 let availableWidth = max(4, rect.width - 4)
                 let measured = initial.measure(in: CGSize(width: 200, height: rect.height))
                 if measured.width > availableWidth, measured.width > 0 {
                     let shrunk = max(5.5, baseSize * (availableWidth / measured.width))
-                    let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: .regular, design: .rounded)).foregroundStyle(textColor))
+                    let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)).foregroundStyle(textColor))
                     ctx.draw(fitted, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
                 } else {
                     ctx.draw(initial, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
@@ -489,11 +539,12 @@ struct YogoKeyboardCanvasView: View {
         let dotRect = CGRect(x: dotCenter.x - dotSize / 2, y: dotCenter.y - dotSize / 2, width: dotSize, height: dotSize)
         ctx.fill(Path(ellipseIn: dotRect), with: .color(Color.white.opacity(0.92)))
 
-        if mode == .controlPicker {
+        if mode == .controlPicker || mode == .onboardKeyRemapper {
             for clockwise in [false, true] {
                 let control: KeyboardControl = clockwise ? .rotaryClockwise : .rotaryCounterclockwise
                 let target = rotateTargetRect(clockwise: clockwise, metrics: m)
-                let active = isActive(control)
+                let slotMatch = mode == .onboardKeyRemapper && OnboardKeySlotCatalog.slot(forControl: control) == selectedSlot
+                let active = isActive(control) || slotMatch
                 let hoveredTarget = hovered == .control(control)
                 let circle = Path(ellipseIn: target)
                 ctx.fill(circle, with: .color(active ? Color.accentColor : Color.black.opacity(hoveredTarget ? 0.68 : 0.48)))
@@ -510,19 +561,21 @@ struct YogoKeyboardCanvasView: View {
         let u = m.unit
         let rect = m.rect(f, inset: u * 0.03)
         let path = Path(roundedRect: rect, cornerRadius: u * 0.14, style: .continuous)
-        let active = isActive(control)
+        let controlSlot = OnboardKeySlotCatalog.slot(forControl: control)
+        let active = isActive(control) || (mode == .onboardKeyRemapper && controlSlot != nil && controlSlot == selectedSlot)
+        let isModifiedControl = mode == .onboardKeyRemapper && controlSlot.map { modifiedSlots.contains($0) } == true
         let isHovered = hovered == .control(control)
         // V3 physical hardware: M1 (upper) is pearl white with black center dot; M2 (lower) is matte black with white center dot.
         let isUpper = (control == .sideUpper)
         let face: Color = isUpper ? Color(red: 0.89, green: 0.90, blue: 0.92) : Color(red: 0.10, green: 0.105, blue: 0.125)
         var shadowed = ctx
-        shadowed.addFilter(.shadow(color: active ? Color.accentColor.opacity(0.65) : Color.black.opacity(0.45), radius: u * (active ? 0.2 : 0.08), y: active ? 0 : u * 0.03))
+        shadowed.addFilter(.shadow(color: active ? Color.accentColor.opacity(0.65) : (isModifiedControl ? Color.orange.opacity(0.55) : Color.black.opacity(0.45)), radius: u * (active ? 0.2 : 0.08), y: active ? 0 : u * 0.03))
         shadowed.fill(path, with: .color(face))
-        ctx.stroke(path, with: .color(active ? Color.accentColor : (isHovered ? Color.white.opacity(0.85) : Color.white.opacity(0.18))), lineWidth: active ? max(1.5, u * 0.05) : 0.8)
+        ctx.stroke(path, with: .color(active ? Color.accentColor : (isModifiedControl ? Color.orange : (isHovered ? Color.white.opacity(0.85) : Color.white.opacity(0.18)))), lineWidth: (active || isModifiedControl) ? max(1.5, u * 0.05) : 0.8)
 
         let ink: Color = isUpper ? Color.black.opacity(0.76) : Color.white.opacity(0.86)
         let dotSize = max(2.2, u * 0.085)
-        let hint = triggerLabel(for: control)
+        let hint = (mode == .onboardKeyRemapper ? controlSlot.flatMap { keycapLabelOverrides[$0] } : nil) ?? triggerLabel(for: control)
         if let hint, u >= 28 {
             let dotRect = CGRect(x: rect.midX - dotSize / 2, y: rect.midY - u * 0.12 - dotSize / 2, width: dotSize, height: dotSize)
             ctx.fill(Path(ellipseIn: dotRect), with: .color(ink))

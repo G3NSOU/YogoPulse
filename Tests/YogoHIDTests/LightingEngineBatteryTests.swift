@@ -294,7 +294,10 @@ struct LightingEngineBatteryTests {
             _ = try OnboardKeymapTransaction.apply(
                 session: wirelessSession,
                 patches: OnboardNormalLayerCodec.yogoPulseRecommendedPatches,
-                backupDirectory: tempDir
+                backupDirectory: tempDir,
+                maxVerifyPolls: 1,
+                pollInterval: 0.0,
+                sleepAction: { _ in }
             )
             Issue.record("Expected readBackMismatch error")
         } catch let error as OnboardKeymapError {

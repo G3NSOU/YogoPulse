@@ -298,6 +298,37 @@ do {
             if let tail = dump.rawBlocksHex["cmd14_wiredTail8BProbe"] {
                 print("  0x14 有线尾 8B (56..63): \(tail)")
             }
+            let diffPairs: [(label: String, defKey: String, curKey: String)] = [
+                ("Base (0x1A vs 0x16)", "cmd16_defaultNormalLayer", "cmd1A_normalLayer"),
+                ("Fn (0x1C vs 0x17)", "cmd17_defaultFnLayer", "cmd1C_fnLayer"),
+                ("Layer3 (0x1E vs 0x18)", "cmd18_defaultLayer3", "cmd1E_currentLayer3"),
+                ("Layer4 (0x20 vs 0x19)", "cmd19_defaultLayer4", "cmd20_currentLayer4")
+            ]
+            for pair in diffPairs {
+                if let defHex = dump.rawBlocksHex[pair.defKey],
+                   let curHex = dump.rawBlocksHex[pair.curKey],
+                   defHex.count == curHex.count,
+                   defHex.count == OnboardNormalLayerCodec.layerByteCount * 2 {
+                    let defChars = Array(defHex)
+                    let curChars = Array(curHex)
+                    var diffCount = 0
+                    for slot in 0..<OnboardNormalLayerCodec.slotCount {
+                        let start = slot * 6
+                        if defChars[start..<(start + 6)] != curChars[start..<(start + 6)] {
+                            diffCount += 1
+                        }
+                    }
+                    print("  \(pair.label): \(diffCount) 个差异槽位")
+                } else if let err = dump.errors[pair.curKey] ?? dump.errors[pair.defKey] {
+                    print("  \(pair.label): 失败（\(err)）")
+                }
+            }
+            if let macroHex = dump.rawBlocksHex["cmd2C_macro"] {
+                let prefix = String(macroHex.prefix(32))
+                print("  cmd2C_macro: \(macroHex.count / 2)B · header=\(prefix)")
+            } else if let err = dump.errors["cmd2C_macro"] {
+                print("  cmd2C_macro: 失败（\(err)）")
+            }
             let slotKeys = ["cmd24_customLightingSlot2", "cmd26_customLightingSlot3", "cmd28_customLightingSlot4", "cmd2A_customLightingSlot5"]
             for key in slotKeys {
                 if let hex = dump.rawBlocksHex[key] {

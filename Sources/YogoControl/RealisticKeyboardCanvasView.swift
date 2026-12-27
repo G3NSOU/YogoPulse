@@ -187,6 +187,9 @@ struct RealisticKeyboardCanvasView: View {
     var onSelectControl: ((KeyboardControl) -> Void)?
     var onTapDotMatrix: (() -> Void)?
     var onHoverStatusChange: ((String?) -> Void)? = nil
+    var selectedSlot: Int? = nil
+    var modifiedSlots: Set<Int> = []
+    var onSelectSlot: ((Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered: YogoBoardElement?
@@ -413,6 +416,14 @@ struct RealisticKeyboardCanvasView: View {
                                 guard hypot(value.translation.width, value.translation.height) < 8 else { return }
                                 let hit = hitTest(value.location, size: size, manifest: manifest)
                                 switch hit {
+                                case .key(let ledIndex) where mode == .onboardKeyRemapper:
+                                    if let slot = OnboardKeySlotCatalog.slot(forLEDIndex: ledIndex) {
+                                        onSelectSlot?(slot)
+                                    }
+                                case .control(let c) where mode == .onboardKeyRemapper:
+                                    if let slot = OnboardKeySlotCatalog.slot(forControl: c) {
+                                        onSelectSlot?(slot)
+                                    }
                                 case .control(let c):
                                     onSelectControl?(c)
                                 case .pixel:
@@ -473,11 +484,12 @@ struct RealisticKeyboardCanvasView: View {
             ctx.stroke(p, with: .color(Color.accentColor.opacity(0.85)), lineWidth: 1.5)
         }
 
-        if mode == .controlPicker {
+        if mode == .controlPicker || mode == .onboardKeyRemapper {
             for clockwise in [false, true] {
                 let control: KeyboardControl = clockwise ? .rotaryClockwise : .rotaryCounterclockwise
                 let target = rotateTargetRect(clockwise: clockwise, manifest: manifest, size: size)
-                let active = isControlHighlighted(control)
+                let slotMatch = mode == .onboardKeyRemapper && OnboardKeySlotCatalog.slot(forControl: control) == selectedSlot
+                let active = isControlHighlighted(control) || slotMatch
                 let isHov = hovered == .control(control)
                 let circle = Path(ellipseIn: target)
                 var shadowed = ctx
@@ -491,6 +503,21 @@ struct RealisticKeyboardCanvasView: View {
             }
         }
 
+        if mode == .onboardKeyRemapper {
+            let count = min(YogoKeyLayout.keyCount, manifest.keys.count)
+            for ledIndex in 0..<count {
+                guard let slot = OnboardKeySlotCatalog.slot(forLEDIndex: ledIndex) else { continue }
+                let isSelected = (slot == selectedSlot)
+                let isModified = modifiedSlots.contains(slot)
+                let isHov = (hovered == .key(ledIndex))
+                guard isSelected || isModified || isHov else { continue }
+                let rect = manifest.keys[ledIndex].cgRect(in: size)
+                let path = Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: max(3, rect.height * 0.14), style: .continuous)
+                let stroke: Color = isSelected ? .accentColor : (isModified ? .orange : .white.opacity(0.75))
+                ctx.stroke(path, with: .color(stroke), lineWidth: isSelected ? 2.2 : (isModified ? 1.6 : 1.0))
+            }
+        }
+
         let controlRects: [(KeyboardControl, CGRect, Bool)] = [
             (.rotaryPress, manifest.dial.cgRect(in: size), true),
             (.sideUpper, manifest.sideUpper.cgRect(in: size), false),
@@ -498,7 +525,8 @@ struct RealisticKeyboardCanvasView: View {
         ]
 
         for (control, rect, isCircle) in controlRects {
-            let active = isControlHighlighted(control) || (control == .rotaryPress && isRotaryHighlighted)
+            let slotMatch = mode == .onboardKeyRemapper && OnboardKeySlotCatalog.slot(forControl: control) == selectedSlot
+            let active = isControlHighlighted(control) || (control == .rotaryPress && isRotaryHighlighted) || slotMatch
             let isHov = hovered == .control(control)
             guard active || isHov else { continue }
             let path = isCircle
@@ -524,7 +552,7 @@ struct RealisticKeyboardCanvasView: View {
     }
 
     private func hitTest(_ pt: CGPoint, size: CGSize, manifest: KeyboardLayoutManifest) -> YogoBoardElement? {
-        if mode == .controlPicker {
+        if mode == .controlPicker || mode == .onboardKeyRemapper {
             if rotateTargetRect(clockwise: false, manifest: manifest, size: size).insetBy(dx: -3, dy: -3).contains(pt) {
                 return .control(.rotaryCounterclockwise)
             }

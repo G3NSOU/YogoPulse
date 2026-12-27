@@ -75,6 +75,7 @@ public enum MacKeyCodeCatalog {
         Entry(keyCode: 51, label: "⌫", hidUsage: 0x2A),
         Entry(keyCode: 48, label: "Tab", hidUsage: 0x2B),
         Entry(keyCode: 49, label: "Space", hidUsage: 0x2C),
+        Entry(keyCode: 57, label: "CapsLock", hidUsage: 0x39),
         Entry(keyCode: 115, label: "Home", hidUsage: 0x4A),
         Entry(keyCode: 116, label: "PageUp", hidUsage: 0x4B),
         Entry(keyCode: 117, label: "⌦", hidUsage: 0x4C),
@@ -144,6 +145,82 @@ public enum MacKeyCodeCatalog {
     public static func keyCode(forHIDUsage usage: UInt8) -> UInt16? {
         byHIDUsage[usage]?.keyCode
     }
+
+    private static let extraHIDUsageLabels: [UInt8: String] = [
+        0x32: "ISO #",
+        0x46: "PrtSc",
+        0x47: "ScrollLock",
+        0x48: "Pause",
+        0x49: "Ins",
+        0x64: "ISO \\",
+        0x65: "Menu",
+        0x66: "Power",
+        0x68: "F13", 0x69: "F14", 0x6A: "F15", 0x6B: "F16",
+        0x6C: "F17", 0x6D: "F18", 0x6E: "F19", 0x6F: "F20",
+        0x70: "F21", 0x71: "F22", 0x72: "F23", 0x73: "F24",
+        0xE0: "LCtrl",
+        0xE1: "LShift",
+        0xE2: "LOpt",
+        0xE3: "LCmd",
+        0xE4: "RCtrl",
+        0xE5: "RShift",
+        0xE6: "ROpt",
+        0xE7: "RCmd"
+    ]
+
+    private static let extraHIDShortLabels: [UInt8: String] = [
+        0x28: "⏎",
+        0x29: "esc",
+        0x2A: "⌫",
+        0x2B: "tab",
+        0x2C: "␣",
+        0x39: "caps",
+        0x46: "prt",
+        0x47: "scr",
+        0x48: "pau",
+        0x49: "ins",
+        0x4A: "home",
+        0x4B: "pgup",
+        0x4C: "del",
+        0x4D: "end",
+        0x4E: "pgdn",
+        0x53: "num",
+        0x54: "n/",
+        0x55: "n*",
+        0x56: "n-",
+        0x57: "n+",
+        0x58: "n⏎",
+        0x59: "n1", 0x5A: "n2", 0x5B: "n3", 0x5C: "n4", 0x5D: "n5",
+        0x5E: "n6", 0x5F: "n7", 0x60: "n8", 0x61: "n9", 0x62: "n0",
+        0x63: "n.", 0x65: "menu", 0x67: "n=",
+        0xE0: "ctrl", 0xE1: "shift", 0xE2: "opt", 0xE3: "cmd",
+        0xE4: "rctl", 0xE5: "rsft", 0xE6: "ropt", 0xE7: "rcmd"
+    ]
+
+    /// Human-readable label for any USB HID Keyboard/Keypad usage (`0x04...0xE7`).
+    public static func hidUsageLabel(for usage: UInt8) -> String {
+        if usage == 0 { return "无" }
+        if let entry = byHIDUsage[usage] { return entry.label }
+        if let extra = extraHIDUsageLabels[usage] { return extra }
+        return String(format: "HID 0x%02X", usage)
+    }
+
+    /// Compact keycap label suitable for rendering inside the 2D keyboard canvas.
+    public static func hidUsageShortLabel(for usage: UInt8) -> String {
+        if usage == 0 { return "" }
+        if let short = extraHIDShortLabels[usage] { return short }
+        if let entry = byHIDUsage[usage] { return entry.label }
+        if let extra = extraHIDUsageLabels[usage] { return extra }
+        return String(format: "%02X", usage)
+    }
+
+    /// Common non-standard/special HID usages selectable directly in the onboard key remapper.
+    public static let selectableSpecialHIDUsages: [UInt8] = [
+        0x39, 0x46, 0x47, 0x48, 0x49, 0x65,
+        0x62, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x63, 0x54, 0x55, 0x56, 0x57, 0x58, 0x53,
+        0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x73,
+        0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7
+    ]
 
     /// Formats a shortcut using canonical macOS modifier ordering: `⌃⌥⇧⌘`.
     public static func formatShortcut(keyCode: UInt16, modifiers: Set<ActionModifier>) -> String {
