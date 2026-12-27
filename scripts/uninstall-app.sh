@@ -72,6 +72,7 @@ agy_hooks="${YOGO_AGY_HOOKS:-$HOME/.gemini/config/hooks.json}"
 codex_hooks="${YOGO_CODEX_HOOKS:-$HOME/.codex/hooks.json}"
 backup_dir="${YOGO_BACKUP_DIR:-$support_dir/backups}"
 yogoctl_path="${YOGO_YOGOCTL_PATH:-$app_path/Contents/MacOS/yogopulse-cli}"
+cli_symlink="${YOGO_CLI_SYMLINK:-$HOME/.local/bin/yogopulse-cli}"
 skip_process_check="${YOGO_SKIP_PROCESS_CHECK:-0}"
 skip_lsregister="${YOGO_SKIP_LSREGISTER:-0}"
 pending_file="$support_dir/pending-lighting-recovery.json"
@@ -171,10 +172,17 @@ if [[ -e "$app_path" ]]; then
     if [[ "$skip_lsregister" != "1" ]]; then
       echo "[dry-run] Would unregister $app_path from LaunchServices."
     fi
+    if [[ -L "$cli_symlink" && "$(readlink "$cli_symlink")" == "$app_path/Contents/MacOS/yogopulse-cli" ]]; then
+      echo "[dry-run] Would remove CLI symlink: $cli_symlink"
+    fi
     echo "[dry-run] Would remove app bundle: $app_path"
   else
     if [[ "$skip_lsregister" != "1" && -x "$lsregister" ]]; then
       "$lsregister" -u "$app_path" >/dev/null 2>&1 || true
+    fi
+    if [[ -L "$cli_symlink" && "$(readlink "$cli_symlink")" == "$app_path/Contents/MacOS/yogopulse-cli" ]]; then
+      rm -f "$cli_symlink"
+      echo "Removed CLI symlink: $cli_symlink"
     fi
     rm -rf "$app_path"
     echo "Removed app bundle: $app_path"

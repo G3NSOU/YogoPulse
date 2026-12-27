@@ -1318,6 +1318,9 @@ public enum WirelessBenchmarkRunner {
     ) throws -> WirelessBenchmarkReport {
         try DeviceOperationLock.withLock {
             let store = FileRecoveryStore()
+            guard try store.load() == nil else {
+                throw LightingSessionError.recoveryPending
+            }
             let session = HIDSession(transport: transport)
             var results: [WirelessBenchmarkCaseResult] = []
 

@@ -389,7 +389,7 @@ struct OnboardingView: View {
                 miniInfoCard(
                     number: "2",
                     title: "84 键背光 & 粉孤岛轴校色",
-                    detail: "内置「粉孤岛轴」RGB 白平衡预设（1.00 / 0.40 / 0.45），校正半透轴体偏色，不干扰点阵屏。",
+                    detail: "内置「粉孤岛轴」RGB 白平衡预设（1.00 / 0.35 / 0.35），校正半透轴体偏色，不干扰点阵屏。",
                     icon: "paintpalette.fill",
                     tint: .pink
                 )

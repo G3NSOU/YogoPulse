@@ -208,10 +208,10 @@ import YogoCore
     #expect(calibrated.pixels == frame.pixels)
     let calibratedKey = try #require(calibrated.keys?.first)
     #expect(calibratedKey.red == 255)
-    #expect(calibratedKey.green == 71) // 178 * 0.40 = 71.2 -> 71
-    #expect(calibratedKey.blue == 45)  // 100 * 0.45 = 45.0 -> 45
+    #expect(calibratedKey.green == 62) // 178 * 0.35 = 62.3 -> 62
+    #expect(calibratedKey.blue == 35)  // 100 * 0.35 = 35.0 -> 35
 
-    // Measured ATK HUB 7-color calibration round-trips cleanly with invert(_:).
+    // User-tuned 7-color calibration (1.00 / 0.35 / 0.35) round-trips within integer rounding (±2).
     let sevenKeys = BacklightCalibrationTestPattern.sevenColorKeys()
     #expect(sevenKeys.count == YogoKeyLayout.keyCount)
     #expect(sevenKeys[0] == RGBColor(red: 255, green: 255, blue: 255))   // R0 White
@@ -224,10 +224,13 @@ import YogoCore
         #expect(sevenKeys[idx] == RGBColor(red: 255, green: 0, blue: 255)) // Rightmost Magenta
     }
     let cal = BacklightColorCalibration.blueTranslucentSwitch
-    #expect(cal.apply(to: RGBColor(red: 255, green: 255, blue: 255)) == RGBColor(red: 255, green: 102, blue: 115))
+    #expect(cal.apply(to: RGBColor(red: 255, green: 255, blue: 255)) == RGBColor(red: 255, green: 89, blue: 89))
     for band in BacklightCalibrationTestPattern.bands {
         let hw = cal.apply(to: band.color)
-        #expect(cal.invert(hw) == band.color)
+        let inv = cal.invert(hw)
+        #expect(abs(Int(inv.red) - Int(band.color.red)) <= 2)
+        #expect(abs(Int(inv.green) - Int(band.color.green)) <= 2)
+        #expect(abs(Int(inv.blue) - Int(band.color.blue)) <= 2)
     }
 
     // Legacy config lacking backlightColorCalibration decodes to `.neutral`.

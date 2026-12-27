@@ -429,7 +429,7 @@ struct SettingsAndDiagnosticsView: View {
                     }
                 }
 
-                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认；「粉孤岛轴」预设 (1.00 / 0.40 / 0.45) 取自 ATK HUB 七色实测。此校准同时作用于实时背光与灯效工作室下发给原厂背光的颜色，灯效工作室界面始终展示干净原色（上：原色，下：校准色）。")
+                Text("标准直出 (1.00 / 1.00 / 1.00) 为默认；「粉孤岛轴」预设 (1.00 / 0.35 / 0.35) 取自实机七色校准。此校准同时作用于实时背光与灯效工作室下发给原厂背光的颜色，灯效工作室界面始终展示干净原色（上：原色，下：校准色）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

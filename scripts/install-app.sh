@@ -80,7 +80,12 @@ fi
 
 codesign --verify --strict "$destination"
 codesign --verify --strict "$destination/Contents/MacOS/yogopulse-cli"
+cli_link_dir="$HOME/.local/bin"
+cli_link="$cli_link_dir/yogopulse-cli"
+mkdir -p "$cli_link_dir"
+ln -sfn "$destination/Contents/MacOS/yogopulse-cli" "$cli_link"
 printf 'Installed: %s\n' "$destination"
+printf 'Linked CLI: %s\n' "$cli_link"
 codesign -dvv "$destination" 2>&1 | grep -E '^(Identifier|Authority|Signature)=' || true
 
 if [[ "$restart" -eq 1 ]]; then
