@@ -286,6 +286,29 @@ import YogoCore
     let zeroed = DotMatrixBrightness.apply(0.0, to: frame)
     #expect(zeroed.keys == frame.keys)
     #expect(zeroed.pixels?.first == RGBColor(red: 0, green: 0, blue: 0))
+    #expect(zeroed.pixels?.first?.rgb565 == [0, 0])
+
+    // 1.5 Low brightness (1% / 2%) stays visible in RGB565 without turning neutral white/gray green,
+    // while 0% turns off and sub-threshold dark colors remain black.
+    let visibleColors: [RGBColor] = [
+        RGBColor(red: 255, green: 255, blue: 255),
+        RGBColor(red: 180, green: 180, blue: 180),
+        RGBColor(red: 255, green: 0, blue: 0),
+        RGBColor(red: 0, green: 200, blue: 0),
+        RGBColor(red: 180, green: 60, blue: 220),
+        RGBColor(red: 0, green: 175, blue: 240),
+        RGBColor(red: 255, green: 168, blue: 0)
+    ]
+    for level in [0.01, 0.02] {
+        for c in visibleColors {
+            let scaled = DotMatrixBrightness.apply(level, to: c)
+            #expect(scaled.rgb565 != [0, 0], "color=\(c) level=\(level) scaled=\(scaled)")
+        }
+        #expect(DotMatrixBrightness.apply(level, to: RGBColor(red: 255, green: 255, blue: 255)) == RGBColor(red: 8, green: 8, blue: 8))
+        #expect(DotMatrixBrightness.apply(level, to: RGBColor(red: 180, green: 180, blue: 180)) == RGBColor(red: 8, green: 8, blue: 8))
+    }
+    #expect(DotMatrixBrightness.apply(0.01, to: RGBColor(red: 0, green: 0, blue: 0)) == RGBColor(red: 0, green: 0, blue: 0))
+    #expect(DotMatrixBrightness.apply(0.01, to: RGBColor(red: 3, green: 2, blue: 3)) == RGBColor(red: 0, green: 0, blue: 0))
 
     // 2. All 5 shortcut modes match expected inputs.
     let disabled = DotMatrixBrightnessShortcutConfig(mode: .disabled)

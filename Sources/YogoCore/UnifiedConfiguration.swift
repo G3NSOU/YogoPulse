@@ -502,11 +502,34 @@ public enum DotMatrixBrightness {
         let clamped = clamp(brightness)
         if clamped >= 0.999 { return color }
         if clamped <= 0.001 { return RGBColor(red: 0, green: 0, blue: 0) }
-        return RGBColor(
-            red: UInt8(min(255.0, max(0.0, (Double(color.red) * clamped).rounded()))),
-            green: UInt8(min(255.0, max(0.0, (Double(color.green) * clamped).rounded()))),
-            blue: UInt8(min(255.0, max(0.0, (Double(color.blue) * clamped).rounded())))
-        )
+        // Never lift colors that are already black / invisible in 16-bit RGB565.
+        if color.red < 8 && color.green < 4 && color.blue < 8 {
+            return RGBColor(red: 0, green: 0, blue: 0)
+        }
+
+        let effectiveScale = max(clamped, 8.0 / 255.0)
+        var red = UInt8(min(255.0, max(0.0, (Double(color.red) * effectiveScale).rounded())))
+        var green = UInt8(min(255.0, max(0.0, (Double(color.green) * effectiveScale).rounded())))
+        var blue = UInt8(min(255.0, max(0.0, (Double(color.blue) * effectiveScale).rounded())))
+
+        let allZeroInRGB565 = (red >> 3) == 0 && (green >> 2) == 0 && (blue >> 3) == 0
+        let lostDominantRB = (color.red >= 8 || color.blue >= 8)
+            && max(color.red, color.blue) >= color.green
+            && (red >> 3) == 0
+            && (blue >> 3) == 0
+
+        if allZeroInRGB565 || lostDominantRB {
+            if color.red >= 8 || color.blue >= 8 {
+                let peak = Double(max(color.red, max(color.green, color.blue)))
+                let floorScale = min(1.0, 8.0 / peak)
+                red = UInt8(min(Double(color.red), max(0.0, (Double(color.red) * floorScale).rounded())))
+                green = UInt8(min(Double(color.green), max(0.0, (Double(color.green) * floorScale).rounded())))
+                blue = UInt8(min(Double(color.blue), max(0.0, (Double(color.blue) * floorScale).rounded())))
+            } else {
+                green = max(green, 4)
+            }
+        }
+        return RGBColor(red: red, green: green, blue: blue)
     }
 
     /// Scales only the 6×6 dot-matrix (`0x3C`) pixels; never mutates per-key backlight (`0x2E`).
