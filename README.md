@@ -2,14 +2,14 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、AI Agent 桌面信号灯与灯效工作室。**
 
-![Version](https://img.shields.io/badge/Release-v1.2.2-0A84FF)
+![Version](https://img.shields.io/badge/Release-v1.3.0-0A84FF)
 ![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Hardware](https://img.shields.io/badge/Hardware-ATK%20YOGO%2075%20PRO%20(FW%201.26)-7A5AF8)
 
-> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.2.2-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.2.1` / `v1.2.0` / `v1.1.0` / `v1.0.0`；完整变更见 **[CHANGELOG.md](CHANGELOG.md)**）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
+> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.3.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.2.2` / `v1.2.1` / `v1.2.0` / `v1.1.0` / `v1.0.0`；完整变更见 **[CHANGELOG.md](CHANGELOG.md)**）。开源版本未走 Apple 公证，如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
@@ -21,6 +21,39 @@
   <img src="docs/screenshots/01-welcome.png" alt="YogoPulse 首次使用欢迎页" width="59%" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse 菜单栏液态玻璃控制中心" width="31%" />
+</p>
+
+---
+
+## v1.3.0 核心更新
+
+- **原厂灯光全功能接管 & 双模式「灯效工作室」**：
+  - 落地 `0x14 / 0x15` 64B 全量持久化写事务引擎 `OnboardSettingsTransaction`（严格保留 Logo / 侧灯 / 深睡眠 / LCD / 未知尾字节；强制「停流 → 备份至 `backups/`（最多保留 30 份自动轮转）→ 写入 → 逐字节校验（不一致自动回滚）→ 刷新引擎基线」；拖动滑块实时预览、松手 400ms 防抖合并写 `0x15`，严禁连续刷写 Flash）。
+  - 「灯效工作室」顶部引入 `.primaryNav` 胶囊主导航 **「原厂板载 / 自定义动画」**：
+    - **主背光（84 键）**：支持官方中文名与交互/全彩分类（21 种预设 + 自定义 `253` + 音乐律动说明）、Active-Low 右上角开关与 7 档官方速度滑块；`253` 自定义模式支持画笔/吸管/擦除逐键涂色、200ms 防抖 **实时同步**（`0x22 / 0x23`）以及本机软件保存的 **5 槽静态背光（`#1`–`#5`）**。
+    - **点阵屏（6×6）**：支持 12 种预设实拍对齐预览与共享 Metal 24 棱乳白长虹玻璃预览；自定义模式 `6` 内置 **5 槽静态点阵（`#1`–`#5`）** 及 `0x3A / 0x3B` 读写（含 Flash 落盘校验重试）；双向对齐 ATK HUB 点阵亮度公式（`0...255` 向上取整）并修复 1%–3% 低亮度 RGB565 发黑截断。
+  - 「自定义动画」模式新增 **「存入原厂静态槽」** 互通菜单，可将当前帧 6×6 点阵或 84 键配色一键送入原厂自定义槽位。
+- **「板载性能与休眠管理」可读写控制卡 & 同步刷新**：设置页升级为可读写控制卡，支持全键 NKRO / 6 键无冲、Mac / Windows 档位、锁 Win 键、WASD 与方向键互换、Smart SpeedX 低延迟扫描（0ms / 2ms）、无线休眠时长与一键还原备份；每 15 分钟电量采集与手动刷新同步拉取最新 64B 原厂配置。
+- **2.4G 自适应 `6–20 FPS` 流畅引擎 & 根治高负载卡顿/卡键**：
+  - 基于固件 `1.26` `0x3C / 0x2E` 原生按偏移量局部更新显存，落地最小脏区间差分发包与单包 2B 看门狗保活——实机 `wireless-bench` 证明 2.4G 下 **点阵减包 62%–64%、背光减包 78%–82%，单帧 RTT 提速 3×–7×**（2.4G 点阵 20 FPS 实测 `19.94 FPS`，`p50 = 5.43ms`；有线 USB `p50 = 2.00ms`）。
+  - 根治主机侧瓶颈：移除每帧 `pending-lighting-recovery.json` 磁盘读与高频 `refreshLogs()` 主线程风暴、隐藏主窗口时暂停 UI 镜像、升级 `.userInteractive` 零分配位掩码键位抑制，并将无线单包超时收紧至 180ms（流中 3 次瞬时超时容错不断流）。
+  - 新增闭环 **`WirelessAdaptiveFPSController`**：低负载平滑升至 20 FPS，打字时 400ms 即刻让位、高负载自动退回 6/3 FPS 防吞键卡键；精简控制中心 2.4G 提示条，并在 8 步首次引导第 5 页与设置页补充通俗易懂的说明。
+- **有线优先双模自动切换**：新增 `WiredPreferredTransportPolicy` 渐进退避重连，解决切换 2.4G 后偶发停留在「有线未连接」的问题，始终保持有线优先与无线自动回落。
+- **全键七色分色白平衡校准 & 原厂下发校色**：锁定实调 **「粉孤岛轴」** 预设（`1.00 / 0.35 / 0.35`）；设置页升级 7 色分色预览（F 行白 · 数字红 · Q 黄 · A 绿 · Z 青 · Space 蓝 · 最右列紫）与 15 秒「全键七色分色测色」，原厂 `0x15 / 0x23` 下发自动应用校准、画板始终显示干净原色。
+- **体验与工具完善**：控制中心与概览页新增橙色暂停/继续推流按钮、修复 Codex/AGY Plan 模式 `awaitingUser` Hook 误收口、默认失败/取消告警改为纯红 `RGB(255, 0, 0)` 防 RGB565 偏色、`install-app.sh` 自动建立 `~/.local/bin/yogopulse-cli` 终端软链、`yogopulse-cli` 新增 `wireless-bench` 实机基准（含 `recoveryPending` 安全守卫）；Debug & Release 测试 **`200/200` 全绿零警告**。
+
+<p align="center">
+  <img src="docs/screenshots/16-v130-onboard-lighting-studio.png" alt="YogoPulse v1.3.0 原厂板载灯效工作室（253 自定义背光、6 点阵 5 槽与 Metal 乳白长虹玻璃预览）" width="92%" />
+  <br />
+  <sub>「灯效工作室 · 原厂板载」：全宽 84 键画板（自定义 253 实时同步与 5 槽本地静态图）+ 右下点阵屏 5 槽编辑器与共享 Metal 24 棱乳白长虹玻璃预览</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/17-v130-settings-calibration-wireless-onboard.png" alt="YogoPulse v1.3.0 设置与诊断：七色白平衡校准、2.4G 自适应说明与板载性能休眠管理" width="56%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/18-v130-onboarding-wireless-adaptive.png" alt="YogoPulse v1.3.0 首次引导第 5 页：2.4G 无线自适应与打字避让" width="38%" />
+  <br />
+  <sub>左：粉孤岛轴 7 色分色白平衡校准、2.4G 自适应 6–20 FPS 档位说明与「板载性能与休眠管理」可读写卡片 · 右：8 步引导新增第 5 页「2.4G 无线自适应与打字避让」</sub>
 </p>
 
 ---
@@ -102,6 +135,7 @@
 
 ## 目录
 
+- [v1.3.0 核心更新](#v130-核心更新)
 - [v1.2.2 核心更新](#v122-核心更新)
 - [v1.2.1 核心更新](#v121-核心更新)
 - [v1.2.0 核心更新](#v120-核心更新)

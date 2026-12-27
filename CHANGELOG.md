@@ -2,6 +2,31 @@
 
 本文件按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 记录 **YogoPulse** 的所有重要变更。
 
+## [1.3.0] - 2026-12-27
+
+### 新增（Added）
+- **原厂灯光持久化写事务引擎（`OnboardSettingsTransaction`）**：支持 `0x14 / 0x15` 64B 全量读写（有线 56+8、无线 24+24+16）与 `0x22 / 0x23`、`0x3A / 0x3B` 事务；严格保留 Logo / 侧灯 / 深睡眠 / LCD / 未知尾字节，强制执行「停流恢复 → 备份至 `backups/`（最多保留 30 份自动轮转）→ 写入 → 逐字节校验（不一致自动回滚）→ 刷新引擎基线快照」，并以 400ms 防抖合并拖动写入。
+- **双模式「灯效工作室」（原厂板载 / 自定义动画）**：
+  - 顶部新增 `.primaryNav` 胶囊切换；**「原厂板载」** 提供全宽 `2000/760` 键盘画布与共享 Metal 24 棱乳白长虹玻璃预览，完整接管主背光（21 预设分类、自定义 `253` 200ms 实时同步逐键涂色、软件本地 5 槽持久化 `OnboardBacklightSlotStore`）与点阵屏（12 预设实拍对齐高帧率动画预览、自定义 `6` 本地 5 槽静态图及 `0x3A/0x3B` 读写重试）。
+  - **「自定义动画」** 新增「存入原厂静态槽」菜单，一键将当前帧 6×6 点阵或 84 键配色送入原厂自定义槽位。
+- **「板载性能与休眠管理」可读写控制卡**：设置页支持全键 NKRO / 6 键无冲、Mac / Windows 档位、锁 Win 键、WASD 与方向键互换、Smart SpeedX 低延迟扫描（0ms / 2ms）、无线休眠时长与一键还原备份。
+- **2.4G 差分推流引擎与闭环自适应 `6–20 FPS` 控制器**：新增最小脏区间差分分片、单包 2B 看门狗保活与 `WirelessAdaptiveFPSController`（轻载升至 20 FPS / 含背光 6 FPS，打字 400ms 自动让位、高负载降回 6/3 FPS 并附 2s 冷却），以及 `yogopulse-cli wireless-bench` 实机基准命令（含 `recoveryPending` 守卫）和 `onboard-dump` 扩展槽 `0x24/0x26/0x28/0x2A` 只读探针。
+- **有线优先双模自动切换**：新增 `WiredPreferredTransportPolicy` 与渐进退避重试（无线回落与有线重连），解决切换 2.4G 后偶发停留「有线未连接」的问题。
+- **全键七色分色白平衡校准**：新增 `BacklightCalibrationTestPattern`（F 行白 / 数字红 / Q 黄 / A 绿 / Z 青 / Space 蓝 / 最右列紫）及 15 秒全键七色实时测色阵，原厂 `0x15 / 0x23` 下发自动应用校色并在读取/画板显示时逆向还原干净原色。
+- **通俗化 2.4G 引导与终端 CLI 软链**：首次使用引导扩充为 8 步（新增第 5 页「2.4G 无线自适应与打字避让」），设置页补充 4 条通俗说明；`scripts/install-app.sh` 自动建立 `~/.local/bin/yogopulse-cli` 软链（`uninstall-app.sh` 安全清理）。
+- **回归单测扩展**：Debug & Release 全量测试升至 **200/200** 全绿零警告（`YogoCoreTests` 132 + `YogoHIDTests` 68）。
+
+### 变更（Changed）
+- **原厂开关与官方参数口径对齐**：主背光与点阵屏右上角开关遵循固件 Active-Low 语义（`0` 开 / `1` 关），移除预设列表数字编号前缀与无用的方向/点阵全彩控件；背光速度校准为官方 7 档（1–7）；点阵屏亮度统一为 `0...255` 并对齐 ATK HUB 向上取整公式 `(raw * 100 + 254) / 255`，双向联动 App 与原厂亮度；每 15 分钟电量采集与手动刷新同步拉取最新 64B 原厂配置。
+- **锁定「粉孤岛轴」实调预设**：更新为实机七色校准结果 **`1.00 / 0.35 / 0.35`**。
+- **控制中心与概览交互优化**：移除控制中心 2.4G 冗余提示条；停止推流按钮点击后切换为橙色「开始/继续」按钮，概览页同步提供推流开关。
+
+### 修复（Fixed）
+- 修复 2.4G 高负载下卡顿、失步与卡键吞键（移除每帧磁盘恢复文件读取与 20×/s `refreshLogs()` 主线程风暴、隐藏主窗口暂停 UI 镜像、`.userInteractive` + `UInt64` 位掩码零分配键位抑制、无线单包 180ms 快速超时与流中 3 次瞬时超时容错）。
+- 修复 1%–3% 低亮度 `0x3C` RGB565 发黑截断问题（保留中性灰白不偏色），并将默认失败/取消告警改为纯红 `RGB(255, 0, 0)` 避免呼吸偏粉/偏橙。
+- 修复 `0x3A / 0x3B` 写入后立即回读偶发失败的问题（增加 Flash 落盘校验重试）。
+- 修复 Codex 与 Antigravity Plan 模式停下询问用户时被 Hook 误收口为完成的问题，正确保持 `awaitingUser` 等待态。
+
 ## [1.2.2] - 2026-12-25
 
 ### 新增（Added）
@@ -61,6 +86,7 @@
 - **AI Agent 状态联动与输入法角标**：内置 Codex / Antigravity 双源状态聚合、`centeredIcon` 6×5 赛博波纹（30 FPS）、`ai-events.ndjson` 2 MB 原子轮转、旋钮 AI 联动及 Carbon HIToolbox 输入法「中/英」角标。
 - **体验与交付基础设施**：菜单栏液态玻璃控制中心、5 大固定分区主控制台、6 页首次使用图文引导、MIT 开源署名及 `scripts/uninstall-app.sh` 安全卸载脚本。
 
+[1.3.0]: https://github.com/G3NSOU/YogoPulse/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/G3NSOU/YogoPulse/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/G3NSOU/YogoPulse/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/G3NSOU/YogoPulse/compare/v1.1.0...v1.2.0
