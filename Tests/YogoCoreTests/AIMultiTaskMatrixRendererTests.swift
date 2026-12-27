@@ -68,7 +68,7 @@ struct AIMultiTaskMatrixRendererTests {
         // Row 2 (custom, unfocused, cancelled -> calm steady red across all 5 trailing cols 1...5)
         #expect(pixels0[12] == customColor)
         for col in 1...5 {
-            #expect(pixels0[12 + col] == RGBColor(red: 235, green: 32, blue: 32))
+            #expect(pixels0[12 + col] == RGBColor(red: 255, green: 0, blue: 0))
         }
 
         // Rows 3...5 off

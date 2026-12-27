@@ -234,7 +234,7 @@ public enum AILightingPresetLibrary {
         source: AIEventSource?,
         channels: AILightingChannelMode
     ) throws -> LightingAnimation {
-        let red = RGBColor(red: 235, green: 32, blue: 32)
+        let red = RGBColor(red: 255, green: 0, blue: 0)
         let dimRed = scaled(red, by: 0.20)
         let keyAlert = scaled(red, by: 0.62)
 

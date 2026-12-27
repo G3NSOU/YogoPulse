@@ -25,7 +25,7 @@ public enum AIMultiTaskMatrixRenderer {
     /// Switch-compensated warm amber-orange for full-keyboard backlight (nudged warmer
     /// from the `0x14` `RGB(255, 76, 0)` yellow baseline for blue-translucent switches).
     public static let backlightAmber = RGBColor(red: 255, green: 52, blue: 0)
-    private static let red = RGBColor(red: 235, green: 32, blue: 32)
+    private static let red = RGBColor(red: 255, green: 0, blue: 0)
     private static let green = RGBColor(red: 0, green: 210, blue: 95)
     private static let completionCyanGreen = RGBColor(red: 0, green: 235, blue: 175)
     private static let completionMintCore = RGBColor(red: 70, green: 255, blue: 215)
