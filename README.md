@@ -2,45 +2,45 @@
 
 **专为 ATK YOGO 75 PRO 打造的原生 macOS 自定义驱动、原厂板载控制台、AI Agent 桌面信号灯与灯效工作室。**
 
-![Version](https://img.shields.io/badge/Release-v1.3.0-0A84FF)
+![Version](https://img.shields.io/badge/Release-v1.4.0-0A84FF)
 ![macOS](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.4%20Strict%20Concurrency-F05138?logo=swift)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Hardware](https://img.shields.io/badge/Hardware-ATK%20YOGO%2075%20PRO%20(FW%201.26)-7A5AF8)
 
-> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.3.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.2.2` / `v1.2.1` / `v1.2.0` / `v1.1.0` / `v1.0.0`；完整历史变更见 **[CHANGELOG.md](CHANGELOG.md)**）。开源构建采用 ad-hoc 签名（未走 Apple 公证），如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建本地证书并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
+> **下载安装（macOS 15.0+ · Apple Silicon）**：前往 **[GitHub Releases](https://github.com/G3NSOU/YogoPulse/releases)** 下载最新版 `YogoPulse-v1.4.0-macOS-arm64.dmg`（或 `.zip`），拖入「应用程序」即可使用（同步归档历史版本 `v1.3.0` / `v1.2.2` / `v1.2.1` / `v1.2.0` / `v1.1.0` / `v1.0.0`；完整历史变更见 **[CHANGELOG.md](CHANGELOG.md)**）。开源构建采用 ad-hoc 签名（未走 Apple 公证），如首次打开提示“无法验证开发者”，在终端执行 `xattr -cr /Applications/YogoPulse.app` 即可解除隔离；如需自建本地证书并固定 TCC 权限，请参考下方 [本地签名证书说明](#关于本地签名证书与-tcc-权限)。  
 > **作者 / 出品**：**G3NSOU** · **杭州九宸幻映文化传媒有限公司**（Hangzhou Jiuchen Huanying Culture Media Co., Ltd.）  
 > **开源协议**：MIT License — **非常欢迎 Fork 本仓库，自由拓展、优化功能、适配更多硬件或 AI Agent，与社区共同维护。**
 
 <p align="center">
-  <img src="docs/screenshots/04-overview.png" alt="YogoPulse v1.3.0 主控制台概览" width="92%" />
+  <img src="docs/screenshots/04-overview.png" alt="YogoPulse v1.4.0 主控制台概览" width="92%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/01-welcome.png" alt="YogoPulse v1.3.0 首次使用欢迎页（8 步引导）" width="59%" />
+  <img src="docs/screenshots/01-welcome.png" alt="YogoPulse v1.4.0 首次使用欢迎页（8 步引导）" width="59%" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse v1.3.0 菜单栏液态玻璃控制中心" width="31%" />
+  <img src="docs/screenshots/03-menubar-control-center.png" alt="YogoPulse v1.4.0 菜单栏液态玻璃控制中心" width="31%" />
 </p>
 
 ---
 
-## 当前版本亮点（v1.3.0）
+## 当前版本亮点（v1.4.0）
 
-以 **v1.3.0** 为基线，YogoPulse 已全面接管 ATK YOGO 75 PRO（固件 `1.26`）的日常灯光、性能休眠、电池电量与无线流畅体验，无需再常驻官方网页驱动：
+以 **v1.4.0** 为基线，YogoPulse 已全面接管 ATK YOGO 75 PRO（固件 `1.26`）的日常灯光、**Base / Fn 双层板载改键**、性能休眠、电池电量与无线流畅体验，无需再常驻官方网页驱动：
 
+- **原生板载改键工作台 & `0x2C` 宏只读预览**：「按键与场景」顶部新增 `主机动作与场景`｜`板载改键` 胶囊切换，支持 Base（`0x1A/0x1B`）/ Fn（`0x1C/0x1D`）双层 **89 个物理槽位**编辑（标准/组合键、多媒体、火力连发、宏绑定与重置/禁用），进入自动读取并记录会话基线、离开自动清缓存、标准/多媒体改动实时入草稿、火力键/宏单槽直写，并提供仅在「板载宏绑定」页签展示的 `0x2C` 宏只读预览（实测核实 `bit7 == 1` 按下 / `bit7 == 0` 释放）。
+- **`F16–F20` 预设升级 & 主机劫持自动同步**：侧键 M1/M2 与旋钮预设全面切换为 macOS 安全的无字符功能键 **`F16–F20`**（避开 `F14/F15` 亮度键，退出/宕机零误输 `01456`）；在「板载改键」修改已绑定控件为其他独立按键并写入后，自动同步更新主机劫持配置与抑制列表（保持兼容旧版小键盘绑定）。
 - **原厂灯光全功能接管 & 双模式灯效工作室**：通过 `OnboardSettingsTransaction` 安全管理 `0x14 / 0x15`（64B 全量写前备份、逐字节校验与自动回滚），支持主背光 21 预设分类与 `253` 自定义 200ms 实时同步 / 本地 5 槽、点阵屏 12 预设实拍对齐预览与 `6` 自定义 5 槽（`0x3A / 0x3B`），以及「存入原厂静态槽」双向互通。
-- **板载性能与休眠管理**：设置页可读写控制全键 NKRO / 6 键无冲、Mac / Windows 档位、锁 Win 键、WASD 互换、Smart SpeedX 低延迟扫描与无线休眠时长，并支持一键还原备份。
-- **2.4G 自适应 `6–20 FPS` 流畅引擎 & 有线优先双模自动切换**：基于 `0x3C / 0x2E` 最小脏区间差分发包（点阵减包 **62%–64%**、背光减包 **78%–82%**），配合闭环打字 400ms 避让、`.userInteractive` 位掩码零分配键位抑制与 `WiredPreferredTransportPolicy` 渐进退避切通道。
-- **零断流电量与七色白平衡校准**：`0x30` 复用活跃会话无闪灯采样（15 分钟低频同步 64B 配置），等宽菜单栏低电量红底内缘指示条（≤ 15%）；实调 **「粉孤岛轴」`1.00 / 0.35 / 0.35`** 预设同时作用于实时背光与原厂下发（画板始终显示干净原色），并内置 15s 全键七色分色测色阵。
-- **AI 双源 Hooks 与按键工作台**：适配 Codex `[hooks.state]` 只读信任检测与原生终端 `/hooks` 图文引导、同对话单槽收敛与 Plan 模式 `awaitingUser`；侧键与旋钮支持一键板载配置/还原（`0x1A / 0x1B` 384B）、4 大分组 13 项原生系统指令 + 自定义路径、按键采集框与 5 大类常用快捷键预设。
-- **工程质量**：零第三方依赖，Swift 6.4 严格并发，最低 `macOS 15.0+`，Debug & Release 离线测试 **`200/200` 全绿零警告**。历史版本变更请见 **[CHANGELOG.md](CHANGELOG.md)**。
+- **板载性能与休眠管理 & 2.4G 自适应 `6–20 FPS`**：支持 NKRO / 6 键无冲、Mac / Win、锁 Win、WASD 互换、低延迟与休眠时长控制；基于 `0x3C / 0x2E` 最小脏区间差分发包（点阵减包 **62%–64%**、背光减包 **78%–82%**），配合闭环打字 400ms 避让与有线优先双模自动切换。
+- **零断流电量、七色白平衡校准与双源 AI Hooks**：`0x30` 复用活跃会话无闪灯采样（15 分钟同步 64B），「粉孤岛轴」实调 **`1.00 / 0.35 / 0.35`**；支持 Codex `[hooks.state]` 只读信任检测与图文指引、同对话单槽收敛与 Plan 模式 `awaitingUser`。
+- **工程质量**：零第三方依赖，Swift 6.4 严格并发，最低 `macOS 15.0+`，Debug & Release 离线测试 **`210/210` 全绿零警告**。历史版本变更请见 **[CHANGELOG.md](CHANGELOG.md)**。
 
 ---
 
 ## 目录
 
-- [当前版本亮点（v1.3.0）](#当前版本亮点v130)
+- [当前版本亮点（v1.4.0）](#当前版本亮点v140)
 - [项目定位与硬件边界](#项目定位与硬件边界)
 - [完整功能矩阵](#完整功能矩阵)
 - [系统架构与模块划分](#系统架构与模块划分)
@@ -151,18 +151,30 @@ YogoPulse 是零第三方依赖、纯原生 Swift 6.4（AppKit + SwiftUI + Metal
   <sub>灯效工作室 · 自定义动画：左侧素材库、V3 2D 画板（单图 YOGO 75 标志）、关键帧时间轴与「存入原厂静态槽」互通入口</sub>
 </p>
 
-### 4. 按键、旋钮与场景自动化
+### 4. 按键、旋钮、板载改键与场景自动化
 
-- **实测已验证的一键板载侧键与旋钮配置**：引导第 7 步与「按键与场景」内置图文指引卡片，支持二次确认的 **「一键配置侧键与旋钮」** 与 **「一键还原原厂侧键与旋钮」**（基于 `0x1A / 0x1B` 384B 普通层，先停灯恢复 → 备份至 `backups/` → 仅改写槽 `46 / 47 / 112 / 113 / 114` 为 `Num 0 / 1 / 4 / 5 / 6` → `0x1A` 回读校验与异常回滚 → 同步主机绑定）。
-- **多手势与零分配键位抑制**：`InputActionPipeline` + `GestureRecognizer` 识别单击、双击与长按并支持按前台应用 `bundleIdentifier` 自动切场景；`BoundTriggerKeySuppressor` 运行于 `.userInteractive` 独立线程，使用 `UInt64` 位掩码零堆分配精确拦截已绑定的小键盘 / F13–F24 / PrtSc / Insert / Menu 触发键，高负载打字不卡顿。
+- **一键板载配置为 `F16–F20`（零误输数字）**：引导第 7 步与「按键与场景」内置图文指引卡片，支持二次确认的 **「一键配置为 F16–F20」** 与 **「一键还原原厂侧键与旋钮」**（基于 `0x1A / 0x1B` 384B 普通层，先停灯恢复 → 备份至 `backups/` → 仅改写槽 `46 / 47 / 112 / 114 / 113` 为 macOS 安全无字符输出的 **`F16 / F17 / F18 / F19 / F20`**，避开 `F14/F15` 亮度键，即使退出或异常宕机也不再误输数字 → `0x1A` 回读校验与异常回滚 → 同步主机绑定）。
+- **原生「板载改键」工作台（Base / Fn 双层 89 物理槽 + `0x2C` 宏只读预览）**：
+  - 顶部 `.primaryNav` 双胶囊自由切换 **`主机动作与场景`** 与 **`板载改键`**；进入页面**自动读取**当前硬件键位与宏数据并记录会话基线，顶栏精简为 **`刷新` / `写入键盘` / `还原`**（仅还原至进入页面时配置，离开页面清除缓存）；
+  - **全宽键位编辑卡**：支持 `标准 / 组合键`（录制键位、`⌃⌥⇧⌘`、推荐 `F16–F20`、显示已选名称的「常用预设」与默认 **`未启用`** 的「特殊 / 功能键」均实时入草稿，一次点击写入）、`多媒体与办公`（快捷胶囊 + 全分类实时入草稿）、`火力连发键`（平滑单线滑块 + 单槽直写）、`板载宏绑定`（单槽直写 + 仅在此页签显示的 **`板载宏只读预览（0x2C）`**）与 `重置 / 禁用`，同时保护槽 `#90` Fn 键并在替换板载宏时给出宽敞预警；
+  - **主机劫持自动同步**：选中已绑定 `M1/M2`/旋钮控件时清晰提示劫持状态，修改为其他独立按键并写入后自动同步更新 `configuration.triggers` 与抑制列表；修改为多媒体/组合键则自动解除旧劫持。
+- **多手势与零分配键位抑制**：`InputActionPipeline` + `GestureRecognizer` 识别单击、双击与长按并支持按前台应用 `bundleIdentifier` 自动切场景；`BoundTriggerKeySuppressor` 运行于 `.userInteractive` 独立线程，使用 `UInt64` 位掩码零堆分配精确拦截已绑定的 `F13–F20` / 兼容旧版小键盘 / PrtSc / Insert / Menu 触发键，高负载打字不卡顿。
 - **动作类型排序与原生编辑体验**：统一排序为 **`打开应用 → 系统指令 → 快捷键 → 切换场景 → 点阵亮度`**：
   - **系统指令**：分组原生下拉框提供 4 大分组 13 项原生指令（桌面与窗口：调度中心 / 当前应用所有窗口 / 显示桌面 / 打开 App 应用中心；效率与工具：截图与录屏工具栏 / CoreAudio 静音切换 / 打开系统设置；文件夹与路径：下载 / 桌面 / 文稿 + 自定义 `KeyboardAction.openPath` `NSOpenPanel`；电源与锁屏：立即息屏 / 锁定屏幕 / Mac 休眠）。
-  - **快捷键**：原生按键采集框 `ShortcutRecorderField` 支持点击直录任意单键或组合键（底层 `MacKeyCodeCatalog` 提供双向 `virtualKeyCode ↔ HID Usage` 映射，预留后续板载改键），并内置 5 大类常用快捷键二级菜单（macOS 系统 / 办公与通用 / Photoshop / Final Cut Pro / 开发与效率）。
+  - **快捷键**：原生按键采集框 `ShortcutRecorderField` 支持点击直录任意单键或组合键（底层 `MacKeyCodeCatalog` 提供双向 `virtualKeyCode ↔ HID Usage` 映射），并内置 5 大类常用快捷键二级菜单（macOS 系统 / 办公与通用 / Photoshop / Final Cut Pro / 开发与效率）。
+
+<p align="center">
+  <img src="docs/screenshots/19-v140-onboard-keymap-standard.png" alt="板载改键工作台（标准 / 组合键与 F16–F20 自动同步）" width="49%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/20-v140-onboard-keymap-macro.png" alt="板载改键工作台（板载宏绑定与 0x2C 只读预览）" width="49%" />
+  <br />
+  <sub>左：板载改键（标准 / 组合键）：自动读取、精简 3 按钮顶栏、劫持提示与推荐 F16–F20 · 右：板载宏绑定页签与 0x2C 8 步宏只读预览（仅此页签显示）</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/05-controls-scenes.png" alt="按键与场景页面实机截图" width="88%" />
   <br />
-  <sub>按键与场景：实景 V3 键盘画布、22pt ↺/↻ 旋钮按钮、双权限已就绪状态条与可折叠侧键/旋钮一键配置指引卡</sub>
+  <sub>按键与场景：顶部双胶囊导航、实景 V3 键盘画布、22pt ↺/↻ 旋钮按钮与统一 F16–F20 侧键/旋钮一键配置指引卡</sub>
 </p>
 
 <p align="center">
@@ -325,9 +337,9 @@ Yogo75Driver/
 ├── Package.swift                 # Swift 6.4 Package（零第三方依赖 · macOS 15.0+）
 ├── LICENSE                       # MIT License
 ├── CHANGELOG.md                  # Keep a Changelog 版本变更记录
-├── README.md                     # 本开发者文档（v1.3.0 基线）
+├── README.md                     # 本开发者文档（v1.4.0 基线）
 ├── Resources/
-│   ├── Info.plist                # Bundle 元信息与版权署名（v1.3.0 Build 1）
+│   ├── Info.plist                # Bundle 元信息与版权署名（v1.4.0 Build 4）
 │   ├── AppIcon.xcassets / .icns  # G1 液态玻璃应用图标
 │   └── KeyboardAssets/           # V3 正交分层贴图、closeup-bezel 与单图 yogo75-badge.png
 ├── scripts/
@@ -341,8 +353,8 @@ Yogo75Driver/
 │   ├── YogoCLI/                  # yogopulse-cli（event/hooks/battery/onboard-dump/wireless-bench/recover）
 │   └── YogoControl/              # YogoPulse.app（双模式灯效工作室、实景/画板、Metal 长虹玻璃、Hooks 引导）
 └── Tests/
-    ├── YogoCoreTests/            # 132 项离线单测（协议、差分、自适应控制器、槽位、适配器、轮转）
-    └── YogoHIDTests/             # 68 项集成回归单测（状态机、事务回滚、电量复用、暂停恢复 · 共 200/200）
+    ├── YogoCoreTests/            # 139 项离线单测（协议、键位模型/宏解析、自动同步、差分、自适应、适配器）
+    └── YogoHIDTests/             # 71 项集成回归单测（状态机、Base/Fn 事务回滚、电量复用、暂停恢复 · 共 210/210）
 ```
 
 ---
@@ -361,8 +373,11 @@ Yogo75Driver/
 | `0x12` | Host ← Dev | 读取设备信息（39B） | 头部 `0xAA 0xBB`；`[2..3]` VID、`[4..5]` PID、`[6..7]` FW、`[33]`/`[34]` 点阵行列、`[37]` 点阵启用位 |
 | `0x14` | Host ← Dev | 读取板载配置（64B） | `[1]` 背光 Active-Low、`[2]` 背光模式、`[29]` 点阵 Active-Low、`[30]` 点阵模式、`[31]` 点阵亮度 `0..255`、`[38..42]` 性能 switches、`[46..48]` 休眠秒数 |
 | `0x15` | Host → Dev | 写回板载配置（写 Flash） | 仅由用户显式事务/恢复触发；写前停流备份、保留未知尾字节、回读逐字节校验 |
-| `0x1A` / `0x1B` | 双工 | 读/写普通层键位映射（384B） | 用于侧键 M1/M2（槽 `46/47`）与旋钮（槽 `112/113/114`）一键配置与还原 |
+| `0x16` / `0x17` | Host ← Dev | 读取出厂默认键位表（384B） | 只读对照 Base（`0x16`）/ Fn（`0x17`）默认键位（不调用 `0x31` 整机重置） |
+| `0x1A` / `0x1B` | 双工 | 读/写 Base 普通层键位（384B） | 128 槽 × 3B（84 键 + 旋钮 3 向 + 侧键 M1/M2 + 39 保留）；写前备份、6 轮 Flash 校验回滚 |
+| `0x1C` / `0x1D` | 双工 | 读/写 Fn 组合层键位（384B） | 同上，独立 `onboard-fn-layer` 30 份备份轮转 |
 | `0x22` / `0x23` | 双工 | 读/写自定义背光（384B） | 模式 `253` 逐键 RGB（84 键主区 + 保留尾字节；写前自动备份） |
+| `0x2C` | Host ← Dev | 只读板载宏区（≤ 1024B） | `AA 55` 头；FW `1.26` 实测 `bit7 == 1` 为按下、`bit7 == 0` 为释放 |
 | `0x2E` | Host → Dev | 84 键背光流（纯 RAM） | 支持按 `offset` 最小脏区间差分更新，每包清零看门狗 |
 | `0x2F` | Host → Dev | 停止 84 键背光流 | 释放背光通道回原厂 |
 | `0x30` | Host ← Dev | 读取电池电量与充电状态 | 请求 `length = 0`；响应体 `bytes[8..9]`：`min(100, rawLevel)` 与 `rawCharge == 2`（充电中） |
@@ -382,7 +397,7 @@ Yogo75Driver/
 ### 常用命令
 
 ```bash
-# 1. 运行全量离线单元测试（Debug / Release · 200/200）
+# 1. 运行全量离线单元测试（Debug / Release · 210/210）
 swift test
 swift build -c release
 swift test -c release
