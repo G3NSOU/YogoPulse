@@ -84,16 +84,130 @@ struct OnboardKeymapModelsTests {
         draft = try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .consumer(usage: 0x00E9), in: draft)
 
         let triggers = [ControlTrigger(control: .sideUpper, trigger: try ActionTrigger(usage: 0x62))]
+        // When auto-sync is disabled, modifying a bound control emits a warning.
+        let manualConflicts = OnboardKeySlotCatalog.detectConflicts(
+            originalBytes: original,
+            draftBytes: draft,
+            layer: .base,
+            triggers: triggers,
+            autoSyncHostTriggers: false
+        )
+
+        #expect(manualConflicts.contains { $0.kind == .protectedFnChanged && $0.slot == 90 && $0.isWarning })
+        #expect(manualConflicts.contains { $0.kind == .macroBindingOverwritten && $0.slot == 13 && $0.isWarning })
+        #expect(manualConflicts.contains { $0.kind == .hostTriggerChanged && $0.slot == 46 && $0.isWarning })
+    }
+
+    @Test("hostTriggerCandidate, auto-sync conflict hints, and OnboardHostTriggerSyncPlan handle upgrade, bind, unbind, duplicate, and Fn no-op")
+    func hostTriggerAutoSyncPlanner() throws {
+        // hostTriggerCandidate rejects modifiers, consumer keys, macros, and ordinary typing keys.
+        #expect(OnboardKeyCode.standard(modifiers: [], usage: 0x6B).hostTriggerCandidate?.label == "F16")
+        #expect(OnboardKeyCode.standard(modifiers: [.leftGUI], usage: 0x6B).hostTriggerCandidate == nil)
+        #expect(OnboardKeyCode.standard(modifiers: [], usage: 0x04).hostTriggerCandidate == nil)
+        #expect(OnboardKeyCode.consumer(usage: 0x00E9).hostTriggerCandidate == nil)
+        #expect(OnboardKeyCode.macro(index: 0, mode: 0).hostTriggerCandidate == nil)
+
+        var original = OnboardKeySlotCatalog.defaultLayerBytes(for: .base)
+        original = try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .standard(modifiers: [], usage: 0x62), in: original) // Num 0
+        original = try OnboardKeySlotCatalog.setting(slot: 47, keyCode: .standard(modifiers: [], usage: 0x59), in: original) // Num 1
+        original = try OnboardKeySlotCatalog.setting(slot: 112, keyCode: .standard(modifiers: [], usage: 0x5C), in: original) // Num 4
+
+        let currentTriggers = [
+            ControlTrigger(control: .sideUpper, trigger: try ActionTrigger(usage: 0x62)),
+            ControlTrigger(control: .sideLower, trigger: try ActionTrigger(usage: 0x59)),
+            ControlTrigger(control: .rotaryCounterclockwise, trigger: try ActionTrigger(usage: 0x5C))
+        ]
+
+        // 1. Upgrade slot 46 Num 0 -> F16, change slot 47 Num 1 -> consumer (unbind), bind slot 114 -> F19, duplicate slot 112 -> F16
+        var draft = original
+        draft = try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .standard(modifiers: [], usage: 0x6B), in: draft)
+        draft = try OnboardKeySlotCatalog.setting(slot: 47, keyCode: .consumer(usage: 0x00E9), in: draft)
+        draft = try OnboardKeySlotCatalog.setting(slot: 114, keyCode: .standard(modifiers: [], usage: 0x6E), in: draft)
+        draft = try OnboardKeySlotCatalog.setting(slot: 112, keyCode: .standard(modifiers: [], usage: 0x6B), in: draft) // dup with 46
+
         let conflicts = OnboardKeySlotCatalog.detectConflicts(
             originalBytes: original,
             draftBytes: draft,
             layer: .base,
-            triggers: triggers
+            triggers: currentTriggers,
+            autoSyncHostTriggers: true
         )
+        #expect(conflicts.contains { $0.slot == 46 && $0.kind == .hostTriggerDuplicate && $0.isWarning })
+        #expect(conflicts.contains { $0.slot == 112 && $0.kind == .hostTriggerDuplicate && $0.isWarning })
+        #expect(conflicts.contains { $0.slot == 47 && $0.kind == .hostTriggerChanged && $0.isWarning })
+        #expect(conflicts.contains { $0.slot == 114 && $0.kind == .hostTriggerWillAutoSync && !$0.isWarning })
 
-        #expect(conflicts.contains { $0.kind == .protectedFnChanged && $0.slot == 90 })
-        #expect(conflicts.contains { $0.kind == .macroBindingOverwritten && $0.slot == 13 })
-        #expect(conflicts.contains { $0.kind == .hostTriggerChanged && $0.slot == 46 })
+        // 2. Clean non-duplicate plan: upgrade 46 Num 0 -> F16, unbind 47 -> consumer, bind 114 -> F19
+        var cleanDraft = original
+        cleanDraft = try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .standard(modifiers: [], usage: 0x6B), in: cleanDraft)
+        cleanDraft = try OnboardKeySlotCatalog.setting(slot: 47, keyCode: .consumer(usage: 0x00E9), in: cleanDraft)
+        cleanDraft = try OnboardKeySlotCatalog.setting(slot: 114, keyCode: .standard(modifiers: [], usage: 0x6E), in: cleanDraft)
+
+        let cleanConflicts = OnboardKeySlotCatalog.detectConflicts(
+            originalBytes: original,
+            draftBytes: cleanDraft,
+            layer: .base,
+            triggers: currentTriggers,
+            autoSyncHostTriggers: true
+        )
+        #expect(cleanConflicts.contains { $0.slot == 46 && $0.kind == .hostTriggerWillAutoSync && !$0.isWarning })
+        #expect(cleanConflicts.contains { $0.slot == 114 && $0.kind == .hostTriggerWillAutoSync && !$0.isWarning })
+        #expect(cleanConflicts.contains { $0.slot == 47 && $0.kind == .hostTriggerChanged && $0.isWarning })
+
+        let plan = OnboardHostTriggerSyncPlan.compute(
+            layer: .base,
+            originalBytes: original,
+            appliedBytes: cleanDraft,
+            currentTriggers: currentTriggers
+        )
+        let synced = plan.applying(to: currentTriggers)
+        let syncedByControl = Dictionary(uniqueKeysWithValues: synced.map { ($0.control, $0.trigger.usage) })
+        #expect(syncedByControl[.sideUpper] == 0x6B)
+        #expect(syncedByControl[.sideLower] == nil)
+        #expect(syncedByControl[.rotaryCounterclockwise] == 0x5C)
+        #expect(syncedByControl[.rotaryPress] == 0x6E)
+
+        // 3. Swap 46 <-> 47 (F16 <-> F17) succeeds cleanly without duplicate warnings
+        let swapOrig = try OnboardKeySlotCatalog.setting(
+            slot: 47,
+            keyCode: .standard(modifiers: [], usage: 0x6C),
+            in: try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .standard(modifiers: [], usage: 0x6B), in: OnboardKeySlotCatalog.defaultLayerBytes(for: .base))
+        )
+        let swapDraft = try OnboardKeySlotCatalog.setting(
+            slot: 47,
+            keyCode: .standard(modifiers: [], usage: 0x6B),
+            in: try OnboardKeySlotCatalog.setting(slot: 46, keyCode: .standard(modifiers: [], usage: 0x6C), in: swapOrig)
+        )
+        let swapTriggers = [
+            ControlTrigger(control: .sideUpper, trigger: try ActionTrigger(usage: 0x6B)),
+            ControlTrigger(control: .sideLower, trigger: try ActionTrigger(usage: 0x6C))
+        ]
+        let swapConflicts = OnboardKeySlotCatalog.detectConflicts(
+            originalBytes: swapOrig,
+            draftBytes: swapDraft,
+            layer: .base,
+            triggers: swapTriggers,
+            autoSyncHostTriggers: true
+        )
+        #expect(swapConflicts.allSatisfy { !$0.isWarning })
+        let swapResult = OnboardHostTriggerSyncPlan.compute(
+            layer: .base,
+            originalBytes: swapOrig,
+            appliedBytes: swapDraft,
+            currentTriggers: swapTriggers
+        ).applying(to: swapTriggers)
+        let swapMap = Dictionary(uniqueKeysWithValues: swapResult.map { ($0.control, $0.trigger.usage) })
+        #expect(swapMap[.sideUpper] == 0x6C)
+        #expect(swapMap[.sideLower] == 0x6B)
+
+        // 4. Fn layer is always a no-op
+        let fnPlan = OnboardHostTriggerSyncPlan.compute(
+            layer: .fn,
+            originalBytes: original,
+            appliedBytes: cleanDraft,
+            currentTriggers: currentTriggers
+        )
+        #expect(fnPlan.changes.isEmpty)
     }
 
     @Test("OnboardMacroCodec decodes real FW 1.26 46B M1 golden sample with bit7=1 press polarity")

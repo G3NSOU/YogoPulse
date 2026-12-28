@@ -7,7 +7,7 @@ enum SideKeyKnobGuideStyle {
 }
 
 /// Illustrated walkthrough for mapping the YOGO 75 PRO side keys (M1/M2) and rotary knob
-/// to numpad trigger keys (`Num 0/1/4/5/6`), plus explicit user-confirmed
+/// to macOS-safe `F16–F20` trigger keys, plus explicit user-confirmed
 /// one-click onboard remapping and factory restoration.
 struct SideKeyKnobGuideCard: View {
     let coordinator: AppCoordinator
@@ -17,15 +17,27 @@ struct SideKeyKnobGuideCard: View {
     @State private var showApplyConfirm = false
     @State private var showRestoreConfirm = false
 
+    private let targetControls: Set<KeyboardControl> = [
+        .sideUpper, .sideLower, .rotaryCounterclockwise, .rotaryPress, .rotaryClockwise
+    ]
+
     private var boundTriggerCount: Int {
-        let targets: Set<KeyboardControl> = [
-            .sideUpper, .sideLower, .rotaryCounterclockwise, .rotaryPress, .rotaryClockwise
-        ]
-        return coordinator.configuration.triggers.filter { targets.contains($0.control) }.count
+        coordinator.configuration.triggers.filter { targetControls.contains($0.control) }.count
+    }
+
+    private var hasLegacyNumpadTrigger: Bool {
+        coordinator.configuration.triggers.contains {
+            targetControls.contains($0.control) && $0.trigger.isLegacyNumpadTrigger
+        }
     }
 
     private var allTargetsBound: Bool {
         boundTriggerCount >= 5
+    }
+
+    private var primaryActionTitle: String {
+        if coordinator.isOnboardKeymapBusy { return "正在写入并回读…" }
+        return hasLegacyNumpadTrigger ? "一键升级为 F16–F20" : "一键配置为 F16–F20"
     }
 
     var body: some View {
@@ -41,8 +53,8 @@ struct SideKeyKnobGuideCard: View {
                         }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: allTargetsBound ? "checkmark.circle.fill" : "dial.medium.fill")
-                                .foregroundStyle(allTargetsBound ? Color.green : Color.accentColor)
+                            Image(systemName: allTargetsBound && !hasLegacyNumpadTrigger ? "checkmark.circle.fill" : "dial.medium.fill")
+                                .foregroundStyle(allTargetsBound && !hasLegacyNumpadTrigger ? Color.green : Color.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text("侧边双键与旋钮映射指引")
@@ -53,10 +65,19 @@ struct SideKeyKnobGuideCard: View {
                                         color: allTargetsBound ? .green : .orange,
                                         filled: !allTargetsBound
                                     )
+                                    if hasLegacyNumpadTrigger {
+                                        StatusChip(
+                                            text: "旧版小键盘映射",
+                                            color: .orange,
+                                            filled: true
+                                        )
+                                    }
                                 }
-                                Text(allTargetsBound
-                                     ? "点击展开可查看 Num 0/1/4/5/6 映射说明，或执行一键还原/重配。"
-                                     : "原厂侧键与旋钮为媒体键，建议先映射为 Num 0/1/4/5/6 后再使用 YogoPulse 自定义动作。")
+                                Text(hasLegacyNumpadTrigger
+                                     ? "检测到旧版 Num 触发键；推荐升级为无字符输出的 F16–F20，避免退出或异常时误输数字。"
+                                     : (allTargetsBound
+                                        ? "已绑定独立功能键；点击展开可查看映射说明、升级 F16–F20 或一键还原原厂。"
+                                        : "原厂侧键与旋钮为媒体键，建议直接在 YogoPulse 中配置为 F16–F20，无需打开官方驱动。"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -76,21 +97,21 @@ struct SideKeyKnobGuideCard: View {
                     }
                 }
                 .padding(14)
-                .liquidGlassCard(cornerRadius: 14, tint: allTargetsBound ? nil : .accentColor)
+                .liquidGlassCard(cornerRadius: 14, tint: (allTargetsBound && !hasLegacyNumpadTrigger) ? nil : .accentColor)
             }
         }
         .onAppear {
             if style == .controlsPanel {
-                isExpanded = !allTargetsBound
+                isExpanded = !allTargetsBound || hasLegacyNumpadTrigger
             }
         }
-        .alert("确认一键配置侧键与旋钮？", isPresented: $showApplyConfirm) {
+        .alert(hasLegacyNumpadTrigger ? "确认升级为 F16–F20 映射？" : "确认一键配置侧键与旋钮？", isPresented: $showApplyConfirm) {
             Button("取消", role: .cancel) {}
             Button("备份并写入") {
                 Task { await coordinator.applyExperimentalSideAndKnobMapping() }
             }
         } message: {
-            Text("该操作将临时停止当前灯效并恢复原厂态、自动备份当前 384B 普通层至 backups/、仅改写槽位 46/47/112/113/114 为 Num 0/1/4/6/5、回读校验通过后同步绑定到 YogoPulse。若回读不一致将自动尝试回滚。")
+            Text("该操作将临时停止当前灯效并恢复原厂态、自动备份当前 384B 普通层至 backups/、仅改写槽位 46/47/112/114/113 为 F16/F17/F18/F19/F20、回读校验通过后自动同步主机劫持（免手动学习）。若回读不一致将自动尝试回滚。")
         }
         .alert("确认还原原厂侧键与旋钮？", isPresented: $showRestoreConfirm) {
             Button("取消", role: .cancel) {}
@@ -144,28 +165,28 @@ struct SideKeyKnobGuideCard: View {
                 mappingRow(
                     symbol: "arrow.counterclockwise",
                     slotLabel: "旋钮逆时针 · 槽 112",
-                    target: "Num 4",
+                    target: "F18",
                     swatch: .cyan,
                     note: nil
                 )
                 mappingRow(
                     symbol: "circle.inset.filled",
                     slotLabel: "旋钮按压 · 槽 114",
-                    target: "Num 5",
+                    target: "F19",
                     swatch: .indigo,
                     note: nil
                 )
                 mappingRow(
                     symbol: "arrow.clockwise",
                     slotLabel: "旋钮顺时针 · 槽 113",
-                    target: "Num 6",
+                    target: "F20",
                     swatch: .blue,
                     note: nil
                 )
                 mappingRow(
                     symbol: "square.fill",
                     slotLabel: "白色上侧键 M1 · 槽 46",
-                    target: "Num 0",
+                    target: "F16",
                     swatch: .white,
                     useDarkIcon: true,
                     note: nil
@@ -173,7 +194,7 @@ struct SideKeyKnobGuideCard: View {
                 mappingRow(
                     symbol: "square.fill",
                     slotLabel: "黑色下侧键 M2 · 槽 47",
-                    target: "Num 1",
+                    target: "F17",
                     swatch: Color(white: 0.16),
                     note: nil
                 )
@@ -242,19 +263,19 @@ struct SideKeyKnobGuideCard: View {
 
     private func stepsAndReasonPanel(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: compact ? 7 : 9) {
-            Text("为什么需要映射为小键盘键？")
+            Text("为什么推荐原生写入 F16–F20？")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-            Text("YOGO 75 PRO 面向 Windows 固件省略了 F13–F24，原厂侧键与旋钮发送的是系统媒体键，macOS 无法区分长按/双击。将其改为小键盘键（Num 0/1/4/5/6）后，YogoPulse 会通过辅助功能静默拦截这些键，不干扰日常打字。")
+            Text("原厂侧键与旋钮默认发系统媒体键，macOS 无法区分长按/双击。YogoPulse 可直接写入无字符输出的 F16–F20（避开 F14/F15 系统亮度键），即使应用关闭或异常退出也绝不会误输入 01456 等数字。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: compact ? 5 : 6) {
-                guideStepRow(number: "1", title: "方式 A：官方 ATK HUB 改键", detail: "在网页驱动中将 M1/M2 与旋钮改为 Num 0/1/4/5/6 并保存。")
-                guideStepRow(number: "2", title: "在 YogoPulse「学习触发键」", detail: "切到「按键与场景」点选对应控件，按下一次即可绑定。")
-                guideStepRow(number: "3", title: "方式 B：下方一键配置", detail: "直接由 YogoPulse 备份后写入 5 个槽位并自动绑定。")
+                guideStepRow(number: "1", title: "方式 A：下方一键配置（推荐）", detail: "自动备份并写入 5 个槽位为 F16–F20，回读通过后同步绑定主机动作。")
+                guideStepRow(number: "2", title: "方式 B：内置「板载改键」自定", detail: "无需打开官方驱动，手动修改任意侧键/旋钮后将自动同步劫持键位。")
+                guideStepRow(number: "3", title: "随时一键还原原厂", detail: "保留 384B 普通层历史备份，可随时安全恢复为原厂媒体键。")
             }
         }
     }
@@ -284,10 +305,7 @@ struct SideKeyKnobGuideCard: View {
                 Button {
                     showApplyConfirm = true
                 } label: {
-                    Label(
-                        coordinator.isOnboardKeymapBusy ? "正在写入并回读…" : "一键配置侧键与旋钮",
-                        systemImage: "wand.and.stars"
-                    )
+                    Label(primaryActionTitle, systemImage: "wand.and.stars")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(compact ? .small : .regular)

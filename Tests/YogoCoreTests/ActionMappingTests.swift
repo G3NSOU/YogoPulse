@@ -53,7 +53,14 @@ import YogoCore
         (0x65, "Menu", nil),
         (0x47, "ScrollLock", 0x6B),
         (0x48, "Pause", 0x71),
-        (0x68, "F13", nil)
+        (0x68, "F13", 0x69),
+        (0x69, "F14", 0x6B),
+        (0x6A, "F15", 0x71),
+        (0x6B, "F16", 0x6A),
+        (0x6C, "F17", 0x40),
+        (0x6D, "F18", 0x4F),
+        (0x6E, "F19", 0x50),
+        (0x6F, "F20", 0x5A)
     ]
 
     for (usage, label, suppressedKeyCode) in expected {
@@ -61,6 +68,10 @@ import YogoCore
         #expect(trigger.label == label)
         #expect(trigger.macOSVirtualKeyCodeToSuppress == suppressedKeyCode)
     }
+
+    #expect((try ActionTrigger(usage: 0x59)).isLegacyNumpadTrigger == true)
+    #expect((try ActionTrigger(usage: 0x62)).isLegacyNumpadTrigger == true)
+    #expect((try ActionTrigger(usage: 0x6B)).isLegacyNumpadTrigger == false)
 
     let rejected: [UInt16] = [0x04, 0x1E, 0x28, 0x2C, 0x3A, 0x45]
     for usage in rejected {

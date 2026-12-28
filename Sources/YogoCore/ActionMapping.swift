@@ -178,7 +178,7 @@ public enum ActionMappingError: Error, LocalizedError, Equatable {
         switch self {
         case .duplicateRule: "存在重复 ID 或同一控件、场景和优先级的规则"
         case .invalidIdentifier: "应用或场景标识不能为空"
-        case .unsupportedTrigger: "当前动作触发键支持小键盘（Num 0–9 / 运算键 / NumLock）、F13–F24 及 PrtSc / ScrLk / Pause / Insert / Menu"
+        case .unsupportedTrigger: "当前动作触发键支持 F13–F24（推荐 F16–F20），也兼容小键盘（Num 0–9 / 运算键 / NumLock）及 PrtSc / ScrLk / Pause / Insert / Menu"
         case .invalidVersion(let version): "不支持的动作配置版本：\(version)"
         }
     }
@@ -284,10 +284,22 @@ public struct ActionTrigger: Codable, Hashable, Sendable {
         }
     }
 
+    public var isLegacyNumpadTrigger: Bool {
+        (0x53...0x63).contains(usage) || usage == 0x67
+    }
+
     /// macOS HIToolbox virtual keycode to suppress via `CGEventTap` when bound
-    /// so keypad/brightness-mapped keys do not leak stray characters or actions.
+    /// so keypad/function-mapped keys do not leak stray characters or actions.
     public var macOSVirtualKeyCodeToSuppress: UInt16? {
         switch usage {
+        case 0x68: 0x69 // kVK_F13
+        case 0x69: 0x6B // kVK_F14
+        case 0x6A: 0x71 // kVK_F15
+        case 0x6B: 0x6A // kVK_F16
+        case 0x6C: 0x40 // kVK_F17
+        case 0x6D: 0x4F // kVK_F18
+        case 0x6E: 0x50 // kVK_F19
+        case 0x6F: 0x5A // kVK_F20
         case 0x53: 0x47 // kVK_ANSI_KeypadClear
         case 0x54: 0x4B // kVK_ANSI_KeypadDivide
         case 0x55: 0x43 // kVK_ANSI_KeypadMultiply

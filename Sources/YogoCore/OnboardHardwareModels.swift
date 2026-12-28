@@ -466,11 +466,11 @@ public enum OnboardRemapSlot: Int, CaseIterable, Codable, Identifiable, Sendable
 
     public var recommendedUsage: UInt16 {
         switch self {
-        case .sideUpper: 0x62 // Num 0
-        case .sideLower: 0x59 // Num 1
-        case .rotaryCounterclockwise: 0x5C // Num 4
-        case .rotaryClockwise: 0x5E // Num 6
-        case .rotaryPress: 0x5D // Num 5
+        case .sideUpper: 0x6B // F16
+        case .sideLower: 0x6C // F17
+        case .rotaryCounterclockwise: 0x6D // F18
+        case .rotaryPress: 0x6E // F19
+        case .rotaryClockwise: 0x6F // F20
         }
     }
 

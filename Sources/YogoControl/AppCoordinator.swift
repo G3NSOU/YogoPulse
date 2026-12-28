@@ -862,6 +862,8 @@ public final class AppCoordinator {
 
             hasOnboardBackup = true
             lastOnboardBackupPath = result.latestBackupURL.path
+            onboardBaseLayerBytes = result.appliedBytes
+            onboardBaseDraftBytes = result.appliedBytes
 
             let recommended = OnboardNormalLayerCodec.yogoPulseHostTriggers
             let replacedControls = Set(recommended.map(\.control))
@@ -877,11 +879,11 @@ public final class AppCoordinator {
                 defaultSceneID: updated.defaultSceneID
             )
             configuration = validated
-            persistConfiguration(context: "同步侧键与旋钮触发键绑定")
+            persistConfiguration(context: "同步侧键与旋钮触发键绑定（F16–F20）")
             await inputPipeline?.updateConfiguration(validated)
             syncTriggerKeySuppression()
 
-            let msg = "已写入侧键与旋钮映射（Num 0/1/4/5/6）并完成回读校验；原 384B 普通层已备份至 \(result.backupURL.lastPathComponent)。"
+            let msg = "已写入侧键与旋钮映射（F16–F20）并自动同步主机劫持，回读校验通过；原 384B 普通层已备份至 \(result.backupURL.lastPathComponent)。"
             onboardKeymapStatusMessage = msg
             statusMessage = msg
             await diagnosticsLog.log(msg, category: .hid, level: .info)
@@ -910,13 +912,25 @@ public final class AppCoordinator {
         do {
             let loadedBackup = try? OnboardNormalLayerCodec.loadLatestBackup(from: backupDir)
             if let loadedBackup {
-                try await lightingEngine.performOnboardKeymapTransaction(transport: target) {
+                let previousBytes = onboardBaseLayerBytes
+                let restoredBytes = loadedBackup.backup.originalBytes
+                let readBefore = try await lightingEngine.performOnboardKeymapTransaction(transport: target) {
+                    let before = previousBytes ?? (try? YogoDeviceReader.readOnboardKeyLayer(transport: target, layer: .base))
                     try YogoDeviceReader.restoreOnboardNormalLayer(
                         transport: target,
-                        originalBytes: loadedBackup.backup.originalBytes
+                        originalBytes: restoredBytes
                     )
+                    return before
                 }
-                let msg = "已从备份（\(loadedBackup.url.lastPathComponent)）完整还原 384B 普通层键位并通过回读校验。"
+                onboardBaseLayerBytes = restoredBytes
+                onboardBaseDraftBytes = restoredBytes
+                let syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: readBefore ?? OnboardKeySlotCatalog.defaultLayerBytes(for: .base),
+                    appliedBytes: restoredBytes,
+                    context: "还原备份后同步主机触发键"
+                )
+                let msg = "已从备份（\(loadedBackup.url.lastPathComponent)）完整还原 384B 普通层键位并通过回读校验\(syncNote.map { "；\($0)" } ?? "")。"
                 onboardKeymapStatusMessage = msg
                 statusMessage = msg
                 await diagnosticsLog.log(msg, category: .hid, level: .info)
@@ -931,7 +945,15 @@ public final class AppCoordinator {
                 }
                 hasOnboardBackup = true
                 lastOnboardBackupPath = result.latestBackupURL.path
-                let msg = "未发现历史备份，已将 5 个目标槽位恢复为原厂默认值并通过回读校验。"
+                onboardBaseLayerBytes = result.appliedBytes
+                onboardBaseDraftBytes = result.appliedBytes
+                let syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: result.originalBytes,
+                    appliedBytes: result.appliedBytes,
+                    context: "还原原厂侧键旋钮后同步主机触发键"
+                )
+                let msg = "未发现历史备份，已将 5 个目标槽位恢复为原厂默认值并通过回读校验\(syncNote.map { "；\($0)" } ?? "")。"
                 onboardKeymapStatusMessage = msg
                 statusMessage = msg
                 await diagnosticsLog.log(msg, category: .hid, level: .info)
@@ -1108,14 +1130,68 @@ public final class AppCoordinator {
         return OnboardKeySlotCatalog.modifiedSlots(original: original, draft: draft)
     }
 
-    public func onboardKeymapConflicts(for layer: OnboardKeyLayer) -> [OnboardKeymapConflict] {
+    public func onboardKeymapConflicts(
+        for layer: OnboardKeyLayer,
+        autoSyncHostTriggers: Bool = true
+    ) -> [OnboardKeymapConflict] {
         guard let original = currentOnboardLayerBytes(for: layer) else { return [] }
         return OnboardKeySlotCatalog.detectConflicts(
             originalBytes: original,
             draftBytes: draftOnboardLayerBytes(for: layer),
             layer: layer,
-            triggers: configuration.triggers
+            triggers: configuration.triggers,
+            autoSyncHostTriggers: autoSyncHostTriggers
         )
+    }
+
+    private func applyHostTriggerSync(
+        layer: OnboardKeyLayer,
+        originalBytes: [UInt8],
+        appliedBytes: [UInt8],
+        context: String
+    ) async -> String? {
+        let plan = OnboardHostTriggerSyncPlan.compute(
+            layer: layer,
+            originalBytes: originalBytes,
+            appliedBytes: appliedBytes,
+            currentTriggers: configuration.triggers
+        )
+        guard !plan.changes.isEmpty else { return nil }
+
+        let nextTriggers = plan.applying(to: configuration.triggers)
+        if nextTriggers != configuration.triggers {
+            var updated = configuration
+            updated.triggers = nextTriggers
+            do {
+                let validated = try YogoConfiguration(
+                    preferences: updated.preferences,
+                    triggers: updated.triggers,
+                    animations: updated.animations,
+                    scenes: updated.scenes,
+                    defaultSceneID: updated.defaultSceneID
+                )
+                configuration = validated
+                persistConfiguration(context: context)
+                await inputPipeline?.updateConfiguration(validated)
+                syncTriggerKeySuppression()
+            } catch {
+                await diagnosticsLog.log("自动同步主机触发键校验失败：\(error.localizedDescription)", category: .actions, level: .error)
+                return "主机触发键同步失败：\(error.localizedDescription)"
+            }
+        }
+
+        var parts: [String] = []
+        for change in plan.changes {
+            switch change {
+            case .bound(let control, _, let updated):
+                parts.append("\(Self.controlLabel(control))→\(updated.label)")
+            case .unbound(let control, let previous):
+                parts.append("解除\(Self.controlLabel(control))(\(previous.label))")
+            case .skippedDuplicate(let control, let attempted):
+                parts.append("跳过重复\(Self.controlLabel(control))(\(attempted.label))")
+            }
+        }
+        return "主机触发键已同步：\(parts.joined(separator: "、"))"
     }
 
     public func setOnboardDraftKey(layer: OnboardKeyLayer, slot: Int, keyCode: OnboardKeyCode) {
@@ -1208,7 +1284,7 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
-    public func commitOnboardKeymapDraft(layer: OnboardKeyLayer) async {
+    public func commitOnboardKeymapDraft(layer: OnboardKeyLayer, autoSyncHostTriggers: Bool = true) async {
         guard availableTransports.contains(selectedTransport) else {
             onboardKeymapActionMessage = "设备离线，无法写入板载键位。"
             return
@@ -1249,9 +1325,19 @@ public final class AppCoordinator {
                 onboardFnLayerBytes = result.appliedBytes
                 onboardFnDraftBytes = result.appliedBytes
             }
+            var syncSummary: String? = nil
+            if layer == .base && autoSyncHostTriggers {
+                syncSummary = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: result.originalBytes,
+                    appliedBytes: result.appliedBytes,
+                    context: "板载改键自动同步主机触发键"
+                )
+            }
             refreshOnboardBackupPresence()
-            onboardKeymapActionMessage = "已成功写入「\(layer.label)」（\(changed.count) 处改动）并通过回读校验，旧配置已备份。"
-            await diagnosticsLog.log("写入板载\(layer.label)成功（\(changed.count) 槽）：\(result.backupURL.lastPathComponent)", category: .lighting, level: .info)
+            let message = "已成功写入「\(layer.label)」（\(changed.count) 处改动）并通过回读校验，旧配置已备份\(syncSummary.map { "；\($0)" } ?? "")。"
+            onboardKeymapActionMessage = message
+            await diagnosticsLog.log("写入板载\(layer.label)成功（\(changed.count) 槽）：\(result.backupURL.lastPathComponent)\(syncSummary.map { " | \($0)" } ?? "")", category: .lighting, level: .info)
         } catch {
             onboardKeymapActionMessage = "写入「\(layer.label)」失败（已尝试自动回滚）：\(error.localizedDescription)"
             await diagnosticsLog.log("写入板载\(layer.label)失败：\(error.localizedDescription)", category: .lighting, level: .error)
@@ -1285,18 +1371,25 @@ public final class AppCoordinator {
                 )
                 return (factory, writeResult)
             }
+            var syncNote: String? = nil
             switch layer {
             case .base:
                 onboardDefaultBaseBytes = result.0
                 onboardBaseLayerBytes = result.1.appliedBytes
                 onboardBaseDraftBytes = result.1.appliedBytes
+                syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: result.1.originalBytes,
+                    appliedBytes: result.1.appliedBytes,
+                    context: "恢复基础层出厂后同步主机触发键"
+                )
             case .fn:
                 onboardDefaultFnBytes = result.0
                 onboardFnLayerBytes = result.1.appliedBytes
                 onboardFnDraftBytes = result.1.appliedBytes
             }
             refreshOnboardBackupPresence()
-            onboardKeymapActionMessage = "已将「\(layer.label)」恢复为出厂默认并通过回读校验（原层已自动备份）。"
+            onboardKeymapActionMessage = "已将「\(layer.label)」恢复为出厂默认并通过回读校验（原层已自动备份）\(syncNote.map { "；\($0)" } ?? "")。"
             await diagnosticsLog.log("恢复板载\(layer.label)出厂默认成功", category: .lighting, level: .info)
         } catch {
             onboardKeymapActionMessage = "恢复「\(layer.label)」出厂默认失败：\(error.localizedDescription)"
@@ -1326,22 +1419,34 @@ public final class AppCoordinator {
         defer { isWritingOnboardKeymap = false }
 
         do {
-            try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+            let previousBase = (layer == .base) ? onboardBaseLayerBytes : nil
+            let readBefore = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                let before = (layer == .base)
+                    ? (previousBase ?? (try? YogoDeviceReader.readOnboardKeyLayer(transport: transport, layer: .base)))
+                    : nil
                 try YogoDeviceReader.restoreOnboardKeyLayer(
                     transport: transport,
                     layer: layer,
                     originalBytes: loaded.backup.originalBytes
                 )
+                return before
             }
+            var syncNote: String? = nil
             switch layer {
             case .base:
                 onboardBaseLayerBytes = loaded.backup.originalBytes
                 onboardBaseDraftBytes = loaded.backup.originalBytes
+                syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: readBefore ?? OnboardKeySlotCatalog.defaultLayerBytes(for: .base),
+                    appliedBytes: loaded.backup.originalBytes,
+                    context: "还原基础层备份后同步主机触发键"
+                )
             case .fn:
                 onboardFnLayerBytes = loaded.backup.originalBytes
                 onboardFnDraftBytes = loaded.backup.originalBytes
             }
-            onboardKeymapActionMessage = "已将「\(layer.label)」还原至上次备份并通过回读校验。"
+            onboardKeymapActionMessage = "已将「\(layer.label)」还原至上次备份并通过回读校验\(syncNote.map { "；\($0)" } ?? "")。"
             await diagnosticsLog.log("还原板载\(layer.label)备份成功：\(loaded.url.lastPathComponent)", category: .lighting, level: .info)
         } catch {
             onboardKeymapActionMessage = "还原「\(layer.label)」备份失败：\(error.localizedDescription)"
@@ -2218,12 +2323,12 @@ public final class AppCoordinator {
 
     public func beginLearningTrigger(for control: KeyboardControl) async {
         guard isInputListenerRunning else {
-            statusMessage = "请先启动后台输入监听，再按下已映射为小键盘（如 Num 1–9）或 F13–F24 / PrtSc / Insert / Menu 的目标控件。"
+            statusMessage = "请先启动后台输入监听，再按下已映射为 F16–F20 / F13–F24（或兼容旧版小键盘 / PrtSc / Insert / Menu）的目标控件。"
             return
         }
         learningControl = control
         await inputPipeline?.beginLearning(for: control)
-        statusMessage = "正在学习 \(Self.controlLabel(control))，请按下键盘上已映射的小键盘（如 Num 1–9）或 F13–F24 / PrtSc / Insert / Menu 控件…"
+        statusMessage = "正在学习 \(Self.controlLabel(control))，请按下键盘上已映射的 F16–F20 / F13–F24（或兼容旧版小键盘）控件…"
     }
 
     public func cancelLearningTrigger() async {

@@ -16,29 +16,67 @@ struct OnboardKeyRemapView: View {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .standard: "标准/组合"
-            case .consumer: "多媒体"
-            case .fire: "火力键"
-            case .macro: "板载宏"
-            case .reset: "还原"
+            case .standard: "标准 / 组合键"
+            case .consumer: "多媒体与办公"
+            case .fire: "火力连发键"
+            case .macro: "板载宏绑定"
+            case .reset: "重置 / 禁用"
             }
         }
     }
 
+    private struct SpecialUsageGroup: Identifiable {
+        let id: String
+        let title: String
+        let usages: [UInt8]
+    }
+
+    private static let specialUsageGroups: [SpecialUsageGroup] = [
+        SpecialUsageGroup(
+            id: "fn-ext",
+            title: "扩展功能键（推荐 F16–F20）",
+            usages: Array(0x68...0x73)
+        ),
+        SpecialUsageGroup(
+            id: "numpad",
+            title: "小键盘（兼容旧映射）",
+            usages: [0x62, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x63, 0x54, 0x55, 0x56, 0x57, 0x58, 0x53]
+        ),
+        SpecialUsageGroup(
+            id: "system",
+            title: "系统与编辑键",
+            usages: [0x39, 0x46, 0x47, 0x48, 0x49, 0x65]
+        ),
+        SpecialUsageGroup(
+            id: "modifiers",
+            title: "独立修饰键",
+            usages: [0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7]
+        )
+    ]
+
+    private static let recommendedControlUsages: [(usage: UInt8, label: String)] = [
+        (0x6B, "F16"),
+        (0x6C, "F17"),
+        (0x6D, "F18"),
+        (0x6E, "F19"),
+        (0x6F, "F20")
+    ]
+
     let coordinator: AppCoordinator
 
     @State private var selectedLayer: OnboardKeyLayer = .base
-    @State private var selectedSlot: Int = 13 // PrtSc (non-critical convenient preview default)
+    @State private var selectedSlot: Int = 13 // PrtSc
     @State private var showBoardRealistic = false
     @State private var hoveredStatus: String?
     @State private var allowEditProtectedFn = false
+    @State private var autoSyncHostTriggers = true
     @State private var confirmFactoryRestore = false
 
     // Editor controls
     @State private var editorTab: MappingEditorTab = .standard
     @State private var recorderKeyCode: UInt16 = 21 // 4
     @State private var recorderModifiers: Set<ActionModifier> = []
-    @State private var selectedSpecialUsage: UInt8 = 0x46 // PrtSc
+    @State private var selectedSpecialUsage: UInt8 = 0x6B // F16
     @State private var selectedConsumerUsage: UInt16 = 0x00E9 // VOL+
     @State private var fireInterval: Double = 20
     @State private var fireCount: Double = 5
@@ -64,7 +102,7 @@ struct OnboardKeyRemapView: View {
     }
 
     private var conflicts: [OnboardKeymapConflict] {
-        coordinator.onboardKeymapConflicts(for: selectedLayer)
+        coordinator.onboardKeymapConflicts(for: selectedLayer, autoSyncHostTriggers: autoSyncHostTriggers)
     }
 
     private var keycapLabelOverrides: [Int: String] {
@@ -88,15 +126,16 @@ struct OnboardKeyRemapView: View {
     }
 
     var body: some View {
-        ConsolePage(spacing: 14) {
+        ConsolePage(spacing: 16) {
             toolbarRow
             if let message = coordinator.onboardKeymapActionMessage, !message.isEmpty {
                 actionMessageStrip(message)
             }
             heroKeyboardStage
-            AdaptiveColumnsLayout(minColumnWidth: 340, maxColumns: 2, spacing: 14) {
-                slotEditorCard
-                changesAndMacroCard
+            slotEditorCard
+            AdaptiveColumnsLayout(minColumnWidth: 380, maxColumns: 2, spacing: 16) {
+                changesAndSafetyCard
+                macroPreviewCard
             }
         }
         .onAppear {
@@ -131,9 +170,26 @@ struct OnboardKeyRemapView: View {
         }
     }
 
-    // MARK: - Toolbar
+    // MARK: - Top Command Bar
 
     private var toolbarRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                layerSwitcherCluster
+                Spacer(minLength: 10)
+                toolbarActionCluster
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                layerSwitcherCluster
+                HStack {
+                    toolbarActionCluster
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var layerSwitcherCluster: some View {
         HStack(spacing: 10) {
             CapsuleSegmentedControl(
                 selection: $selectedLayer,
@@ -142,61 +198,116 @@ struct OnboardKeyRemapView: View {
                 },
                 style: .regular
             )
+            layerStatusChip
+        }
+    }
 
-            Spacer(minLength: 8)
+    @ViewBuilder
+    private var layerStatusChip: some View {
+        if !modifiedSlots.isEmpty {
+            StatusChip(
+                text: "\(modifiedSlots.count) 处待写入",
+                systemImage: "circle.fill",
+                color: .orange,
+                filled: true
+            )
+        } else if hasReadLayer {
+            StatusChip(
+                text: "已读取",
+                systemImage: "checkmark.circle.fill",
+                color: .green,
+                filled: true
+            )
+        } else {
+            StatusChip(
+                text: isOnline ? "未读取" : "设备离线",
+                systemImage: isOnline ? "arrow.down.circle" : "bolt.slash",
+                color: isOnline ? .secondary : .orange,
+                filled: !isOnline
+            )
+        }
+    }
 
+    private var toolbarActionCluster: some View {
+        HStack(spacing: 8) {
             Button {
                 Task { await coordinator.refreshOnboardKeymap(layer: selectedLayer) }
             } label: {
                 Label(coordinator.isReadingOnboardKeymap ? "读取中…" : "从键盘读取", systemImage: "arrow.down.circle")
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(.regular)
             .disabled(!isOnline || isBusy)
 
             Button {
-                Task { await coordinator.commitOnboardKeymapDraft(layer: selectedLayer) }
+                Task {
+                    await coordinator.commitOnboardKeymapDraft(
+                        layer: selectedLayer,
+                        autoSyncHostTriggers: autoSyncHostTriggers
+                    )
+                }
             } label: {
                 let count = modifiedSlots.count
                 Label(count > 0 ? "写入键盘 (\(count))" : "写入键盘", systemImage: "arrow.up.circle.fill")
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .controlSize(.regular)
             .disabled(!isOnline || !hasReadLayer || modifiedSlots.isEmpty || isBusy)
 
-            Button("还原备份") {
-                Task { await coordinator.restoreOnboardKeyLayerFromBackup(layer: selectedLayer) }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!isOnline || !coordinator.hasOnboardLayerBackup(for: selectedLayer) || isBusy)
+            Menu {
+                Button {
+                    Task { await coordinator.restoreOnboardKeyLayerFromBackup(layer: selectedLayer) }
+                } label: {
+                    Label("还原最近备份", systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(!isOnline || !coordinator.hasOnboardLayerBackup(for: selectedLayer) || isBusy)
 
-            Button("恢复当前层出厂") {
-                confirmFactoryRestore = true
+                Divider()
+
+                Button(role: .destructive) {
+                    confirmFactoryRestore = true
+                } label: {
+                    Label("恢复当前层出厂", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(!isOnline || isBusy)
+            } label: {
+                Label("还原与重置", systemImage: "arrow.uturn.backward.circle")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7)
+                    )
+            )
+            .controlSize(.regular)
             .disabled(!isOnline || isBusy)
         }
     }
 
     private func actionMessageStrip(_ text: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             if isBusy {
-                ProgressView().controlSize(.mini)
+                ProgressView().controlSize(.small)
             } else {
                 Image(systemName: "info.circle.fill")
+                    .font(.callout)
                     .foregroundStyle(Color.accentColor)
             }
             Text(text)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .liquidGlassTile(isActive: false, cornerRadius: 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .liquidGlassTile(isActive: false, cornerRadius: 12)
     }
 
     // MARK: - Hero Keyboard Canvas (Zero-Jump 2000/760)
@@ -207,9 +318,9 @@ struct OnboardKeyRemapView: View {
                 return "设备离线：当前展示「\(selectedLayer.label)」默认布局，连接后点击「从键盘读取」即可编辑"
             }
             if !hasReadLayer {
-                return "点击右上角「从键盘读取」获取当前硬件真实键位（草稿编辑不会写 Flash，点击「写入键盘」后才统一提交）"
+                return "点击右上角「从键盘读取」获取硬件真实键位（草稿编辑不会写 Flash，点击「写入键盘」后统一提交）"
             }
-            return "「\(selectedLayer.label)」· 点击任意按键、侧键 M1/M2 或旋钮编辑映射（橙色为待写入改动，锁标为受保护 Fn）"
+            return "点击任意按键、侧键 M1/M2 或旋钮编辑映射 · 橙色为待写入改动 · 锁标为受保护 Fn"
         }()
 
         return VStack(spacing: 8) {
@@ -248,13 +359,13 @@ struct OnboardKeyRemapView: View {
                     }
                 }
 
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: showBoardRealistic ? "camera.metering.matrix" : "keyboard")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(width: 14)
                 Text(hoveredStatus ?? hint)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -276,12 +387,12 @@ struct OnboardKeyRemapView: View {
                     style: .compact
                 )
             }
-            .frame(height: 24)
+            .frame(minHeight: 26)
             .padding(.horizontal, 4)
         }
     }
 
-    // MARK: - Left Card: Selected Slot Editor
+    // MARK: - Full-Width Primary Slot Editor Card
 
     private var slotEditorCard: some View {
         let info = OnboardKeySlotCatalog.info(forSlot: selectedSlot)
@@ -295,55 +406,63 @@ struct OnboardKeyRemapView: View {
             OnboardKeySlotCatalog.keyCode(at: selectedSlot, in: $0)
         }
         let draftCode = OnboardKeySlotCatalog.keyCode(at: selectedSlot, in: draftBytes)
+        let isModified = modifiedSlots.contains(selectedSlot)
+        let control = (selectedLayer == .base) ? info?.control : nil
+        let activeHostTrigger = control.flatMap { ctrl in
+            coordinator.configuration.triggers.first(where: { $0.control == ctrl })?.trigger
+        }
+        let replacingMacro = (currentCode?.isMacroBinding == true) && (draftCode?.isMacroBinding == false)
 
-        return SectionCard("当前槽位映射", systemImage: "square.and.pencil") {
-            StatusChip(text: "槽 #\(selectedSlot)", color: .accentColor, filled: false)
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(info?.displayName ?? "槽 #\(selectedSlot)")
-                            .font(.headline)
-                        Text("出厂：\(factoryCode?.displayTitle ?? "未知")")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        return SectionCard("当前槽位键位编辑", systemImage: "square.and.pencil") {
+            HStack(spacing: 8) {
+                StatusChip(text: "槽 #\(selectedSlot)", color: .accentColor, filled: false)
+                if isModified {
+                    Button {
+                        coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: selectedSlot)
+                    } label: {
+                        Label("撤销此键", systemImage: "arrow.uturn.backward")
                     }
-                    Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text("草稿：\(draftCode?.displayTitle ?? "未知")")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(modifiedSlots.contains(selectedSlot) ? .orange : .primary)
-                            .lineLimit(1)
-                        if let currentCode {
-                            Text("板载：\(currentCode.displayTitle)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } else {
-                            Text("板载：未读取")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 14) {
+                slotHeaderSummary(
+                    title: info?.displayName ?? "槽 #\(selectedSlot)",
+                    categoryText: control != nil ? "侧键 · 旋钮控件" : (isProtected ? "受保护系统键" : "主键区"),
+                    factoryCode: factoryCode,
+                    currentCode: currentCode,
+                    draftCode: draftCode,
+                    isModified: isModified
+                )
+
+                if isProtected {
+                    noticeBanner(
+                        systemImage: "lock.shield.fill",
+                        color: .orange,
+                        text: "槽 #90 为系统 Fn 层切换键，误改后可能无法使用 Fn 组合功能。如确需调整请先开启右侧开关。"
+                    ) {
+                        Toggle("允许修改", isOn: $allowEditProtectedFn)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
                     }
                 }
 
-                if isProtected {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock.shield.fill")
-                            .foregroundStyle(.orange)
-                        Text("槽 #90 为系统 Fn 层切换键，误改后可能失去 Fn 组合功能。")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                        Spacer(minLength: 6)
-                        Toggle("允许修改", isOn: $allowEditProtectedFn)
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                    }
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.orange.opacity(0.12))
+                if let control {
+                    hardwareControlInterceptionBanner(
+                        control: control,
+                        slotName: info?.displayName ?? "该控件",
+                        activeHostTrigger: activeHostTrigger
                     )
+                }
+
+                if replacingMacro, let orig = currentCode, let next = draftCode {
+                    noticeBanner(
+                        systemImage: "exclamationmark.triangle.fill",
+                        color: .orange,
+                        text: "该按键当前绑定板载宏「\(orig.displayTitle)」，写入后将被替换为「\(next.displayTitle)」（不会删除键盘宏区数据，可随时重新绑回）。"
+                    ) { EmptyView() }
                 }
 
                 CapsuleSegmentedControl(
@@ -351,7 +470,7 @@ struct OnboardKeyRemapView: View {
                     options: MappingEditorTab.allCases.map {
                         CapsuleSegmentOption(value: $0, label: $0.label)
                     },
-                    style: .compact,
+                    style: .regular,
                     expandsToFill: true
                 )
                 .disabled(editingBlocked)
@@ -359,7 +478,7 @@ struct OnboardKeyRemapView: View {
                 Group {
                     switch editorTab {
                     case .standard:
-                        standardEditorBody
+                        standardEditorBody(control: control)
                     case .consumer:
                         consumerEditorBody
                     case .fire:
@@ -376,79 +495,238 @@ struct OnboardKeyRemapView: View {
         }
     }
 
-    private var standardEditorBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                ShortcutRecorderField(
-                    keyCode: $recorderKeyCode,
-                    modifiers: $recorderModifiers,
-                    includeModifiersInDisplay: true
+    private func slotHeaderSummary(
+        title: String,
+        categoryText: String,
+        factoryCode: OnboardKeyCode?,
+        currentCode: OnboardKeyCode?,
+        draftCode: OnboardKeyCode?,
+        isModified: Bool
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                slotTitleBlock(title: title, categoryText: categoryText)
+                Spacer(minLength: 12)
+                comparisonBadges(
+                    factoryText: factoryCode?.displayTitle ?? "未知",
+                    currentText: currentCode?.displayTitle ?? "未读取",
+                    draftText: draftCode?.displayTitle ?? "未知",
+                    isModified: isModified
                 )
-                Button("应用") {
-                    applyRecordedShortcut()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
             }
+            VStack(alignment: .leading, spacing: 10) {
+                slotTitleBlock(title: title, categoryText: categoryText)
+                comparisonBadges(
+                    factoryText: factoryCode?.displayTitle ?? "未知",
+                    currentText: currentCode?.displayTitle ?? "未读取",
+                    draftText: draftCode?.displayTitle ?? "未知",
+                    isModified: isModified
+                )
+            }
+        }
+    }
 
-            HStack(spacing: 6) {
-                Text("修饰键")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ForEach([
-                    (label: "⌃", mod: ActionModifier.control),
-                    (label: "⌥", mod: ActionModifier.option),
-                    (label: "⇧", mod: ActionModifier.shift),
-                    (label: "⌘", mod: ActionModifier.command)
-                ], id: \.label) { item in
-                    let on = recorderModifiers.contains(item.mod)
-                    Toggle(item.label, isOn: Binding(
-                        get: { on },
-                        set: { enabled in
-                            if enabled {
-                                recorderModifiers.insert(item.mod)
-                            } else {
-                                recorderModifiers.remove(item.mod)
-                            }
-                        }
-                    ))
-                    .toggleStyle(.button)
-                    .controlSize(.small)
+    private func slotTitleBlock(title: String, categoryText: String) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+            StatusChip(text: categoryText, color: .secondary, filled: false)
+        }
+    }
+
+    private func comparisonBadges(
+        factoryText: String,
+        currentText: String,
+        draftText: String,
+        isModified: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            comparisonPill(label: "出厂", value: factoryText, accent: .secondary, highlighted: false)
+            comparisonPill(label: "板载", value: currentText, accent: .secondary, highlighted: false)
+            comparisonPill(label: "草稿", value: draftText, accent: isModified ? .orange : .accentColor, highlighted: isModified)
+        }
+    }
+
+    private func comparisonPill(label: String, value: String, accent: Color, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(highlighted ? accent : .primary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(highlighted ? accent.opacity(0.14) : Color.primary.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(highlighted ? accent.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func hardwareControlInterceptionBanner(
+        control: KeyboardControl,
+        slotName: String,
+        activeHostTrigger: ActionTrigger?
+    ) -> some View {
+        let isLegacy = activeHostTrigger?.isLegacyNumpadTrigger == true
+        let accent: Color = activeHostTrigger == nil ? .accentColor : (isLegacy ? .orange : .blue)
+        let titleText: String = {
+            guard let trigger = activeHostTrigger else {
+                return "「\(slotName)」尚未绑定 YogoPulse 主机动作劫持。写入无字符输出的 F16–F20（或其他独立功能键）后，勾选右侧开关可自动完成绑定。"
+            }
+            if isLegacy {
+                return "「\(slotName)」当前已绑定主机动作劫持（旧版小键盘「\(trigger.label)」）。推荐改为下方的 F16–F20，写入后自动无缝更新劫持键位，免手动重新学习。"
+            }
+            return "「\(slotName)」当前已绑定主机动作劫持（「\(trigger.label)」）。若直接修改为其他独立功能键，写入后会自动同步更新劫持；若改为多媒体/组合键，原主机动作将自动解除。"
+        }()
+
+        return noticeBanner(
+            systemImage: activeHostTrigger == nil ? "sparkles" : "link.circle.fill",
+            color: accent,
+            text: titleText
+        ) {
+            Toggle("写入后自动同步主机触发键（免手动学习）", isOn: $autoSyncHostTriggers)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .fixedSize()
+        }
+        .id("ctrl-banner-\(selectedSlot)")
+    }
+
+    private func noticeBanner<Trailing: View>(
+        systemImage: String,
+        color: Color,
+        text: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.callout)
+                    .foregroundStyle(color)
+                Text(text)
+                    .font(.callout)
+                    .lineSpacing(3)
+                    .foregroundStyle(.primary.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                trailing()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: systemImage)
+                        .font(.callout)
+                        .foregroundStyle(color)
+                        .padding(.top, 2)
+                    Text(text)
+                        .font(.callout)
+                        .lineSpacing(3)
+                        .foregroundStyle(.primary.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 4)
-                Menu {
-                    ForEach(ShortcutPresetCategory.allCases) { category in
-                        Menu(category.title) {
-                            ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
-                                Button("\(preset.title)（\(preset.shortcutText)）") {
-                                    recorderKeyCode = preset.keyCode
-                                    recorderModifiers = preset.modifiers
-                                    applyRecordedShortcut()
+                trailing()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(color.opacity(0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(color.opacity(0.28), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func standardEditorBody(control: KeyboardControl?) -> some View {
+        let recommendedSlotUsage: UInt8? = control.flatMap { ctrl in
+            OnboardRemapSlot.allCases.first(where: { $0.control == ctrl }).map { UInt8($0.recommendedUsage) }
+        }
+        let currentDraftCode = OnboardKeySlotCatalog.keyCode(at: selectedSlot, in: draftBytes)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            if control != nil {
+                HStack(spacing: 10) {
+                    Text("推荐触发键")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    FlowLayout(spacing: 8, lineSpacing: 6) {
+                        ForEach(Self.recommendedControlUsages, id: \.usage) { item in
+                            let isSelected = currentDraftCode == .standard(modifiers: [], usage: item.usage)
+                            let isDefaultForSlot = recommendedSlotUsage == item.usage
+                            let action = {
+                                coordinator.setOnboardDraftKey(
+                                    layer: selectedLayer,
+                                    slot: selectedSlot,
+                                    keyCode: .standard(modifiers: [], usage: item.usage)
+                                )
+                                selectedSpecialUsage = item.usage
+                            }
+                            let label = HStack(spacing: 4) {
+                                Text(item.label)
+                                    .font(.callout.monospaced().weight(.semibold))
+                                if isDefaultForSlot {
+                                    Text("默认")
+                                        .font(.caption2)
+                                        .opacity(isSelected ? 0.92 : 0.72)
                                 }
+                            }
+                            if isSelected {
+                                Button(action: action) { label }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.regular)
+                            } else {
+                                Button(action: action) { label }
+                                    .buttonStyle(.bordered)
+                                    .tint(isDefaultForSlot ? Color.accentColor.opacity(0.8) : .secondary)
+                                    .controlSize(.regular)
                             }
                         }
                     }
-                } label: {
-                    Text("常用预设")
-                        .font(.caption)
+                    Spacer(minLength: 0)
                 }
-                .controlSize(.small)
             }
 
-            Divider().opacity(0.3)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    recorderCluster
+                    Spacer(minLength: 8)
+                    presetAndApplyCluster
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    recorderCluster
+                    presetAndApplyCluster
+                }
+            }
 
-            HStack(spacing: 8) {
-                Text("特殊/修饰键")
-                    .font(.caption)
+            Divider().opacity(0.28)
+
+            HStack(spacing: 12) {
+                Text("特殊 / 功能键")
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
-                Picker("特殊或修饰键", selection: $selectedSpecialUsage) {
-                    ForEach(MacKeyCodeCatalog.selectableSpecialHIDUsages, id: \.self) { usage in
-                        Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(usage)
+                Picker("特殊或功能键", selection: $selectedSpecialUsage) {
+                    ForEach(Self.specialUsageGroups) { group in
+                        Section(group.title) {
+                            ForEach(group.usages, id: \.self) { usage in
+                                Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(usage)
+                            }
+                        }
                     }
                 }
                 .labelsHidden()
-                .controlSize(.small)
-                .frame(maxWidth: 160)
+                .controlSize(.regular)
+                .frame(maxWidth: 260)
+
                 Button("设为该键") {
                     coordinator.setOnboardDraftKey(
                         layer: selectedLayer,
@@ -457,19 +735,84 @@ struct OnboardKeyRemapView: View {
                     )
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+
+                Spacer(minLength: 0)
             }
 
-            Text("提示：组合键通过标准 HID `0x10` 三元组直绑（如 ⌃⇧⌘4 = `10 0B 21`）；请先用备用键核对 Mac 档位下的修饰映射与释放行为。")
-                .font(.caption2)
+            Text("提示：组合键通过标准 HID `0x10` 三元组直绑（例如 ⌃⇧⌘4 = `10 0B 21`）；所有编辑仅更新本地草稿，确认后点击右上角「写入键盘」一次性提交。")
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
+    private var recorderCluster: some View {
+        HStack(spacing: 8) {
+            ShortcutRecorderField(
+                keyCode: $recorderKeyCode,
+                modifiers: $recorderModifiers,
+                includeModifiersInDisplay: true
+            )
+            .frame(minWidth: 200, maxWidth: 280)
+
+            ForEach([
+                (label: "⌃", mod: ActionModifier.control),
+                (label: "⌥", mod: ActionModifier.option),
+                (label: "⇧", mod: ActionModifier.shift),
+                (label: "⌘", mod: ActionModifier.command)
+            ], id: \.label) { item in
+                let on = recorderModifiers.contains(item.mod)
+                Toggle(item.label, isOn: Binding(
+                    get: { on },
+                    set: { enabled in
+                        if enabled {
+                            recorderModifiers.insert(item.mod)
+                        } else {
+                            recorderModifiers.remove(item.mod)
+                        }
+                    }
+                ))
+                .toggleStyle(.button)
+                .controlSize(.regular)
+            }
+        }
+    }
+
+    private var presetAndApplyCluster: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(ShortcutPresetCategory.allCases) { category in
+                    Menu(category.title) {
+                        ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
+                            Button("\(preset.title)（\(preset.shortcutText)）") {
+                                recorderKeyCode = preset.keyCode
+                                recorderModifiers = preset.modifiers
+                                applyRecordedShortcut()
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label("常用预设", systemImage: "list.bullet")
+            }
+            .fixedSize()
+            .controlSize(.regular)
+
+            Button("应用到草稿") {
+                applyRecordedShortcut()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
+        }
+    }
+
     private var consumerEditorBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("多媒体 / 办公键")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
                 Picker("多媒体与办公键", selection: $selectedConsumerUsage) {
                     ForEach(OnboardConsumerCategory.allCases) { category in
                         Section(category.title) {
@@ -480,9 +823,10 @@ struct OnboardKeyRemapView: View {
                     }
                 }
                 .labelsHidden()
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(maxWidth: 280)
 
-                Button("应用") {
+                Button("应用到草稿") {
                     coordinator.setOnboardDraftKey(
                         layer: selectedLayer,
                         slot: selectedSlot,
@@ -490,67 +834,79 @@ struct OnboardKeyRemapView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
+
+                Spacer(minLength: 0)
             }
 
-            Text("多媒体 / Consumer Control 编码为 `30 <lo> <hi>`，支持音量、播放控制、屏幕亮度与常用办公键。")
-                .font(.caption2)
+            Text("Consumer Control 编码为 `30 <lo> <hi>`，支持系统音量、播放控制、屏幕亮度与常用办公键。")
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var fireKeyEditorBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("间隔")
-                    .font(.caption)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("连发间隔")
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 42, alignment: .leading)
+                    .frame(width: 72, alignment: .leading)
                 Slider(value: $fireInterval, in: 1...255, step: 1)
+                    .frame(maxWidth: 320)
                 Text("\(Int(fireInterval))")
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 34, alignment: .trailing)
+                    .font(.callout.monospacedDigit().weight(.medium))
+                    .frame(width: 40, alignment: .trailing)
+                Spacer(minLength: 0)
             }
 
             Toggle("按住持续连发（count = 0xFF）", isOn: $fireHoldRepeat)
                 .toggleStyle(.switch)
-                .controlSize(.small)
+                .controlSize(.regular)
 
             if !fireHoldRepeat {
-                HStack(spacing: 10) {
-                    Text("次数")
-                        .font(.caption)
+                HStack(spacing: 12) {
+                    Text("触发次数")
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
                     Slider(value: $fireCount, in: 1...254, step: 1)
+                        .frame(maxWidth: 320)
                     Text("\(Int(fireCount))")
-                        .font(.caption.monospacedDigit())
-                        .frame(width: 34, alignment: .trailing)
+                        .font(.callout.monospacedDigit().weight(.medium))
+                        .frame(width: 40, alignment: .trailing)
+                    Spacer(minLength: 0)
                 }
             }
 
-            Button("应用火力键") {
-                let countByte: UInt8 = fireHoldRepeat ? 0xFF : UInt8(max(1, min(254, Int(fireCount))))
-                coordinator.setOnboardDraftKey(
-                    layer: selectedLayer,
-                    slot: selectedSlot,
-                    keyCode: .fireKey(interval: UInt8(max(1, min(255, Int(fireInterval)))), count: countByte)
-                )
+            HStack {
+                Button("应用火力键到草稿") {
+                    let countByte: UInt8 = fireHoldRepeat ? 0xFF : UInt8(max(1, min(254, Int(fireCount))))
+                    coordinator.setOnboardDraftKey(
+                        layer: selectedLayer,
+                        slot: selectedSlot,
+                        keyCode: .fireKey(interval: UInt8(max(1, min(255, Int(fireInterval)))), count: countByte)
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
 
-            Text("编码为 `70 <interval> <count>`；实机间隔单位与手感建议在 L3 用备用键测试。")
-                .font(.caption2)
+            Text("编码为 `70 <interval> <count>`；建议在 L3 先用备用键核对间隔单位与触发手感。")
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
     private var macroBindingEditorBody: some View {
         let macros = coordinator.onboardMacroLibrary?.macros ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("目标宏")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
                 Picker("板载宏", selection: $selectedMacroIndex) {
                     if macros.isEmpty {
                         Text("宏 #1（索引 0）").tag(0)
@@ -561,206 +917,263 @@ struct OnboardKeyRemapView: View {
                     }
                 }
                 .labelsHidden()
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(maxWidth: 240)
 
                 Toggle("重复次数模式", isOn: $macroUseRepeatMode)
                     .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .controlSize(.regular)
+
+                Spacer(minLength: 0)
             }
 
             if macroUseRepeatMode {
-                HStack(spacing: 10) {
-                    Text("重复")
-                        .font(.caption)
+                HStack(spacing: 12) {
+                    Text("重复次数")
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
                     Slider(value: $macroRepeatCount, in: 1...255, step: 1)
+                        .frame(maxWidth: 320)
                     Text("\(Int(macroRepeatCount))")
-                        .font(.caption.monospacedDigit())
-                        .frame(width: 34, alignment: .trailing)
+                        .font(.callout.monospacedDigit().weight(.medium))
+                        .frame(width: 40, alignment: .trailing)
+                    Spacer(minLength: 0)
                 }
             }
 
-            Button("绑定该宏") {
-                let code: OnboardKeyCode = macroUseRepeatMode
-                    ? .macroRepeat(index: UInt8(selectedMacroIndex), count: UInt8(max(1, min(255, Int(macroRepeatCount)))))
-                    : .macro(index: UInt8(selectedMacroIndex), mode: 0)
-                coordinator.setOnboardDraftKey(layer: selectedLayer, slot: selectedSlot, keyCode: code)
+            HStack {
+                Button("绑定该宏到草稿") {
+                    let code: OnboardKeyCode = macroUseRepeatMode
+                        ? .macroRepeat(index: UInt8(selectedMacroIndex), count: UInt8(max(1, min(255, Int(macroRepeatCount)))))
+                        : .macro(index: UInt8(selectedMacroIndex), mode: 0)
+                    coordinator.setOnboardDraftKey(layer: selectedLayer, slot: selectedSlot, keyCode: code)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
 
-            Text("v1.4.0 支持将任意槽位绑定到键盘中已有的宏（完整宏录制与 `0x2D` 写入将于 v1.4.1 提供）。")
-                .font(.caption2)
+            Text("当前支持将任意槽位绑定到键盘中已有的宏（完整宏录制与 `0x2D` 写入将于后续版本提供）。")
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var resetSlotEditorBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            FlowLayout(spacing: 10, lineSpacing: 8) {
                 Button("撤销该键草稿") {
                     coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: selectedSlot)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(!modifiedSlots.contains(selectedSlot))
 
                 Button("恢复该键出厂默认") {
                     coordinator.resetOnboardDraftKeyToFactory(layer: selectedLayer, slot: selectedSlot)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
 
-                Button("设为禁用") {
+                Button("设为禁用（00 00 00）") {
                     coordinator.setOnboardDraftKey(layer: selectedLayer, slot: selectedSlot, keyCode: .disabled)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
             }
 
             Text("以上操作仅修改本地草稿，不会立即写 Flash；确认无误后请点击右上角「写入键盘」。")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
-    // MARK: - Right Card: Changes, Safety Checks & Read-Only Macro Preview
+    // MARK: - Bottom Left Card: Changes & Safety Checks
 
-    private var changesAndMacroCard: some View {
-        VStack(spacing: 14) {
-            SectionCard("改动摘要与安全检查", systemImage: "checkmark.shield") {
-                if !modifiedSlots.isEmpty {
-                    Button("清空草稿") {
-                        coordinator.discardOnboardDraft(layer: selectedLayer)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+    private var changesAndSafetyCard: some View {
+        SectionCard("改动清单与安全检查", systemImage: "checkmark.shield") {
+            if !modifiedSlots.isEmpty {
+                Button("清空草稿") {
+                    coordinator.discardOnboardDraft(layer: selectedLayer)
                 }
-            } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !conflicts.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(conflicts) { conflict in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                    Text(conflict.message)
-                                        .font(.caption2)
-                                        .foregroundStyle(.orange)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                if !conflicts.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(conflicts) { conflict in
+                            let color: Color = conflict.isWarning ? .orange : .teal
+                            let icon = conflict.isWarning ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath.circle.fill"
+                            HStack(alignment: .top, spacing: 9) {
+                                Image(systemName: icon)
+                                    .font(.callout)
+                                    .foregroundStyle(color)
+                                    .padding(.top, 1)
+                                Text(conflict.message)
+                                    .font(.callout)
+                                    .lineSpacing(3)
+                                    .foregroundStyle(color)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(color.opacity(0.12))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(color.opacity(0.30), lineWidth: 0.8)
+                                    )
+                            )
                         }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.orange.opacity(0.12))
-                        )
                     }
+                }
 
-                    if modifiedSlots.isEmpty {
-                        Text(hasReadLayer
-                             ? "当前「\(selectedLayer.label)」无待写入改动。固件 1.26 每个 `0x1B/0x1D` 写包均会落盘保存，因此仅在点击「写入键盘」时一次性提交。"
-                             : "尚未读取板载键位。点击右上角「从键盘读取」后即可安全编辑并校验差异。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ScrollView {
-                            VStack(spacing: 6) {
-                                ForEach(modifiedSlots, id: \.self) { slot in
-                                    let slotInfo = OnboardKeySlotCatalog.info(forSlot: slot)
-                                    let orig = coordinator.currentOnboardLayerBytes(for: selectedLayer).flatMap {
-                                        OnboardKeySlotCatalog.keyCode(at: slot, in: $0)
-                                    }
-                                    let next = OnboardKeySlotCatalog.keyCode(at: slot, in: draftBytes)
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            selectedSlot = slot
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Text(slotInfo?.displayName ?? "#\(slot)")
-                                                    .font(.caption.weight(.semibold))
-                                                Text("\(orig?.shortCapLabel ?? "?") → \(next?.shortCapLabel ?? "?")")
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        Spacer(minLength: 4)
-                                        Button {
-                                            coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: slot)
-                                        } label: {
-                                            Image(systemName: "arrow.uturn.backward")
-                                                .font(.caption2)
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.mini)
-                                        .help("撤销此槽位改动")
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .liquidGlassTile(isActive: selectedSlot == slot, cornerRadius: 8)
-                                }
+                if modifiedSlots.isEmpty {
+                    Text(hasReadLayer
+                         ? "当前「\(selectedLayer.label)」无待写入改动。固件 1.26 每个 `0x1B/0x1D` 写包均会落盘保存，因此仅在点击「写入键盘」时一次性提交。"
+                         : "尚未读取板载键位。点击右上角「从键盘读取」后即可安全编辑并校验差异。")
+                        .font(.callout)
+                        .lineSpacing(3)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(modifiedSlots, id: \.self) { slot in
+                            let slotInfo = OnboardKeySlotCatalog.info(forSlot: slot)
+                            let orig = coordinator.currentOnboardLayerBytes(for: selectedLayer).flatMap {
+                                OnboardKeySlotCatalog.keyCode(at: slot, in: $0)
                             }
+                            let next = OnboardKeySlotCatalog.keyCode(at: slot, in: draftBytes)
+                            let isSelected = selectedSlot == slot
+
+                            HStack(alignment: .center, spacing: 10) {
+                                Button {
+                                    selectedSlot = slot
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(slotInfo?.displayName ?? "槽 #\(slot)")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text("\(orig?.shortCapLabel ?? "?")  →  \(next?.shortCapLabel ?? "?")")
+                                            .font(.callout.monospaced())
+                                            .foregroundStyle(isSelected ? Color.primary : .secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Spacer(minLength: 6)
+
+                                Button {
+                                    coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: slot)
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("撤销此槽位改动")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.10),
+                                                lineWidth: 0.9
+                                            )
+                                    )
+                            )
                         }
-                        .frame(maxHeight: 150)
                     }
                 }
             }
+        }
+    }
 
-            SectionCard("板载宏只读预览（0x2C）", systemImage: "text.badge.checkmark") {
-                if let lib = coordinator.onboardMacroLibrary {
-                    StatusChip(text: "\(lib.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B", color: .secondary)
-                }
-            } content: {
-                if let err = coordinator.onboardMacroParseError {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.octagon.fill")
-                            .foregroundStyle(.orange)
-                        Text("宏解析异常（已拒绝当作空宏库）：\(err)")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                } else if let lib = coordinator.onboardMacroLibrary {
-                    if lib.macros.isEmpty {
-                        Text("当前板载未存放宏（\(lib.totalBytes) B）。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(lib.macros) { macro in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text("宏 #\(macro.index + 1)")
-                                            .font(.caption.weight(.semibold))
-                                        Text("\(macro.actions.count) 步 · offset \(macro.offset)")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                    }
-                                    Text(macro.summaryText)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(3)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .liquidGlassTile(isActive: false, cornerRadius: 8)
-                            }
-                        }
-                    }
-                } else {
-                    Text("点击「从键盘读取」后可只读解析键盘内已有宏（v1.4.0 暂为只读预览，录制与 `0x2D` 写入将于 v1.4.1 提供）。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+    // MARK: - Bottom Right Card: Read-Only Macro Preview
+
+    private var macroPreviewCard: some View {
+        SectionCard("板载宏只读预览（0x2C）", systemImage: "text.badge.checkmark") {
+            if let lib = coordinator.onboardMacroLibrary {
+                StatusChip(text: "\(lib.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B", color: .secondary)
+            }
+        } content: {
+            if let err = coordinator.onboardMacroParseError {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                    Text("宏解析异常（已拒绝当作空宏库）：\(err)")
+                        .font(.callout)
+                        .lineSpacing(3)
+                        .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.orange.opacity(0.12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.orange.opacity(0.30), lineWidth: 0.8)
+                        )
+                )
+            } else if let lib = coordinator.onboardMacroLibrary {
+                if lib.macros.isEmpty {
+                    Text("当前板载未存放宏（\(lib.totalBytes) B）。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(lib.macros) { macro in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("宏 #\(macro.index + 1)")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer(minLength: 8)
+                                    Text("\(macro.actions.count) 步 · offset \(macro.offset)")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(macro.summaryText)
+                                    .font(.callout.monospaced())
+                                    .lineSpacing(3)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.primary.opacity(0.05))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+                                    )
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text("点击「从键盘读取」后可只读解析键盘内已有宏。当前版本暂为只读预览，录制与 `0x2D` 写入将于后续版本提供。")
+                    .font(.callout)
+                    .lineSpacing(3)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

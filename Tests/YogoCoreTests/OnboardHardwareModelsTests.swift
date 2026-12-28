@@ -175,6 +175,17 @@ struct OnboardHardwareModelsTests {
         #expect(inspected.count == 5)
         #expect(inspected.allSatisfy { $0.isYogoPulseRecommended })
 
+        let recommendedByControl = Dictionary(
+            uniqueKeysWithValues: OnboardNormalLayerCodec.yogoPulseHostTriggers.map { ($0.control, $0.trigger.usage) }
+        )
+        #expect(recommendedByControl[.sideUpper] == 0x6B) // F16
+        #expect(recommendedByControl[.sideLower] == 0x6C) // F17
+        #expect(recommendedByControl[.rotaryCounterclockwise] == 0x6D) // F18
+        #expect(recommendedByControl[.rotaryPress] == 0x6E) // F19
+        #expect(recommendedByControl[.rotaryClockwise] == 0x6F) // F20
+        #expect(!recommendedByControl.values.contains(0x69)) // Avoid F14 brightness
+        #expect(!recommendedByControl.values.contains(0x6A)) // Avoid F15 brightness
+
         #expect(OnboardNormalLayerCodec.firstMismatchingSlot(expected: original, actual: updated) == 46)
         #expect(throws: OnboardKeymapError.invalidLayerLength(expected: 384, actual: 300)) {
             try OnboardNormalLayerCodec.apply(patches: [], to: [UInt8](repeating: 0, count: 300))

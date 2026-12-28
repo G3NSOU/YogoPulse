@@ -714,7 +714,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 12) {
             pageHeading(
                 title: "可选步骤：映射侧边双键与旋钮",
-                subtitle: "将 M1/M2 与旋钮映射为 Num 0/1/4/5/6 后即可绑定双击、长按与 AI 消警。您也可以先点「下一步」跳过，稍后在「按键与场景」随时配置。"
+                subtitle: "将 M1/M2 与旋钮写入无字符输出的 F16–F20 后即可绑定双击、长按与 AI 消警，即使退出应用也不会误输数字。您也可以先点「下一步」跳过，稍后在「按键与场景」随时配置。"
             )
 
             SideKeyKnobGuideCard(coordinator: coordinator, style: .onboarding)

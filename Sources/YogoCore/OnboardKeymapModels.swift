@@ -176,6 +176,15 @@ public enum OnboardKeyCode: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    /// When this triple is an unmodified standard HID usage supported by `ActionTrigger`,
+    /// returns the corresponding host trigger candidate for automatic sync.
+    public var hostTriggerCandidate: ActionTrigger? {
+        guard case .standard(let modifiers, let usage) = self, modifiers.isEmpty else {
+            return nil
+        }
+        return try? ActionTrigger(usage: UInt16(usage))
+    }
+
     /// Compact legend rendered directly on keycaps in `.onboardKeyRemapper` mode.
     public var shortCapLabel: String {
         switch self {
@@ -378,6 +387,8 @@ public struct OnboardKeySlotInfo: Equatable, Hashable, Identifiable, Sendable {
 
 public struct OnboardKeymapConflict: Equatable, Identifiable, Sendable {
     public enum Kind: String, Sendable {
+        case hostTriggerWillAutoSync
+        case hostTriggerDuplicate
         case hostTriggerChanged
         case macroBindingOverwritten
         case protectedFnChanged
@@ -387,6 +398,109 @@ public struct OnboardKeymapConflict: Equatable, Identifiable, Sendable {
     public let slot: Int
     public let kind: Kind
     public let message: String
+
+    public var isWarning: Bool {
+        kind != .hostTriggerWillAutoSync
+    }
+}
+
+public struct OnboardHostTriggerSyncPlan: Equatable, Sendable {
+    public enum Change: Equatable, Sendable {
+        case bound(control: KeyboardControl, previous: ActionTrigger?, updated: ActionTrigger)
+        case unbound(control: KeyboardControl, previous: ActionTrigger)
+        case skippedDuplicate(control: KeyboardControl, attempted: ActionTrigger)
+    }
+
+    public let changes: [Change]
+
+    public init(changes: [Change]) {
+        self.changes = changes
+    }
+
+    /// Computes host trigger updates for the 5 physical control slots (`46, 47, 112, 113, 114`)
+    /// after a verified Base layer write. Always returns empty on `.fn`.
+    public static func compute(
+        layer: OnboardKeyLayer,
+        originalBytes: [UInt8],
+        appliedBytes: [UInt8],
+        currentTriggers: [ControlTrigger]
+    ) -> OnboardHostTriggerSyncPlan {
+        guard layer == .base else {
+            return OnboardHostTriggerSyncPlan(changes: [])
+        }
+        let changedSlots = Set(OnboardKeySlotCatalog.modifiedSlots(original: originalBytes, draft: appliedBytes))
+        guard !changedSlots.isEmpty else {
+            return OnboardHostTriggerSyncPlan(changes: [])
+        }
+
+        let triggerByControl = Dictionary(uniqueKeysWithValues: currentTriggers.map { ($0.control, $0.trigger) })
+        let controlSlots: [OnboardRemapSlot] = OnboardRemapSlot.allCases
+        var modifiedControls: [(control: KeyboardControl, previous: ActionTrigger?, candidate: ActionTrigger?)] = []
+        var usedByUnchanged = Set<ActionTrigger>()
+
+        for spec in controlSlots {
+            let existing = triggerByControl[spec.control]
+            if changedSlots.contains(spec.rawValue) {
+                let nextCode = OnboardKeySlotCatalog.keyCode(at: spec.rawValue, in: appliedBytes)
+                modifiedControls.append((spec.control, existing, nextCode?.hostTriggerCandidate))
+            } else if let existing {
+                usedByUnchanged.insert(existing)
+            }
+        }
+
+        guard !modifiedControls.isEmpty else {
+            return OnboardHostTriggerSyncPlan(changes: [])
+        }
+
+        var candidateCounts: [ActionTrigger: Int] = [:]
+        for item in modifiedControls {
+            if let candidate = item.candidate {
+                candidateCounts[candidate, default: 0] += 1
+            }
+        }
+
+        var changes: [Change] = []
+        for item in modifiedControls {
+            if let candidate = item.candidate {
+                if usedByUnchanged.contains(candidate) || (candidateCounts[candidate] ?? 0) > 1 {
+                    changes.append(.skippedDuplicate(control: item.control, attempted: candidate))
+                    if let previous = item.previous, previous != candidate {
+                        changes.append(.unbound(control: item.control, previous: previous))
+                    }
+                } else if item.previous != candidate {
+                    changes.append(.bound(control: item.control, previous: item.previous, updated: candidate))
+                }
+            } else if let previous = item.previous {
+                changes.append(.unbound(control: item.control, previous: previous))
+            }
+        }
+
+        return OnboardHostTriggerSyncPlan(changes: changes)
+    }
+
+    /// Applies the planned trigger changes without dropping unrelated controls or action rules.
+    public func applying(to currentTriggers: [ControlTrigger]) -> [ControlTrigger] {
+        var affectedControls = Set<KeyboardControl>()
+        var toInsert: [ControlTrigger] = []
+        for change in changes {
+            switch change {
+            case .bound(let control, _, let updated):
+                affectedControls.insert(control)
+                toInsert.append(ControlTrigger(control: control, trigger: updated))
+            case .unbound(let control, _):
+                affectedControls.insert(control)
+            case .skippedDuplicate:
+                break
+            }
+        }
+        guard !affectedControls.isEmpty else { return currentTriggers }
+        let updatedTriggers = Set(toInsert.map(\.trigger))
+        var next = currentTriggers.filter {
+            !affectedControls.contains($0.control) && !updatedTriggers.contains($0.trigger)
+        }
+        next.append(contentsOf: toInsert)
+        return next
+    }
 }
 
 public enum OnboardKeySlotCatalog {
@@ -600,18 +714,32 @@ public enum OnboardKeySlotCatalog {
         return changed
     }
 
-    /// Detects host trigger conflicts, overwritten macro bindings, and protected Fn edits.
+    /// Detects host trigger conflicts (or auto-sync hints), overwritten macro bindings, and protected Fn edits.
     public static func detectConflicts(
         originalBytes: [UInt8],
         draftBytes: [UInt8],
         layer: OnboardKeyLayer,
-        triggers: [ControlTrigger]
+        triggers: [ControlTrigger],
+        autoSyncHostTriggers: Bool = true
     ) -> [OnboardKeymapConflict] {
         let changed = modifiedSlots(original: originalBytes, draft: draftBytes)
         guard !changed.isEmpty else { return [] }
 
         var conflicts: [OnboardKeymapConflict] = []
         let triggerByControl = Dictionary(uniqueKeysWithValues: triggers.map { ($0.control, $0.trigger) })
+        let changedSet = Set(changed)
+
+        // Precompute effective post-commit triggers across the 5 hardware controls when auto-sync is enabled.
+        var effectiveControlTriggers: [KeyboardControl: ActionTrigger] = triggerByControl
+        if layer == .base && autoSyncHostTriggers {
+            for spec in OnboardRemapSlot.allCases where changedSet.contains(spec.rawValue) {
+                if let candidate = keyCode(at: spec.rawValue, in: draftBytes)?.hostTriggerCandidate {
+                    effectiveControlTriggers[spec.control] = candidate
+                } else {
+                    effectiveControlTriggers.removeValue(forKey: spec.control)
+                }
+            }
+        }
 
         for slot in changed {
             guard let slotInfo = info(forSlot: slot),
@@ -636,16 +764,32 @@ public enum OnboardKeySlotCatalog {
                 ))
             }
 
-            if layer == .base, let control = slotInfo.control, let hostTrigger = triggerByControl[control] {
-                let expectedBytes: [UInt8]? = hostTrigger.usage <= 0xFF
-                    ? [0x10, 0x00, UInt8(hostTrigger.usage)]
-                    : nil
-                if let expectedBytes, origCode.encodedBytes == expectedBytes, nextCode.encodedBytes != expectedBytes {
+            if layer == .base, let control = slotInfo.control {
+                let oldTrigger = triggerByControl[control]
+                if autoSyncHostTriggers, let newTrigger = nextCode.hostTriggerCandidate {
+                    let duplicateOwner = effectiveControlTriggers.first { $0.key != control && $0.value == newTrigger }
+                    if let duplicateOwner {
+                        let ownerName = Self.slot(forControl: duplicateOwner.key).flatMap(info(forSlot:))?.displayName ?? "其他控件"
+                        conflicts.append(OnboardKeymapConflict(
+                            id: "trigger-dup-\(slot)",
+                            slot: slot,
+                            kind: .hostTriggerDuplicate,
+                            message: "「\(slotInfo.displayName)」的触发键「\(newTrigger.label)」与「\(ownerName)」重复，写入后请改为其他独立键（如 F16–F20）。"
+                        ))
+                    } else if oldTrigger != newTrigger {
+                        conflicts.append(OnboardKeymapConflict(
+                            id: "trigger-sync-\(slot)",
+                            slot: slot,
+                            kind: .hostTriggerWillAutoSync,
+                            message: "写入后将自动同步「\(slotInfo.displayName)」的主机触发键为「\(newTrigger.label)」（免手动学习）。"
+                        ))
+                    }
+                } else if let oldTrigger {
                     conflicts.append(OnboardKeymapConflict(
                         id: "trigger-\(slot)",
                         slot: slot,
                         kind: .hostTriggerChanged,
-                        message: "「\(slotInfo.displayName)」正作为 YogoPulse 触发键（\(hostTrigger.label)）使用，改写后将导致对应主机动作失效。"
+                        message: "「\(slotInfo.displayName)」当前已绑定 YogoPulse 主机劫持（\(oldTrigger.label)），改为「\(nextCode.displayTitle)」后对应主机动作将不再触发，需按需重新学习或改回独立触发键。"
                     ))
                 }
             } else if layer == .base,
