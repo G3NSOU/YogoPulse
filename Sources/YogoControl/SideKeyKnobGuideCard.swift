@@ -25,19 +25,12 @@ struct SideKeyKnobGuideCard: View {
         coordinator.configuration.triggers.filter { targetControls.contains($0.control) }.count
     }
 
-    private var hasLegacyNumpadTrigger: Bool {
-        coordinator.configuration.triggers.contains {
-            targetControls.contains($0.control) && $0.trigger.isLegacyNumpadTrigger
-        }
-    }
-
     private var allTargetsBound: Bool {
         boundTriggerCount >= 5
     }
 
     private var primaryActionTitle: String {
-        if coordinator.isOnboardKeymapBusy { return "正在写入并回读…" }
-        return hasLegacyNumpadTrigger ? "一键升级为 F16–F20" : "一键配置为 F16–F20"
+        coordinator.isOnboardKeymapBusy ? "正在写入并回读…" : "一键配置为 F16–F20"
     }
 
     var body: some View {
@@ -53,8 +46,8 @@ struct SideKeyKnobGuideCard: View {
                         }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: allTargetsBound && !hasLegacyNumpadTrigger ? "checkmark.circle.fill" : "dial.medium.fill")
-                                .foregroundStyle(allTargetsBound && !hasLegacyNumpadTrigger ? Color.green : Color.accentColor)
+                            Image(systemName: allTargetsBound ? "checkmark.circle.fill" : "dial.medium.fill")
+                                .foregroundStyle(allTargetsBound ? Color.green : Color.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text("侧边双键与旋钮映射指引")
@@ -65,19 +58,10 @@ struct SideKeyKnobGuideCard: View {
                                         color: allTargetsBound ? .green : .orange,
                                         filled: !allTargetsBound
                                     )
-                                    if hasLegacyNumpadTrigger {
-                                        StatusChip(
-                                            text: "旧版小键盘映射",
-                                            color: .orange,
-                                            filled: true
-                                        )
-                                    }
                                 }
-                                Text(hasLegacyNumpadTrigger
-                                     ? "检测到旧版 Num 触发键；推荐升级为无字符输出的 F16–F20，避免退出或异常时误输数字。"
-                                     : (allTargetsBound
-                                        ? "已绑定独立功能键；点击展开可查看映射说明、升级 F16–F20 或一键还原原厂。"
-                                        : "原厂侧键与旋钮为媒体键，建议直接在 YogoPulse 中配置为 F16–F20，无需打开官方驱动。"))
+                                Text(allTargetsBound
+                                     ? "已绑定 5/5；点击展开可查看 F16–F20 映射说明、重新一键配置或还原原厂。"
+                                     : "原厂侧键与旋钮为媒体键，建议直接一键配置为 F16–F20，无需打开官方驱动。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -97,21 +81,21 @@ struct SideKeyKnobGuideCard: View {
                     }
                 }
                 .padding(14)
-                .liquidGlassCard(cornerRadius: 14, tint: (allTargetsBound && !hasLegacyNumpadTrigger) ? nil : .accentColor)
+                .liquidGlassCard(cornerRadius: 14, tint: allTargetsBound ? nil : .accentColor)
             }
         }
         .onAppear {
             if style == .controlsPanel {
-                isExpanded = !allTargetsBound || hasLegacyNumpadTrigger
+                isExpanded = !allTargetsBound
             }
         }
-        .alert(hasLegacyNumpadTrigger ? "确认升级为 F16–F20 映射？" : "确认一键配置侧键与旋钮？", isPresented: $showApplyConfirm) {
+        .alert("确认一键配置为 F16–F20？", isPresented: $showApplyConfirm) {
             Button("取消", role: .cancel) {}
             Button("备份并写入") {
                 Task { await coordinator.applyExperimentalSideAndKnobMapping() }
             }
         } message: {
-            Text("该操作将临时停止当前灯效并恢复原厂态、自动备份当前 384B 普通层至 backups/、仅改写槽位 46/47/112/114/113 为 F16/F17/F18/F19/F20、回读校验通过后自动同步主机劫持（免手动学习）。若回读不一致将自动尝试回滚。")
+            Text("该操作将临时停止当前灯效并恢复原厂态、自动备份当前 384B 普通层至 backups/、仅改写槽位 46/47/112/114/113 为 F16/F17/F18/F19/F20、回读校验通过后同步绑定主机劫持。若回读不一致将自动尝试回滚。")
         }
         .alert("确认还原原厂侧键与旋钮？", isPresented: $showRestoreConfirm) {
             Button("取消", role: .cancel) {}

@@ -3,8 +3,10 @@ import YogoCore
 import YogoHID
 
 /// Native macOS onboard key remapping workbench for ATK YOGO 75 PRO (`1.26`).
-/// Writes strictly on explicit user commit via `OnboardKeymapTransaction` (`0x1A/0x1B` Base & `0x1C/0x1D` Fn),
-/// never on every click, because firmware `1.26` calls Flash save (`0x20415f0`) on every `0x1B/0x1D` packet.
+/// - Automatically reads hardware keymap into session cache on open and clears cache on leave.
+/// - Standard/combo/preset/special/consumer edits sync directly into the local draft (one click to commit via「写入键盘」).
+/// - Fire key and macro bindings write directly to the selected slot with backup & read-back verification.
+/// - Toolbar「还原」restores to the exact configuration captured when entering this page.
 struct OnboardKeyRemapView: View {
     private enum MappingEditorTab: String, CaseIterable, Identifiable {
         case standard
@@ -54,6 +56,8 @@ struct OnboardKeyRemapView: View {
         )
     ]
 
+    private static let allSpecialUsages: Set<UInt8> = Set(specialUsageGroups.flatMap(\.usages))
+
     private static let recommendedControlUsages: [(usage: UInt8, label: String)] = [
         (0x6B, "F16"),
         (0x6C, "F17"),
@@ -61,6 +65,19 @@ struct OnboardKeyRemapView: View {
         (0x6E, "F19"),
         (0x6F, "F20")
     ]
+
+    private static let quickConsumerItems: [(usage: UInt16, label: String)] = [
+        (0x00E9, "音量+"),
+        (0x00EA, "音量-"),
+        (0x00E2, "静音"),
+        (0x00CD, "播放/暂停"),
+        (0x00B6, "上一曲"),
+        (0x00B5, "下一曲")
+    ]
+
+    private static let presetByID: [String: ShortcutPreset] = Dictionary(
+        uniqueKeysWithValues: ShortcutPresetCatalog.all.map { ($0.id, $0) }
+    )
 
     let coordinator: AppCoordinator
 
@@ -70,14 +87,15 @@ struct OnboardKeyRemapView: View {
     @State private var hoveredStatus: String?
     @State private var allowEditProtectedFn = false
     @State private var autoSyncHostTriggers = true
-    @State private var confirmFactoryRestore = false
+    @State private var isSyncingEditor = false
 
     // Editor controls
     @State private var editorTab: MappingEditorTab = .standard
     @State private var recorderKeyCode: UInt16 = 21 // 4
     @State private var recorderModifiers: Set<ActionModifier> = []
-    @State private var selectedSpecialUsage: UInt8 = 0x6B // F16
-    @State private var selectedConsumerUsage: UInt16 = 0x00E9 // VOL+
+    @State private var selectedSpecialUsage: UInt8? = nil // nil = 未启用
+    @State private var slotSelectedPresetIDs: [Int: String] = [:]
+    @State private var selectedConsumerUsage: UInt16? = nil // nil = 未选择
     @State private var fireInterval: Double = 20
     @State private var fireCount: Double = 5
     @State private var fireHoldRepeat = false
@@ -125,6 +143,10 @@ struct OnboardKeyRemapView: View {
         coordinator.isReadingOnboardKeymap || coordinator.isWritingOnboardKeymap
     }
 
+    private var selectedPreset: ShortcutPreset? {
+        slotSelectedPresetIDs[selectedSlot].flatMap { Self.presetByID[$0] }
+    }
+
     var body: some View {
         ConsolePage(spacing: 16) {
             toolbarRow
@@ -138,8 +160,15 @@ struct OnboardKeyRemapView: View {
                 macroPreviewCard
             }
         }
-        .onAppear {
+        .task {
             syncEditorFromSelectedSlot()
+            if isOnline && !hasReadLayer && !isBusy {
+                await coordinator.refreshOnboardKeymap(layer: selectedLayer)
+            }
+        }
+        .onDisappear {
+            coordinator.clearOnboardRemapSessionCache()
+            slotSelectedPresetIDs.removeAll()
         }
         .onChange(of: selectedSlot) { _, _ in
             if selectedSlot != OnboardKeySlotCatalog.protectedFnSlot {
@@ -147,26 +176,22 @@ struct OnboardKeyRemapView: View {
             }
             syncEditorFromSelectedSlot()
         }
-        .onChange(of: selectedLayer) { _, _ in
+        .onChange(of: selectedLayer) { _, newLayer in
             syncEditorFromSelectedSlot()
+            if isOnline && coordinator.currentOnboardLayerBytes(for: newLayer) == nil && !isBusy {
+                Task { await coordinator.refreshOnboardKeymap(layer: newLayer) }
+            }
+        }
+        .onChange(of: coordinator.availableTransports) { _, transports in
+            if transports.contains(coordinator.selectedTransport) && !hasReadLayer && !isBusy {
+                Task { await coordinator.refreshOnboardKeymap(layer: selectedLayer) }
+            }
         }
         .onChange(of: coordinator.onboardBaseLayerBytes) { _, _ in
             if selectedLayer == .base { syncEditorFromSelectedSlot() }
         }
         .onChange(of: coordinator.onboardFnLayerBytes) { _, _ in
             if selectedLayer == .fn { syncEditorFromSelectedSlot() }
-        }
-        .confirmationDialog(
-            "确认将「\(selectedLayer.label)」恢复为出厂默认？",
-            isPresented: $confirmFactoryRestore,
-            titleVisibility: .visible
-        ) {
-            Button("恢复「\(selectedLayer.label)」出厂（保留灯效/休眠/宏）", role: .destructive) {
-                Task { await coordinator.restoreOnboardKeyLayerToFactory(layer: selectedLayer) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("仅将只读出厂键位表（\(String(format: "0x%02X", selectedLayer.defaultCommand))）写回当前层（\(String(format: "0x%02X", selectedLayer.writeCommand))），写前自动备份现有 384B；不会清空您的板载灯效、休眠时间或宏。")
         }
     }
 
@@ -204,7 +229,9 @@ struct OnboardKeyRemapView: View {
 
     @ViewBuilder
     private var layerStatusChip: some View {
-        if !modifiedSlots.isEmpty {
+        if coordinator.isReadingOnboardKeymap {
+            StatusChip(text: "读取中…", systemImage: "arrow.triangle.2.circlepath", color: .accentColor, filled: true)
+        } else if !modifiedSlots.isEmpty {
             StatusChip(
                 text: "\(modifiedSlots.count) 处待写入",
                 systemImage: "circle.fill",
@@ -213,7 +240,7 @@ struct OnboardKeyRemapView: View {
             )
         } else if hasReadLayer {
             StatusChip(
-                text: "已读取",
+                text: "已同步",
                 systemImage: "checkmark.circle.fill",
                 color: .green,
                 filled: true
@@ -233,11 +260,12 @@ struct OnboardKeyRemapView: View {
             Button {
                 Task { await coordinator.refreshOnboardKeymap(layer: selectedLayer) }
             } label: {
-                Label(coordinator.isReadingOnboardKeymap ? "读取中…" : "从键盘读取", systemImage: "arrow.down.circle")
+                Label(coordinator.isReadingOnboardKeymap ? "刷新中…" : "刷新", systemImage: "arrow.clockwise")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
             .disabled(!isOnline || isBusy)
+            .help("从键盘重新读取当前层配置与宏预览")
 
             Button {
                 Task {
@@ -254,39 +282,20 @@ struct OnboardKeyRemapView: View {
             .controlSize(.regular)
             .disabled(!isOnline || !hasReadLayer || modifiedSlots.isEmpty || isBusy)
 
-            Menu {
-                Button {
-                    Task { await coordinator.restoreOnboardKeyLayerFromBackup(layer: selectedLayer) }
-                } label: {
-                    Label("还原最近备份", systemImage: "clock.arrow.circlepath")
-                }
-                .disabled(!isOnline || !coordinator.hasOnboardLayerBackup(for: selectedLayer) || isBusy)
-
-                Divider()
-
-                Button(role: .destructive) {
-                    confirmFactoryRestore = true
-                } label: {
-                    Label("恢复当前层出厂", systemImage: "arrow.counterclockwise")
-                }
-                .disabled(!isOnline || isBusy)
-            } label: {
-                Label("还原与重置", systemImage: "arrow.uturn.backward.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7)
+            Button {
+                Task {
+                    await coordinator.restoreOnboardKeyLayerToSessionEntry(
+                        layer: selectedLayer,
+                        autoSyncHostTriggers: autoSyncHostTriggers
                     )
-            )
+                }
+            } label: {
+                Label("还原", systemImage: "arrow.uturn.backward.circle")
+            }
+            .buttonStyle(.bordered)
             .controlSize(.regular)
-            .disabled(!isOnline || isBusy)
+            .disabled(!coordinator.canRestoreOnboardLayerToSessionEntry(for: selectedLayer) || isBusy)
+            .help("还原为刚进入「板载改键」页面时读取的配置")
         }
     }
 
@@ -315,12 +324,14 @@ struct OnboardKeyRemapView: View {
     private var heroKeyboardStage: some View {
         let hint: String = {
             if !isOnline {
-                return "设备离线：当前展示「\(selectedLayer.label)」默认布局，连接后点击「从键盘读取」即可编辑"
+                return "设备离线：当前展示「\(selectedLayer.label)」默认布局，连接后将自动读取键盘配置"
             }
             if !hasReadLayer {
-                return "点击右上角「从键盘读取」获取硬件真实键位（草稿编辑不会写 Flash，点击「写入键盘」后统一提交）"
+                return coordinator.isReadingOnboardKeymap
+                    ? "正在读取「\(selectedLayer.label)」当前配置…"
+                    : "等待读取「\(selectedLayer.label)」配置，也可点击右上角「刷新」重试"
             }
-            return "点击任意按键、侧键 M1/M2 或旋钮编辑映射 · 橙色为待写入改动 · 锁标为受保护 Fn"
+            return "点击任意按键、侧键 M1/M2 或旋钮即可实时编辑 · 橙色为待写入改动 · 锁标为受保护 Fn"
         }()
 
         return VStack(spacing: 8) {
@@ -419,6 +430,7 @@ struct OnboardKeyRemapView: View {
                 if isModified {
                     Button {
                         coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: selectedSlot)
+                        syncEditorFromSelectedSlot()
                     } label: {
                         Label("撤销此键", systemImage: "arrow.uturn.backward")
                     }
@@ -482,9 +494,9 @@ struct OnboardKeyRemapView: View {
                     case .consumer:
                         consumerEditorBody
                     case .fire:
-                        fireKeyEditorBody
+                        fireKeyEditorBody(editingBlocked: editingBlocked)
                     case .macro:
-                        macroBindingEditorBody
+                        macroBindingEditorBody(editingBlocked: editingBlocked)
                     case .reset:
                         resetSlotEditorBody
                     }
@@ -575,16 +587,12 @@ struct OnboardKeyRemapView: View {
         slotName: String,
         activeHostTrigger: ActionTrigger?
     ) -> some View {
-        let isLegacy = activeHostTrigger?.isLegacyNumpadTrigger == true
-        let accent: Color = activeHostTrigger == nil ? .accentColor : (isLegacy ? .orange : .blue)
+        let accent: Color = activeHostTrigger == nil ? .accentColor : .blue
         let titleText: String = {
-            guard let trigger = activeHostTrigger else {
-                return "「\(slotName)」尚未绑定 YogoPulse 主机动作劫持。写入无字符输出的 F16–F20（或其他独立功能键）后，勾选右侧开关可自动完成绑定。"
+            if activeHostTrigger != nil {
+                return "当前按键已绑定主机动作劫持。修改为其他独立按键，写入后会同步更新劫持配置；若修改为多媒体/组合键，劫持动作将失效。"
             }
-            if isLegacy {
-                return "「\(slotName)」当前已绑定主机动作劫持（旧版小键盘「\(trigger.label)」）。推荐改为下方的 F16–F20，写入后自动无缝更新劫持键位，免手动重新学习。"
-            }
-            return "「\(slotName)」当前已绑定主机动作劫持（「\(trigger.label)」）。若直接修改为其他独立功能键，写入后会自动同步更新劫持；若改为多媒体/组合键，原主机动作将自动解除。"
+            return "「\(slotName)」尚未绑定主机动作劫持。修改为 F16–F20 等独立功能键，写入后可自动同步绑定主机劫持。"
         }()
 
         return noticeBanner(
@@ -592,7 +600,7 @@ struct OnboardKeyRemapView: View {
             color: accent,
             text: titleText
         ) {
-            Toggle("写入后自动同步主机触发键（免手动学习）", isOn: $autoSyncHostTriggers)
+            Toggle("写入后自动同步主机触发键", isOn: $autoSyncHostTriggers)
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .fixedSize()
@@ -647,6 +655,8 @@ struct OnboardKeyRemapView: View {
         )
     }
 
+    // MARK: - Tab 1: Standard / Combo (Instant Draft Sync)
+
     private func standardEditorBody(control: KeyboardControl?) -> some View {
         let recommendedSlotUsage: UInt8? = control.flatMap { ctrl in
             OnboardRemapSlot.allCases.first(where: { $0.control == ctrl }).map { UInt8($0.recommendedUsage) }
@@ -655,21 +665,14 @@ struct OnboardKeyRemapView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             if control != nil {
-                HStack(spacing: 10) {
-                    Text("推荐触发键")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
+                HStack(alignment: .center, spacing: 12) {
+                    formLabel("推荐触发键")
                     FlowLayout(spacing: 8, lineSpacing: 6) {
                         ForEach(Self.recommendedControlUsages, id: \.usage) { item in
                             let isSelected = currentDraftCode == .standard(modifiers: [], usage: item.usage)
                             let isDefaultForSlot = recommendedSlotUsage == item.usage
                             let action = {
-                                coordinator.setOnboardDraftKey(
-                                    layer: selectedLayer,
-                                    slot: selectedSlot,
-                                    keyCode: .standard(modifiers: [], usage: item.usage)
-                                )
-                                selectedSpecialUsage = item.usage
+                                applySpecialUsage(item.usage)
                             }
                             let label = HStack(spacing: 4) {
                                 Text(item.label)
@@ -696,128 +699,213 @@ struct OnboardKeyRemapView: View {
                 }
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    recorderCluster
-                    Spacer(minLength: 8)
-                    presetAndApplyCluster
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    recorderCluster
-                    presetAndApplyCluster
-                }
-            }
+            // Row 1: Direct Key / Combo Recorder + Modifiers
+            HStack(alignment: .center, spacing: 12) {
+                formLabel("按键与组合")
+                ShortcutRecorderField(
+                    keyCode: $recorderKeyCode,
+                    modifiers: $recorderModifiers,
+                    includeModifiersInDisplay: true,
+                    onCaptured: { capturedCode, capturedMods in
+                        guard !isSyncingEditor else { return }
+                        selectedSpecialUsage = nil
+                        updateMatchedPresetID(keyCode: capturedCode, modifiers: capturedMods)
+                        applyRecordedShortcut(keyCode: capturedCode, modifiers: capturedMods)
+                    }
+                )
+                .frame(minWidth: 200, maxWidth: 320)
 
-            Divider().opacity(0.28)
-
-            HStack(spacing: 12) {
-                Text("特殊 / 功能键")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Picker("特殊或功能键", selection: $selectedSpecialUsage) {
-                    ForEach(Self.specialUsageGroups) { group in
-                        Section(group.title) {
-                            ForEach(group.usages, id: \.self) { usage in
-                                Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(usage)
+                HStack(spacing: 6) {
+                    ForEach([
+                        (label: "⌃", mod: ActionModifier.control),
+                        (label: "⌥", mod: ActionModifier.option),
+                        (label: "⇧", mod: ActionModifier.shift),
+                        (label: "⌘", mod: ActionModifier.command)
+                    ], id: \.label) { item in
+                        let on = recorderModifiers.contains(item.mod)
+                        Toggle(item.label, isOn: Binding(
+                            get: { on },
+                            set: { enabled in
+                                guard !isSyncingEditor else { return }
+                                if enabled {
+                                    recorderModifiers.insert(item.mod)
+                                } else {
+                                    recorderModifiers.remove(item.mod)
+                                }
+                                selectedSpecialUsage = nil
+                                updateMatchedPresetID(keyCode: recorderKeyCode, modifiers: recorderModifiers)
+                                applyRecordedShortcut(keyCode: recorderKeyCode, modifiers: recorderModifiers)
                             }
-                        }
+                        ))
+                        .toggleStyle(.button)
+                        .controlSize(.regular)
                     }
                 }
-                .labelsHidden()
-                .controlSize(.regular)
-                .frame(maxWidth: 260)
-
-                Button("设为该键") {
-                    coordinator.setOnboardDraftKey(
-                        layer: selectedLayer,
-                        slot: selectedSlot,
-                        keyCode: .standard(modifiers: OnboardHIDModifiers(rawValue: 0), usage: selectedSpecialUsage)
-                    )
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-
                 Spacer(minLength: 0)
             }
 
-            Text("提示：组合键通过标准 HID `0x10` 三元组直绑（例如 ⌃⇧⌘4 = `10 0B 21`）；所有编辑仅更新本地草稿，确认后点击右上角「写入键盘」一次性提交。")
+            Divider().opacity(0.24)
+
+            // Row 2: Preset Picker (shows selected preset name) + Special/Function Key Picker (auto-apply, default 未启用)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 20) {
+                    presetPickerRow
+                    specialUsagePickerRow
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    presetPickerRow
+                    specialUsagePickerRow
+                }
+            }
+
+            Text("提示：任意键位、修饰键、常用预设与特殊键调整都会立即更新草稿与上方键盘预览，确认无误后点击右上角「写入键盘」一次性提交。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var recorderCluster: some View {
-        HStack(spacing: 8) {
-            ShortcutRecorderField(
-                keyCode: $recorderKeyCode,
-                modifiers: $recorderModifiers,
-                includeModifiersInDisplay: true
-            )
-            .frame(minWidth: 200, maxWidth: 280)
-
-            ForEach([
-                (label: "⌃", mod: ActionModifier.control),
-                (label: "⌥", mod: ActionModifier.option),
-                (label: "⇧", mod: ActionModifier.shift),
-                (label: "⌘", mod: ActionModifier.command)
-            ], id: \.label) { item in
-                let on = recorderModifiers.contains(item.mod)
-                Toggle(item.label, isOn: Binding(
-                    get: { on },
-                    set: { enabled in
-                        if enabled {
-                            recorderModifiers.insert(item.mod)
-                        } else {
-                            recorderModifiers.remove(item.mod)
-                        }
-                    }
-                ))
-                .toggleStyle(.button)
-                .controlSize(.regular)
-            }
-        }
-    }
-
-    private var presetAndApplyCluster: some View {
-        HStack(spacing: 8) {
+    private var presetPickerRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            formLabel("常用预设")
             Menu {
+                Button("未选择") {
+                    slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
+                }
+                Divider()
                 ForEach(ShortcutPresetCategory.allCases) { category in
                     Menu(category.title) {
                         ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
-                            Button("\(preset.title)（\(preset.shortcutText)）") {
-                                recorderKeyCode = preset.keyCode
-                                recorderModifiers = preset.modifiers
-                                applyRecordedShortcut()
+                            Button {
+                                applyPreset(preset)
+                            } label: {
+                                if slotSelectedPresetIDs[selectedSlot] == preset.id {
+                                    Label("\(preset.title)（\(preset.shortcutText)）", systemImage: "checkmark")
+                                } else {
+                                    Text("\(preset.title)（\(preset.shortcutText)）")
+                                }
                             }
                         }
                     }
                 }
             } label: {
-                Label("常用预设", systemImage: "list.bullet")
+                Text(selectedPreset.map { "\($0.title)（\($0.shortcutText)）" } ?? "未选择")
+                    .font(.callout)
+                    .foregroundStyle(selectedPreset == nil ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 196, alignment: .leading)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .padding(.leading, 10)
+            .padding(.trailing, 24)
+            .frame(minHeight: 26, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                    )
+            )
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 9)
+                    .allowsHitTesting(false)
             }
             .fixedSize()
-            .controlSize(.regular)
-
-            Button("应用到草稿") {
-                applyRecordedShortcut()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
         }
     }
 
+    private var specialUsagePickerRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("特殊 / 功能键")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 92, alignment: .leading)
+            Picker("特殊或功能键", selection: Binding<UInt8?>(
+                get: { selectedSpecialUsage },
+                set: { newValue in
+                    guard !isSyncingEditor else { return }
+                    guard let usage = newValue else {
+                        selectedSpecialUsage = nil
+                        return
+                    }
+                    applySpecialUsage(usage)
+                }
+            )) {
+                Text("未启用").tag(Optional<UInt8>.none)
+                Divider()
+                ForEach(Self.specialUsageGroups) { group in
+                    Section(group.title) {
+                        ForEach(group.usages, id: \.self) { usage in
+                            Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(Optional(usage))
+                        }
+                    }
+                }
+            }
+            .labelsHidden()
+            .controlSize(.regular)
+            .frame(minWidth: 180, maxWidth: 230)
+        }
+    }
+
+    private func formLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 88, alignment: .leading)
+    }
+
+    // MARK: - Tab 2: Consumer / Media (Instant Draft Sync)
+
     private var consumerEditorBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Text("多媒体 / 办公键")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Picker("多媒体与办公键", selection: $selectedConsumerUsage) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                formLabel("快捷媒体键")
+                FlowLayout(spacing: 8, lineSpacing: 6) {
+                    ForEach(Self.quickConsumerItems, id: \.usage) { item in
+                        let isSelected = selectedConsumerUsage == item.usage
+                        let action = {
+                            applyConsumerUsage(item.usage)
+                        }
+                        if isSelected {
+                            Button(item.label, action: action)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.regular)
+                        } else {
+                            Button(item.label, action: action)
+                                .buttonStyle(.bordered)
+                                .controlSize(.regular)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(alignment: .center, spacing: 12) {
+                formLabel("全部选项")
+                Picker("多媒体与办公键", selection: Binding<UInt16?>(
+                    get: { selectedConsumerUsage },
+                    set: { newValue in
+                        guard !isSyncingEditor else { return }
+                        guard let usage = newValue else {
+                            selectedConsumerUsage = nil
+                            return
+                        }
+                        applyConsumerUsage(usage)
+                    }
+                )) {
+                    Text("未选择").tag(Optional<UInt16>.none)
+                    Divider()
                     ForEach(OnboardConsumerCategory.allCases) { category in
                         Section(category.title) {
                             ForEach(OnboardConsumerKeyCatalog.items(in: category)) { item in
-                                Text(item.title).tag(item.usage)
+                                Text(item.title).tag(Optional(item.usage))
                             }
                         }
                     }
@@ -826,87 +914,86 @@ struct OnboardKeyRemapView: View {
                 .controlSize(.regular)
                 .frame(maxWidth: 280)
 
-                Button("应用到草稿") {
-                    coordinator.setOnboardDraftKey(
-                        layer: selectedLayer,
-                        slot: selectedSlot,
-                        keyCode: .consumer(usage: selectedConsumerUsage)
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-
                 Spacer(minLength: 0)
             }
 
-            Text("Consumer Control 编码为 `30 <lo> <hi>`，支持系统音量、播放控制、屏幕亮度与常用办公键。")
+            Text("点选上方任意项即可实时更新草稿（编码 `30 <lo> <hi>`），确认后点击右上角「写入键盘」提交。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var fireKeyEditorBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    // MARK: - Tab 3: Fire Key (Direct Write + Smooth Single-Line Sliders)
+
+    private func fireKeyEditorBody(editingBlocked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Text("连发间隔")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 72, alignment: .leading)
-                Slider(value: $fireInterval, in: 1...255, step: 1)
-                    .frame(maxWidth: 320)
+                formLabel("连发间隔")
+                smoothSingleLineSlider(value: $fireInterval, range: 1...255)
                 Text("\(Int(fireInterval))")
                     .font(.callout.monospacedDigit().weight(.medium))
-                    .frame(width: 40, alignment: .trailing)
+                    .frame(width: 42, alignment: .trailing)
                 Spacer(minLength: 0)
             }
 
-            Toggle("按住持续连发（count = 0xFF）", isOn: $fireHoldRepeat)
-                .toggleStyle(.switch)
-                .controlSize(.regular)
+            HStack(spacing: 12) {
+                formLabel("连发模式")
+                Toggle("按住持续连发（count = 0xFF）", isOn: $fireHoldRepeat)
+                    .toggleStyle(.switch)
+                    .controlSize(.regular)
+                Spacer(minLength: 0)
+            }
 
             if !fireHoldRepeat {
                 HStack(spacing: 12) {
-                    Text("触发次数")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 72, alignment: .leading)
-                    Slider(value: $fireCount, in: 1...254, step: 1)
-                        .frame(maxWidth: 320)
+                    formLabel("触发次数")
+                    smoothSingleLineSlider(value: $fireCount, range: 1...254)
                     Text("\(Int(fireCount))")
                         .font(.callout.monospacedDigit().weight(.medium))
-                        .frame(width: 40, alignment: .trailing)
+                        .frame(width: 42, alignment: .trailing)
                     Spacer(minLength: 0)
                 }
             }
 
-            HStack {
-                Button("应用火力键到草稿") {
+            HStack(spacing: 10) {
+                Button {
                     let countByte: UInt8 = fireHoldRepeat ? 0xFF : UInt8(max(1, min(254, Int(fireCount))))
-                    coordinator.setOnboardDraftKey(
-                        layer: selectedLayer,
-                        slot: selectedSlot,
-                        keyCode: .fireKey(interval: UInt8(max(1, min(255, Int(fireInterval)))), count: countByte)
+                    let keyCode = OnboardKeyCode.fireKey(
+                        interval: UInt8(max(1, min(255, Int(fireInterval)))),
+                        count: countByte
                     )
+                    Task {
+                        await coordinator.writeSingleOnboardSlotDirectly(
+                            layer: selectedLayer,
+                            slot: selectedSlot,
+                            keyCode: keyCode,
+                            autoSyncHostTriggers: autoSyncHostTriggers
+                        )
+                    }
+                } label: {
+                    Label(coordinator.isWritingOnboardKeymap ? "写入中…" : "写入键盘（火力键）", systemImage: "bolt.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
+                .disabled(!isOnline || !hasReadLayer || isBusy || editingBlocked)
+
                 Spacer(minLength: 0)
             }
 
-            Text("编码为 `70 <interval> <count>`；建议在 L3 先用备用键核对间隔单位与触发手感。")
+            Text("编码为 `70 <interval> <count>`；调好参数后将直接备份并写入当前槽位（不影响其他待提交草稿）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
-    private var macroBindingEditorBody: some View {
+    // MARK: - Tab 4: Macro Binding (Direct Write + Smooth Single-Line Slider)
+
+    private func macroBindingEditorBody(editingBlocked: Bool) -> some View {
         let macros = coordinator.onboardMacroLibrary?.macros ?? []
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Text("目标宏")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
+                formLabel("目标宏")
                 Picker("板载宏", selection: $selectedMacroIndex) {
                     if macros.isEmpty {
                         Text("宏 #1（索引 0）").tag(0)
@@ -929,65 +1016,89 @@ struct OnboardKeyRemapView: View {
 
             if macroUseRepeatMode {
                 HStack(spacing: 12) {
-                    Text("重复次数")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 72, alignment: .leading)
-                    Slider(value: $macroRepeatCount, in: 1...255, step: 1)
-                        .frame(maxWidth: 320)
+                    formLabel("重复次数")
+                    smoothSingleLineSlider(value: $macroRepeatCount, range: 1...255)
                     Text("\(Int(macroRepeatCount))")
                         .font(.callout.monospacedDigit().weight(.medium))
-                        .frame(width: 40, alignment: .trailing)
+                        .frame(width: 42, alignment: .trailing)
                     Spacer(minLength: 0)
                 }
             }
 
-            HStack {
-                Button("绑定该宏到草稿") {
+            HStack(spacing: 10) {
+                Button {
                     let code: OnboardKeyCode = macroUseRepeatMode
                         ? .macroRepeat(index: UInt8(selectedMacroIndex), count: UInt8(max(1, min(255, Int(macroRepeatCount)))))
                         : .macro(index: UInt8(selectedMacroIndex), mode: 0)
-                    coordinator.setOnboardDraftKey(layer: selectedLayer, slot: selectedSlot, keyCode: code)
+                    Task {
+                        await coordinator.writeSingleOnboardSlotDirectly(
+                            layer: selectedLayer,
+                            slot: selectedSlot,
+                            keyCode: code,
+                            autoSyncHostTriggers: autoSyncHostTriggers
+                        )
+                    }
+                } label: {
+                    Label(coordinator.isWritingOnboardKeymap ? "写入中…" : "写入键盘（绑定宏）", systemImage: "arrow.up.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
+                .disabled(!isOnline || !hasReadLayer || isBusy || editingBlocked)
+
                 Spacer(minLength: 0)
             }
 
-            Text("当前支持将任意槽位绑定到键盘中已有的宏（完整宏录制与 `0x2D` 写入将于后续版本提供）。")
+            Text("调好参数后将直接备份并绑定到当前槽位（完整宏录制与 `0x2D` 写入将于后续版本提供）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
+    // MARK: - Tab 5: Reset / Disable
+
     private var resetSlotEditorBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             FlowLayout(spacing: 10, lineSpacing: 8) {
                 Button("撤销该键草稿") {
                     coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: selectedSlot)
+                    syncEditorFromSelectedSlot()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .disabled(!modifiedSlots.contains(selectedSlot))
 
                 Button("恢复该键出厂默认") {
+                    slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
                     coordinator.resetOnboardDraftKeyToFactory(layer: selectedLayer, slot: selectedSlot)
+                    syncEditorFromSelectedSlot()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
 
                 Button("设为禁用（00 00 00）") {
+                    slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
                     coordinator.setOnboardDraftKey(layer: selectedLayer, slot: selectedSlot, keyCode: .disabled)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
             }
 
-            Text("以上操作仅修改本地草稿，不会立即写 Flash；确认无误后请点击右上角「写入键盘」。")
+            Text("以上操作仅修改本地草稿，确认无误后点击右上角「写入键盘」提交。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func smoothSingleLineSlider(value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        Slider(
+            value: Binding<Double>(
+                get: { value.wrappedValue },
+                set: { value.wrappedValue = $0.rounded() }
+            ),
+            in: range
+        )
+        .frame(maxWidth: 340)
     }
 
     // MARK: - Bottom Left Card: Changes & Safety Checks
@@ -996,7 +1107,9 @@ struct OnboardKeyRemapView: View {
         SectionCard("改动清单与安全检查", systemImage: "checkmark.shield") {
             if !modifiedSlots.isEmpty {
                 Button("清空草稿") {
+                    slotSelectedPresetIDs.removeAll()
                     coordinator.discardOnboardDraft(layer: selectedLayer)
+                    syncEditorFromSelectedSlot()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -1036,8 +1149,8 @@ struct OnboardKeyRemapView: View {
 
                 if modifiedSlots.isEmpty {
                     Text(hasReadLayer
-                         ? "当前「\(selectedLayer.label)」无待写入改动。固件 1.26 每个 `0x1B/0x1D` 写包均会落盘保存，因此仅在点击「写入键盘」时一次性提交。"
-                         : "尚未读取板载键位。点击右上角「从键盘读取」后即可安全编辑并校验差异。")
+                         ? "当前「\(selectedLayer.label)」无待写入改动。修改标准/组合键或多媒体键后会自动加入草稿，点击「写入键盘」一次性提交。"
+                         : "进入页面后会自动读取板载键位，也可点击右上角「刷新」重试。")
                         .font(.callout)
                         .lineSpacing(3)
                         .foregroundStyle(.secondary)
@@ -1073,7 +1186,9 @@ struct OnboardKeyRemapView: View {
                                 Spacer(minLength: 6)
 
                                 Button {
+                                    slotSelectedPresetIDs.removeValue(forKey: slot)
                                     coordinator.revertOnboardDraftKey(layer: selectedLayer, slot: slot)
+                                    if slot == selectedSlot { syncEditorFromSelectedSlot() }
                                 } label: {
                                     Image(systemName: "arrow.uturn.backward")
                                         .font(.caption)
@@ -1169,7 +1284,7 @@ struct OnboardKeyRemapView: View {
                     }
                 }
             } else {
-                Text("点击「从键盘读取」后可只读解析键盘内已有宏。当前版本暂为只读预览，录制与 `0x2D` 写入将于后续版本提供。")
+                Text("进入页面自动读取后可只读解析键盘内已有宏。当前版本暂为只读预览，录制与 `0x2D` 写入将于后续版本提供。")
                     .font(.callout)
                     .lineSpacing(3)
                     .foregroundStyle(.secondary)
@@ -1180,11 +1295,11 @@ struct OnboardKeyRemapView: View {
 
     // MARK: - Helpers
 
-    private func applyRecordedShortcut() {
-        guard let usage = MacKeyCodeCatalog.hidUsage(forKeyCode: recorderKeyCode) else {
+    private func applyRecordedShortcut(keyCode: UInt16, modifiers: Set<ActionModifier>) {
+        guard let usage = MacKeyCodeCatalog.hidUsage(forKeyCode: keyCode) else {
             return
         }
-        let mods = OnboardHIDModifiers(actionModifiers: recorderModifiers)
+        let mods = OnboardHIDModifiers(actionModifiers: modifiers)
         coordinator.setOnboardDraftKey(
             layer: selectedLayer,
             slot: selectedSlot,
@@ -1192,8 +1307,57 @@ struct OnboardKeyRemapView: View {
         )
     }
 
+    private func applyPreset(_ preset: ShortcutPreset) {
+        isSyncingEditor = true
+        slotSelectedPresetIDs[selectedSlot] = preset.id
+        recorderKeyCode = preset.keyCode
+        recorderModifiers = preset.modifiers
+        selectedSpecialUsage = nil
+        isSyncingEditor = false
+        applyRecordedShortcut(keyCode: preset.keyCode, modifiers: preset.modifiers)
+    }
+
+    private func applySpecialUsage(_ usage: UInt8) {
+        isSyncingEditor = true
+        selectedSpecialUsage = usage
+        slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
+        recorderModifiers = []
+        if let mapped = MacKeyCodeCatalog.keyCode(forHIDUsage: usage) {
+            recorderKeyCode = mapped
+        }
+        isSyncingEditor = false
+        coordinator.setOnboardDraftKey(
+            layer: selectedLayer,
+            slot: selectedSlot,
+            keyCode: .standard(modifiers: OnboardHIDModifiers(rawValue: 0), usage: usage)
+        )
+    }
+
+    private func applyConsumerUsage(_ usage: UInt16) {
+        isSyncingEditor = true
+        selectedConsumerUsage = usage
+        slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
+        isSyncingEditor = false
+        coordinator.setOnboardDraftKey(
+            layer: selectedLayer,
+            slot: selectedSlot,
+            keyCode: .consumer(usage: usage)
+        )
+    }
+
+    private func updateMatchedPresetID(keyCode: UInt16, modifiers: Set<ActionModifier>) {
+        if let match = ShortcutPresetCatalog.all.first(where: { $0.keyCode == keyCode && $0.modifiers == modifiers }) {
+            slotSelectedPresetIDs[selectedSlot] = match.id
+        } else {
+            slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
+        }
+    }
+
     private func syncEditorFromSelectedSlot() {
         guard let code = OnboardKeySlotCatalog.keyCode(at: selectedSlot, in: draftBytes) else { return }
+        isSyncingEditor = true
+        defer { isSyncingEditor = false }
+
         switch code {
         case .standard(let mods, let usage):
             editorTab = .standard
@@ -1201,12 +1365,16 @@ struct OnboardKeyRemapView: View {
             if let keyCode = MacKeyCodeCatalog.keyCode(forHIDUsage: usage) {
                 recorderKeyCode = keyCode
             }
-            if MacKeyCodeCatalog.selectableSpecialHIDUsages.contains(usage) {
+            if mods.isEmpty && Self.allSpecialUsages.contains(usage) && slotSelectedPresetIDs[selectedSlot] == nil {
                 selectedSpecialUsage = usage
+            } else {
+                selectedSpecialUsage = nil
             }
+            selectedConsumerUsage = nil
         case .consumer(let usage):
             editorTab = .consumer
             selectedConsumerUsage = usage
+            selectedSpecialUsage = nil
         case .fireKey(let interval, let count):
             editorTab = .fire
             fireInterval = Double(max(1, interval))
@@ -1216,19 +1384,28 @@ struct OnboardKeyRemapView: View {
                 fireHoldRepeat = false
                 fireCount = Double(max(1, min(254, Int(count))))
             }
+            selectedSpecialUsage = nil
+            selectedConsumerUsage = nil
         case .macro(let index, _):
             editorTab = .macro
             selectedMacroIndex = Int(index)
             macroUseRepeatMode = false
+            selectedSpecialUsage = nil
+            selectedConsumerUsage = nil
         case .macroRepeat(let index, let count):
             editorTab = .macro
             selectedMacroIndex = Int(index)
             macroUseRepeatMode = true
             macroRepeatCount = Double(max(1, count))
+            selectedSpecialUsage = nil
+            selectedConsumerUsage = nil
         case .disabled:
             editorTab = .reset
+            selectedSpecialUsage = nil
+            selectedConsumerUsage = nil
         case .vendor, .raw:
-            break
+            selectedSpecialUsage = nil
+            selectedConsumerUsage = nil
         }
     }
 }

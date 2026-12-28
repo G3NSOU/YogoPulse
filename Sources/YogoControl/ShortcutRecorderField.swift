@@ -9,6 +9,7 @@ struct ShortcutRecorderField: View {
     @Binding var modifiers: Set<ActionModifier>
     var includeModifiersInDisplay: Bool = true
     var placeholder: String = "点击后按下按键…"
+    var onCaptured: ((UInt16, Set<ActionModifier>) -> Void)? = nil
 
     @State private var isRecording = false
 
@@ -69,6 +70,7 @@ struct ShortcutRecorderField: View {
                         keyCode = capturedCode
                         modifiers = capturedMods
                         isRecording = false
+                        onCaptured?(capturedCode, capturedMods)
                     }
                 )
             )

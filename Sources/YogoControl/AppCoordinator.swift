@@ -129,6 +129,8 @@ public final class AppCoordinator {
     public private(set) var hasPendingOnboardSave = false
 
     // v1.4.0 Onboard Keymap Remapping (Base 0x1A/0x1B, Fn 0x1C/0x1D) & Read-Only Macro (0x2C) state
+    public private(set) var onboardSessionEntryBaseBytes: [UInt8]?
+    public private(set) var onboardSessionEntryFnBytes: [UInt8]?
     public private(set) var onboardBaseLayerBytes: [UInt8]?
     public private(set) var onboardFnLayerBytes: [UInt8]?
     public private(set) var onboardBaseDraftBytes: [UInt8]?
@@ -1103,6 +1105,18 @@ public final class AppCoordinator {
         }
     }
 
+    public func sessionEntryOnboardLayerBytes(for layer: OnboardKeyLayer) -> [UInt8]? {
+        switch layer {
+        case .base: onboardSessionEntryBaseBytes
+        case .fn: onboardSessionEntryFnBytes
+        }
+    }
+
+    public func canRestoreOnboardLayerToSessionEntry(for layer: OnboardKeyLayer) -> Bool {
+        guard let entry = sessionEntryOnboardLayerBytes(for: layer) else { return false }
+        return draftOnboardLayerBytes(for: layer) != entry || currentOnboardLayerBytes(for: layer) != entry
+    }
+
     public func draftOnboardLayerBytes(for layer: OnboardKeyLayer) -> [UInt8] {
         switch layer {
         case .base: onboardBaseDraftBytes ?? onboardBaseLayerBytes ?? onboardDefaultBaseBytes
@@ -1228,6 +1242,152 @@ public final class AppCoordinator {
         onboardKeymapActionMessage = "已放弃「\(layer.label)」未保存的草稿改动。"
     }
 
+    public func clearOnboardRemapSessionCache() {
+        onboardSessionEntryBaseBytes = nil
+        onboardSessionEntryFnBytes = nil
+        onboardBaseLayerBytes = nil
+        onboardFnLayerBytes = nil
+        onboardBaseDraftBytes = nil
+        onboardFnDraftBytes = nil
+        onboardMacroLibrary = nil
+        onboardMacroParseError = nil
+        onboardKeymapActionMessage = nil
+    }
+
+    public func restoreOnboardKeyLayerToSessionEntry(
+        layer: OnboardKeyLayer,
+        autoSyncHostTriggers: Bool = true
+    ) async {
+        guard let entry = sessionEntryOnboardLayerBytes(for: layer) else {
+            onboardKeymapActionMessage = "当前未记录进入页面时的「\(layer.label)」配置。"
+            return
+        }
+        // If hardware was not written during this session, restore the draft in memory with zero Flash writes.
+        if currentOnboardLayerBytes(for: layer) == entry {
+            switch layer {
+            case .base: onboardBaseDraftBytes = entry
+            case .fn: onboardFnDraftBytes = entry
+            }
+            onboardKeymapActionMessage = "已还原「\(layer.label)」为进入页面时的配置。"
+            return
+        }
+
+        guard availableTransports.contains(selectedTransport) else {
+            onboardKeymapActionMessage = "设备离线，无法将「\(layer.label)」写回进入页面时的配置。"
+            return
+        }
+        guard !isWritingOnboardKeymap, !isReadingOnboardKeymap else { return }
+        isWritingOnboardKeymap = true
+        let transport = selectedTransport
+        let backupsDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        onboardKeymapActionMessage = "正在将「\(layer.label)」还原为进入页面时的配置…"
+
+        defer { isWritingOnboardKeymap = false }
+
+        do {
+            let result = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                try YogoDeviceReader.writeOnboardKeyLayer(
+                    transport: transport,
+                    layer: layer,
+                    updatedBytes: entry,
+                    backupDirectory: backupsDir,
+                    reason: "yogopulse-restore-session-entry-\(layer.rawValue)"
+                )
+            }
+            switch layer {
+            case .base:
+                onboardBaseLayerBytes = result.appliedBytes
+                onboardBaseDraftBytes = result.appliedBytes
+            case .fn:
+                onboardFnLayerBytes = result.appliedBytes
+                onboardFnDraftBytes = result.appliedBytes
+            }
+            var syncNote: String? = nil
+            if layer == .base && autoSyncHostTriggers {
+                syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: result.originalBytes,
+                    appliedBytes: result.appliedBytes,
+                    context: "还原进入时配置并同步主机触发键"
+                )
+            }
+            refreshOnboardBackupPresence()
+            onboardKeymapActionMessage = "已将「\(layer.label)」还原为进入页面时的配置并通过回读校验\(syncNote.map { "；\($0)" } ?? "")。"
+            await diagnosticsLog.log("还原板载\(layer.label)至进入时配置成功", category: .lighting, level: .info)
+        } catch {
+            onboardKeymapActionMessage = "还原「\(layer.label)」失败（已尝试自动回滚）：\(error.localizedDescription)"
+            await diagnosticsLog.log("还原板载\(layer.label)至进入时配置失败：\(error.localizedDescription)", category: .lighting, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func writeSingleOnboardSlotDirectly(
+        layer: OnboardKeyLayer,
+        slot: Int,
+        keyCode: OnboardKeyCode,
+        autoSyncHostTriggers: Bool = true
+    ) async {
+        guard availableTransports.contains(selectedTransport) else {
+            onboardKeymapActionMessage = "设备离线，无法直接写入键盘。"
+            return
+        }
+        guard let current = currentOnboardLayerBytes(for: layer) else {
+            onboardKeymapActionMessage = "请等待配置读取完成后再写入键盘。"
+            return
+        }
+        guard !isWritingOnboardKeymap, !isReadingOnboardKeymap else { return }
+        guard let updatedHardware = try? OnboardKeySlotCatalog.setting(slot: slot, keyCode: keyCode, in: current) else {
+            onboardKeymapActionMessage = "生成槽位 #\(slot) 写入数据失败。"
+            return
+        }
+        let slotName = OnboardKeySlotCatalog.info(forSlot: slot)?.displayName ?? "槽 #\(slot)"
+        isWritingOnboardKeymap = true
+        let transport = selectedTransport
+        let backupsDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        onboardKeymapActionMessage = "正在将「\(slotName)」直接写入键盘（\(keyCode.displayTitle)）…"
+
+        defer { isWritingOnboardKeymap = false }
+
+        do {
+            let result = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                try YogoDeviceReader.writeOnboardKeyLayer(
+                    transport: transport,
+                    layer: layer,
+                    updatedBytes: updatedHardware,
+                    backupDirectory: backupsDir,
+                    reason: "yogopulse-direct-slot-\(layer.rawValue)-\(slot)"
+                )
+            }
+            // Update hardware baseline and patch only the committed slot in the existing draft so unrelated edits remain intact.
+            let nextDraftBase = draftOnboardLayerBytes(for: layer)
+            let patchedDraft = (try? OnboardKeySlotCatalog.setting(slot: slot, keyCode: keyCode, in: nextDraftBase)) ?? result.appliedBytes
+            switch layer {
+            case .base:
+                onboardBaseLayerBytes = result.appliedBytes
+                onboardBaseDraftBytes = patchedDraft
+            case .fn:
+                onboardFnLayerBytes = result.appliedBytes
+                onboardFnDraftBytes = patchedDraft
+            }
+            var syncNote: String? = nil
+            if layer == .base && autoSyncHostTriggers {
+                syncNote = await applyHostTriggerSync(
+                    layer: .base,
+                    originalBytes: result.originalBytes,
+                    appliedBytes: result.appliedBytes,
+                    context: "单槽直写自动同步主机触发键"
+                )
+            }
+            refreshOnboardBackupPresence()
+            onboardKeymapActionMessage = "已将「\(slotName)」直接写入键盘（\(keyCode.displayTitle)）并通过回读校验\(syncNote.map { "；\($0)" } ?? "")。"
+            await diagnosticsLog.log("单槽直写板载\(layer.label)槽 #\(slot) 成功：\(keyCode.hexString)", category: .lighting, level: .info)
+        } catch {
+            onboardKeymapActionMessage = "直接写入「\(slotName)」失败（已尝试自动回滚）：\(error.localizedDescription)"
+            await diagnosticsLog.log("单槽直写板载\(layer.label)槽 #\(slot) 失败：\(error.localizedDescription)", category: .lighting, level: .error)
+        }
+        await refreshLogs()
+    }
+
     public func refreshOnboardKeymap(layer: OnboardKeyLayer) async {
         guard availableTransports.contains(selectedTransport) else {
             onboardKeymapActionMessage = "当前未检测到在线的 ATK YOGO 75 PRO，无法读取板载键位。"
@@ -1249,12 +1409,18 @@ public final class AppCoordinator {
             }
             switch layer {
             case .base:
+                if onboardSessionEntryBaseBytes == nil {
+                    onboardSessionEntryBaseBytes = result.0
+                }
                 onboardBaseLayerBytes = result.0
                 onboardBaseDraftBytes = result.0
                 if let factory = result.1, factory.count == OnboardNormalLayerCodec.layerByteCount {
                     onboardDefaultBaseBytes = factory
                 }
             case .fn:
+                if onboardSessionEntryFnBytes == nil {
+                    onboardSessionEntryFnBytes = result.0
+                }
                 onboardFnLayerBytes = result.0
                 onboardFnDraftBytes = result.0
                 if let factory = result.1, factory.count == OnboardNormalLayerCodec.layerByteCount {

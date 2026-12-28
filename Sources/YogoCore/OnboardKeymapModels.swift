@@ -781,7 +781,7 @@ public enum OnboardKeySlotCatalog {
                             id: "trigger-sync-\(slot)",
                             slot: slot,
                             kind: .hostTriggerWillAutoSync,
-                            message: "写入后将自动同步「\(slotInfo.displayName)」的主机触发键为「\(newTrigger.label)」（免手动学习）。"
+                            message: "写入后将自动同步「\(slotInfo.displayName)」的主机触发键为「\(newTrigger.label)」。"
                         ))
                     }
                 } else if let oldTrigger {
