@@ -155,9 +155,13 @@ struct OnboardKeyRemapView: View {
             }
             heroKeyboardStage
             slotEditorCard
-            AdaptiveColumnsLayout(minColumnWidth: 380, maxColumns: 2, spacing: 16) {
+            if editorTab == .macro {
+                AdaptiveColumnsLayout(minColumnWidth: 380, maxColumns: 2, spacing: 16) {
+                    changesAndSafetyCard
+                    macroPreviewCard
+                }
+            } else {
                 changesAndSafetyCard
-                macroPreviewCard
             }
         }
         .task {
