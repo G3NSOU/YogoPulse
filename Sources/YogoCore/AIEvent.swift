@@ -108,6 +108,8 @@ public struct AIEventDisplayPolicy: Sendable {
     /// Retention window for `.failed` alerts (including quota/rate-limit errors) so
     /// unacknowledged red failures stay visible on the keyboard instead of vanishing after 12s.
     public let failedVisibility: TimeInterval
+    /// Heartbeat expiry window for `.working` tasks so silently abandoned threads stop animating.
+    public let workingTimeout: TimeInterval
     public let activeTimeout: TimeInterval
     public let historyRetention: TimeInterval
     public let maxSeenEntries: Int
@@ -116,6 +118,7 @@ public struct AIEventDisplayPolicy: Sendable {
     public init(
         terminalVisibility: TimeInterval = 12,
         failedVisibility: TimeInterval = 5 * 60,
+        workingTimeout: TimeInterval = 10 * 60,
         activeTimeout: TimeInterval = 60 * 60,
         historyRetention: TimeInterval = 24 * 60 * 60,
         maxSeenEntries: Int = AIEventDisplayPolicy.defaultMaxSeenEntries,
@@ -124,6 +127,7 @@ public struct AIEventDisplayPolicy: Sendable {
         self.terminalVisibility = max(0, terminalVisibility)
         self.failedVisibility = max(self.terminalVisibility, failedVisibility)
         self.activeTimeout = max(0, activeTimeout)
+        self.workingTimeout = min(max(0, workingTimeout), self.activeTimeout)
         self.historyRetention = max(self.terminalVisibility, self.failedVisibility, self.activeTimeout, historyRetention)
         self.maxSeenEntries = max(1, maxSeenEntries)
         self.maxTrackedTasks = max(1, maxTrackedTasks)
@@ -254,7 +258,9 @@ public struct AITaskAggregator: Sendable {
                 limit = policy.failedVisibility
             case .completed, .cancelled:
                 limit = policy.terminalVisibility
-            case .working, .awaitingUser:
+            case .working:
+                limit = policy.workingTimeout
+            case .awaitingUser:
                 limit = policy.activeTimeout
             }
             return age <= limit

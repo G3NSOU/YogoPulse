@@ -6,18 +6,21 @@ struct ControlsAndScenesView: View {
     enum ControlsMode: String, CaseIterable, Identifiable {
         case hostActions
         case onboardRemap
+        case macroManager
 
         var id: String { rawValue }
         var label: String {
             switch self {
             case .hostActions: "主机动作与场景"
             case .onboardRemap: "板载改键"
+            case .macroManager: "宏管理"
             }
         }
         var systemImage: String {
             switch self {
             case .hostActions: "command.square"
             case .onboardRemap: "keyboard.badge.ellipsis"
+            case .macroManager: "record.circle"
             }
         }
     }
@@ -81,10 +84,25 @@ struct ControlsAndScenesView: View {
             controlsModeBar
             Divider().opacity(0.22)
 
-            if controlsMode == .hostActions {
+            switch controlsMode {
+            case .hostActions:
                 hostActionsBody
-            } else {
+            case .onboardRemap:
                 OnboardKeyRemapView(coordinator: coordinator)
+            case .macroManager:
+                OnboardMacroManagerView(coordinator: coordinator)
+            }
+        }
+        .onChange(of: coordinator.pendingMacroJumpIndex) { _, idx in
+            guard idx != nil else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                controlsMode = .macroManager
+            }
+        }
+        .onChange(of: coordinator.pendingRemapJumpMacroIndex) { _, idx in
+            guard idx != nil else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                controlsMode = .onboardRemap
             }
         }
     }
@@ -106,15 +124,24 @@ struct ControlsAndScenesView: View {
                 style: .primaryNav
             )
             Spacer(minLength: 8)
-            Text(controlsMode == .hostActions
-                 ? "侧键与旋钮手势 · 前台 App 自动场景 · 双权限监听"
-                 : "Base / Fn 双层 89 物理槽 · 组合键/多媒体/火力键 · 宏只读预览")
+            Text(controlsModeSubtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
+    }
+
+    private var controlsModeSubtitle: String {
+        switch controlsMode {
+        case .hostActions:
+            "侧键与旋钮手势 · 前台 App 自动场景 · 双权限监听"
+        case .onboardRemap:
+            "Base / Fn 双层 89 物理槽 · 组合键/多媒体/火力键 · 宏绑定"
+        case .macroManager:
+            "实时按键录制 · 步骤延迟编辑 · 备份校验写入 0x2D（1024 B 上限）"
+        }
     }
 
     private var hostActionsBody: some View {

@@ -166,9 +166,20 @@ struct OnboardKeyRemapView: View {
         }
         .task {
             syncEditorFromSelectedSlot()
+            if let jumpIdx = coordinator.pendingRemapJumpMacroIndex {
+                selectedMacroIndex = jumpIdx
+                editorTab = .macro
+                coordinator.pendingRemapJumpMacroIndex = nil
+            }
             if isOnline && !hasReadLayer && !isBusy {
                 await coordinator.refreshOnboardKeymap(layer: selectedLayer)
             }
+        }
+        .onChange(of: coordinator.pendingRemapJumpMacroIndex) { _, jumpIdx in
+            guard let jumpIdx else { return }
+            selectedMacroIndex = jumpIdx
+            editorTab = .macro
+            coordinator.pendingRemapJumpMacroIndex = nil
         }
         .onDisappear {
             coordinator.clearOnboardRemapSessionCache()
@@ -1000,16 +1011,20 @@ struct OnboardKeyRemapView: View {
                 formLabel("目标宏")
                 Picker("板载宏", selection: $selectedMacroIndex) {
                     if macros.isEmpty {
-                        Text("宏 #1（索引 0）").tag(0)
+                        Text("\(coordinator.onboardMacroDisplayName(for: 0))（索引 0）").tag(0)
                     } else {
                         ForEach(macros) { macro in
-                            Text("宏 #\(macro.index + 1)（\(macro.actions.count) 步）").tag(macro.index)
+                            let name = coordinator.onboardMacroDisplayName(for: macro.index)
+                            let label = name == "宏 #\(macro.index + 1)"
+                                ? "\(name)（\(macro.actions.count) 步）"
+                                : "宏 #\(macro.index + 1) · \(name)（\(macro.actions.count) 步）"
+                            Text(label).tag(macro.index)
                         }
                     }
                 }
                 .labelsHidden()
                 .controlSize(.regular)
-                .frame(maxWidth: 240)
+                .frame(maxWidth: 260)
 
                 Toggle("重复次数模式", isOn: $macroUseRepeatMode)
                     .toggleStyle(.switch)
@@ -1049,10 +1064,18 @@ struct OnboardKeyRemapView: View {
                 .controlSize(.regular)
                 .disabled(!isOnline || !hasReadLayer || isBusy || editingBlocked)
 
+                Button {
+                    coordinator.pendingMacroJumpIndex = selectedMacroIndex
+                } label: {
+                    Label("前往宏管理编辑", systemImage: "record.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+
                 Spacer(minLength: 0)
             }
 
-            Text("调好参数后将直接备份并绑定到当前槽位（完整宏录制与 `0x2D` 写入将于后续版本提供）。")
+            Text("调好参数后将直接备份并绑定到当前槽位；如需录制、修改步骤或管理宏库，请点击「前往宏管理编辑」。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1221,12 +1244,19 @@ struct OnboardKeyRemapView: View {
         }
     }
 
-    // MARK: - Bottom Right Card: Read-Only Macro Preview
+    // MARK: - Bottom Right Card: Macro Library Preview
 
     private var macroPreviewCard: some View {
-        SectionCard("板载宏只读预览（0x2C）", systemImage: "text.badge.checkmark") {
-            if let lib = coordinator.onboardMacroLibrary {
-                StatusChip(text: "\(lib.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B", color: .secondary)
+        SectionCard("板载宏预览（0x2C）", systemImage: "text.badge.checkmark") {
+            HStack(spacing: 6) {
+                if let lib = coordinator.onboardMacroLibrary {
+                    StatusChip(text: "\(lib.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B", color: .secondary)
+                }
+                Button("管理 / 录制") {
+                    coordinator.pendingMacroJumpIndex = selectedMacroIndex
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             }
         } content: {
             if let err = coordinator.onboardMacroParseError {
@@ -1261,7 +1291,8 @@ struct OnboardKeyRemapView: View {
                         ForEach(lib.macros) { macro in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text("宏 #\(macro.index + 1)")
+                                    let displayName = coordinator.onboardMacroDisplayName(for: macro.index)
+                                    Text(displayName == "宏 #\(macro.index + 1)" ? displayName : "宏 #\(macro.index + 1) · \(displayName)")
                                         .font(.subheadline.weight(.semibold))
                                     Spacer(minLength: 8)
                                     Text("\(macro.actions.count) 步 · offset \(macro.offset)")
@@ -1288,7 +1319,7 @@ struct OnboardKeyRemapView: View {
                     }
                 }
             } else {
-                Text("进入页面自动读取后可只读解析键盘内已有宏。当前版本暂为只读预览，录制与 `0x2D` 写入将于后续版本提供。")
+                Text("进入页面自动读取后可预览键盘内已有宏。如需新建、录制或写入板载宏（0x2D），请前往「宏管理」页签。")
                     .font(.callout)
                     .lineSpacing(3)
                     .foregroundStyle(.secondary)

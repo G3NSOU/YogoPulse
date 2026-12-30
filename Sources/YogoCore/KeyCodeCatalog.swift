@@ -146,6 +146,39 @@ public enum MacKeyCodeCatalog {
         byHIDUsage[usage]?.keyCode
     }
 
+    /// Maps macOS virtual key codes for left/right modifier keys to firmware `0x2C/0x2D` modifier bitmasks.
+    public static func modifierBit(forKeyCode keyCode: UInt16) -> OnboardHIDModifiers? {
+        switch keyCode {
+        case 59: .leftControl
+        case 56: .leftShift
+        case 58: .leftAlt
+        case 55: .leftGUI
+        case 62: .rightControl
+        case 60: .rightShift
+        case 61: .rightAlt
+        case 54: .rightGUI
+        default: nil
+        }
+    }
+
+    /// Returns the USB HID Keyboard/Keypad usage for any regular or modifier virtual key code.
+    public static func hidUsageForAnyKeyCode(_ keyCode: UInt16) -> UInt8? {
+        if let usage = hidUsage(forKeyCode: keyCode) {
+            return usage
+        }
+        switch keyCode {
+        case 59: return 0xE0
+        case 56: return 0xE1
+        case 58: return 0xE2
+        case 55: return 0xE3
+        case 62: return 0xE4
+        case 60: return 0xE5
+        case 61: return 0xE6
+        case 54: return 0xE7
+        default: return nil
+        }
+    }
+
     private static let extraHIDUsageLabels: [UInt8: String] = [
         0x32: "ISO #",
         0x46: "PrtSc",

@@ -819,6 +819,8 @@ public enum OnboardMacroError: Error, LocalizedError, Equatable, Sendable {
     case truncated(expected: Int, actual: Int)
     case invalidOffset(macroIndex: Int, offset: Int, totalBytes: Int)
     case macroBodyOutOfBounds(macroIndex: Int, endOffset: Int, totalBytes: Int)
+    case readBackMismatch
+    case unrecognizedExistingData(String)
 
     public var errorDescription: String? {
         switch self {
@@ -834,11 +836,15 @@ public enum OnboardMacroError: Error, LocalizedError, Equatable, Sendable {
             "宏 #\(idx + 1) 偏移 \(offset) 越界（总长 \(total) B）"
         case .macroBodyOutOfBounds(let idx, let endOffset, let total):
             "宏 #\(idx + 1) 动作序列末端 \(endOffset) 越界（总长 \(total) B）"
+        case .readBackMismatch:
+            "写入板载宏后回读校验不一致，已尝试自动回滚原宏数据"
+        case .unrecognizedExistingData(let detail):
+            "检测到无法识别的既有板载宏区数据（\(detail)），已中止盲写；请先确认后再勾选强制覆盖"
         }
     }
 }
 
-public struct OnboardMacroAction: Codable, Equatable, Sendable {
+public struct OnboardMacroAction: Codable, Equatable, Hashable, Sendable {
     public let delayMs: UInt16
     public let keyCode: UInt8
     public let flags: UInt8
@@ -847,6 +853,26 @@ public struct OnboardMacroAction: Codable, Equatable, Sendable {
         self.delayMs = delayMs
         self.keyCode = keyCode
         self.flags = flags
+    }
+
+    public static func keyPress(_ hidUsage: UInt8, delayMs: UInt16 = 20) -> OnboardMacroAction {
+        OnboardMacroAction(delayMs: delayMs, keyCode: hidUsage, flags: 0x81)
+    }
+
+    public static func keyRelease(_ hidUsage: UInt8, delayMs: UInt16 = 20) -> OnboardMacroAction {
+        OnboardMacroAction(delayMs: delayMs, keyCode: hidUsage, flags: 0x01)
+    }
+
+    public static func modifierPress(_ modifiers: OnboardHIDModifiers, delayMs: UInt16 = 20) -> OnboardMacroAction {
+        OnboardMacroAction(delayMs: delayMs, keyCode: modifiers.rawValue, flags: 0x82)
+    }
+
+    public static func modifierRelease(_ modifiers: OnboardHIDModifiers, delayMs: UInt16 = 20) -> OnboardMacroAction {
+        OnboardMacroAction(delayMs: delayMs, keyCode: modifiers.rawValue, flags: 0x02)
+    }
+
+    public func withDelay(_ newDelayMs: UInt16) -> OnboardMacroAction {
+        OnboardMacroAction(delayMs: newDelayMs, keyCode: keyCode, flags: flags)
     }
 
     /// Verified on real ATK YOGO 75 PRO FW 1.26 (`cmd2C_macro` M1 46B dump):
@@ -859,18 +885,29 @@ public struct OnboardMacroAction: Codable, Equatable, Sendable {
         flags & 0x7F
     }
 
-    public var displayTitle: String {
-        let direction = isKeyDown ? "↓" : "↑"
+    public var isStandardKey: Bool {
+        kind == 1
+    }
+
+    public var isModifier: Bool {
+        kind == 2
+    }
+
+    public var keyDisplayName: String {
         switch kind {
         case 1:
-            return "\(MacKeyCodeCatalog.hidUsageLabel(for: keyCode)) \(direction)"
+            return MacKeyCodeCatalog.hidUsageLabel(for: keyCode)
         case 2:
             let mods = OnboardHIDModifiers(rawValue: keyCode)
-            let names = Self.modifierNames(for: mods)
-            return "\(names) \(direction)"
+            return Self.modifierNames(for: mods)
         default:
-            return String(format: "T%d:0x%02X %@", kind, keyCode, direction)
+            return String(format: "T%d:0x%02X", kind, keyCode)
         }
+    }
+
+    public var displayTitle: String {
+        let direction = isKeyDown ? "↓" : "↑"
+        return "\(keyDisplayName) \(direction)"
     }
 
     private static func modifierNames(for mods: OnboardHIDModifiers) -> String {
@@ -893,6 +930,16 @@ public struct OnboardMacroEntry: Codable, Equatable, Identifiable, Sendable {
     public let actions: [OnboardMacroAction]
 
     public var id: Int { index }
+
+    public init(index: Int, offset: Int = 0, actions: [OnboardMacroAction]) {
+        self.index = index
+        self.offset = offset
+        self.actions = actions
+    }
+
+    public var encodedBodyByteCount: Int {
+        4 + actions.count * 4
+    }
 
     public var summaryText: String {
         if actions.isEmpty { return "空宏" }
@@ -980,5 +1027,227 @@ public enum OnboardMacroCodec {
             macros: entries,
             rawBytes: Array(bytes.prefix(totalBytes))
         )
+    }
+
+    public static func encodedByteCount(for macros: [[OnboardMacroAction]]) -> Int {
+        let tableSize = OnboardMacroLibrary.headerSize + macros.count * 2
+        let bodiesSize = macros.reduce(0) { $0 + 4 + $1.count * 4 }
+        return tableSize + bodiesSize
+    }
+
+    public static func encodedByteCount(for entries: [OnboardMacroEntry]) -> Int {
+        encodedByteCount(for: entries.map(\.actions))
+    }
+
+    public static func encode(_ entries: [OnboardMacroEntry]) throws -> [UInt8] {
+        try encode(macros: entries.map(\.actions))
+    }
+
+    /// Encodes a macro library using the FW 1.26 verified `AA 55` binary layout (`bit7 == 1` press).
+    /// Always checks `totalBytes <= 1024` and self-validates via `decode(_:)` before returning.
+    public static func encode(macros: [[OnboardMacroAction]]) throws -> [UInt8] {
+        let totalBytes = encodedByteCount(for: macros)
+        guard totalBytes <= OnboardMacroLibrary.maxCapacityBytes else {
+            throw OnboardMacroError.exceedsMaxCapacity(actual: totalBytes, max: OnboardMacroLibrary.maxCapacityBytes)
+        }
+
+        var output = [UInt8](repeating: 0, count: totalBytes)
+        output[0] = 0xAA
+        output[1] = 0x55
+        output[2] = UInt8(truncatingIfNeeded: totalBytes)
+        output[3] = UInt8(truncatingIfNeeded: totalBytes >> 8)
+        output[4] = UInt8(truncatingIfNeeded: macros.count)
+        output[5] = UInt8(truncatingIfNeeded: macros.count >> 8)
+        output[6] = 0
+        output[7] = 0
+
+        var cursor = OnboardMacroLibrary.headerSize + macros.count * 2
+        for (idx, actions) in macros.enumerated() {
+            let offsetPos = OnboardMacroLibrary.headerSize + idx * 2
+            output[offsetPos] = UInt8(truncatingIfNeeded: cursor)
+            output[offsetPos + 1] = UInt8(truncatingIfNeeded: cursor >> 8)
+
+            let count = actions.count
+            output[cursor] = UInt8(truncatingIfNeeded: count)
+            output[cursor + 1] = UInt8(truncatingIfNeeded: count >> 8)
+            output[cursor + 2] = 0
+            output[cursor + 3] = 0
+            cursor += 4
+
+            for action in actions {
+                output[cursor] = UInt8(truncatingIfNeeded: action.delayMs)
+                output[cursor + 1] = UInt8(truncatingIfNeeded: action.delayMs >> 8)
+                output[cursor + 2] = action.keyCode
+                output[cursor + 3] = action.flags
+                cursor += 4
+            }
+        }
+
+        _ = try decode(output)
+        return output
+    }
+
+    /// Returns press actions in LIFO order that lack a matching release action later in `actions`.
+    public static func unreleasedPresses(in actions: [OnboardMacroAction]) -> [OnboardMacroAction] {
+        var openStack: [OnboardMacroAction] = []
+        for action in actions {
+            guard action.isStandardKey || action.isModifier else { continue }
+            if action.isKeyDown {
+                openStack.append(action)
+            } else if let matchIndex = openStack.lastIndex(where: { $0.kind == action.kind && $0.keyCode == action.keyCode }) {
+                openStack.remove(at: matchIndex)
+            }
+        }
+        return openStack.reversed()
+    }
+
+    /// Generates closing release steps in reverse press order to prevent stuck keys or modifiers.
+    public static func closingReleaseActions(
+        for actions: [OnboardMacroAction],
+        delayMs: UInt16 = 20
+    ) -> [OnboardMacroAction] {
+        unreleasedPresses(in: actions).map { press in
+            OnboardMacroAction(delayMs: delayMs, keyCode: press.keyCode, flags: press.flags & 0x7F)
+        }
+    }
+
+    /// Returns `true` when raw `0x2C` bytes represent either an uninitialized all-zero block or empty block.
+    public static func isAllZeroOrEmpty(_ bytes: [UInt8]) -> Bool {
+        bytes.isEmpty || bytes.allSatisfy { $0 == 0 }
+    }
+}
+
+// MARK: - Onboard Macro Backup & Local Name Stores
+
+public struct OnboardMacroBackup: Codable, Equatable, Sendable {
+    public let createdAt: Date
+    public let transport: YogoTransport
+    public let firmwareVersion: String
+    public let originalBytes: [UInt8]
+    public let reason: String
+
+    public init(
+        createdAt: Date = Date(),
+        transport: YogoTransport,
+        firmwareVersion: String,
+        originalBytes: [UInt8],
+        reason: String
+    ) {
+        self.createdAt = createdAt
+        self.transport = transport
+        self.firmwareVersion = firmwareVersion
+        self.originalBytes = originalBytes
+        self.reason = reason
+    }
+}
+
+public enum OnboardMacroBackupStore {
+    public static let backupPrefix = "onboard-macro"
+    public static let latestFileName = "onboard-macro.latest.json"
+    public static let maxRetainedBackups = 30
+
+    @discardableResult
+    public static func saveBackup(
+        _ backup: OnboardMacroBackup,
+        in directory: URL,
+        maxRetained: Int = maxRetainedBackups
+    ) throws -> (timestampedURL: URL, latestURL: URL) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(backup)
+
+        let millis = Int64((backup.createdAt.timeIntervalSince1970 * 1000).rounded())
+        let timestampedURL = directory.appendingPathComponent("\(backupPrefix)-\(millis).json")
+        let latestURL = directory.appendingPathComponent(latestFileName)
+
+        try data.write(to: timestampedURL, options: .atomic)
+        try data.write(to: latestURL, options: .atomic)
+
+        if maxRetained > 0 {
+            let prefix = "\(backupPrefix)-"
+            let files = (try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            let matching = files
+                .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "json" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            if matching.count > maxRetained {
+                for stale in matching.prefix(matching.count - maxRetained) {
+                    try? fm.removeItem(at: stale)
+                }
+            }
+        }
+
+        return (timestampedURL, latestURL)
+    }
+
+    public static func loadLatestBackup(in directory: URL) throws -> (backup: OnboardMacroBackup, url: URL) {
+        let latestURL = directory.appendingPathComponent(latestFileName)
+        let data = try Data(contentsOf: latestURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(OnboardMacroBackup.self, from: data)
+        return (backup, latestURL)
+    }
+}
+
+public struct OnboardMacroNameStore: Sendable {
+    public static let fileName = "onboard-macro-names.json"
+    public let fileURL: URL
+
+    public init(supportDirectoryURL: URL) {
+        self.fileURL = supportDirectoryURL.appendingPathComponent(Self.fileName)
+    }
+
+    public func load() -> [Int: String] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let raw = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        var mapped: [Int: String] = [:]
+        for (key, value) in raw {
+            if let idx = Int(key) {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    mapped[idx] = trimmed
+                }
+            }
+        }
+        return mapped
+    }
+
+    public func save(_ names: [Int: String]) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var encodedDict: [String: String] = [:]
+        for (idx, value) in names {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                encodedDict[String(idx)] = trimmed
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(encodedDict)
+        try data.write(to: fileURL, options: .atomic)
+    }
+
+    /// Re-indexes stored local names after deleting macro at `removedIndex`.
+    public static func reindexedNames(_ names: [Int: String], afterRemoving removedIndex: Int) -> [Int: String] {
+        var next: [Int: String] = [:]
+        for (idx, value) in names {
+            if idx < removedIndex {
+                next[idx] = value
+            } else if idx > removedIndex {
+                next[idx - 1] = value
+            }
+        }
+        return next
     }
 }

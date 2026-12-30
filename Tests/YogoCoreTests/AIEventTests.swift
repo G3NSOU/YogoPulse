@@ -89,3 +89,29 @@ import YogoCore
     #expect(reducer.visibleTasks(now: now.addingTimeInterval(120)).first?.state == .failed)
     #expect(reducer.visibleTasks(now: now.addingTimeInterval(301)).isEmpty)
 }
+
+@Test func workingTaskExpiresAtWorkingTimeoutWhileAwaitingUserPersists() {
+    let now = Date(timeIntervalSince1970: 8_000)
+    let workTask = AITaskID(source: .codex, identifier: "abandoned-work")
+    let waitTask = AITaskID(source: .codex, identifier: "waiting-approval")
+
+    var defaultReducer = AITaskAggregator()
+    #expect(defaultReducer.policy.workingTimeout == 10 * 60)
+    #expect(defaultReducer.policy.activeTimeout == 60 * 60)
+    let workAccepted = defaultReducer.ingest(AIEvent(id: "w1", task: workTask, state: .working, occurredAt: now), now: now)
+    let waitAccepted = defaultReducer.ingest(AIEvent(id: "a1", task: waitTask, state: .awaitingUser, occurredAt: now), now: now)
+    #expect(workAccepted)
+    #expect(waitAccepted)
+
+    // At +9m both remain visible; at +10m+1s abandoned working drops out while awaitingUser stays visible.
+    #expect(defaultReducer.visibleTasks(now: now.addingTimeInterval(9 * 60)).count == 2)
+    let afterWorkingExpiry = defaultReducer.visibleTasks(now: now.addingTimeInterval(10 * 60 + 1))
+    #expect(afterWorkingExpiry.map(\.task) == [waitTask])
+    // awaitingUser remains visible through 60m activeTimeout and expires right after.
+    #expect(defaultReducer.visibleTasks(now: now.addingTimeInterval(59 * 60)).map(\.task) == [waitTask])
+    #expect(defaultReducer.visibleTasks(now: now.addingTimeInterval(60 * 60 + 1)).isEmpty)
+
+    // Smaller explicit activeTimeout clamps workingTimeout automatically.
+    let clampedPolicy = AIEventDisplayPolicy(activeTimeout: 60)
+    #expect(clampedPolicy.workingTimeout == 60)
+}

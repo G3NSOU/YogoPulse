@@ -2,6 +2,24 @@
 
 本文件按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 记录 **YogoPulse** 的所有重要变更。
 
+## [1.4.1] - 2026-12-30
+
+### 新增（Added）
+- **完整板载宏管理工作台（`OnboardMacroManagerView`）与 `0x2D` 安全写入**：
+  - 「按键与场景」顶部导航升级为 3 项胶囊：**`主机动作与场景`｜`板载改键`｜`宏管理`**，支持与「板载改键 → 板载宏绑定」双向一键跳转并同步展示宏自定义名称与绑定槽位引用（如 `Base · PrtSc`）。
+  - **实时录制与步骤时间轴编辑**：零额外权限捕获本窗口内 `keyDown` / `keyUp` 与左右 8 个修饰键 `flagsChanged` 事件（过滤 `isARepeat`，停止录制自动补齐未松开的键/修饰键）；支持固定延迟（默认 20ms）与真实延迟录制、复用 `ShortcutRecorderField` 快速插入按键组合 `↓+↑`、批量延迟（`10/20/50ms`）、步骤上移/下移/删除/内联毫秒编辑、常用模板（区域截屏 / 复制粘贴 / 全选复制），以及宏新建/复制/删除（含索引前移警告与「仅清空步骤」安全选项）。
+  - **防卡键与 `1024 B` 边界校验**：新增 `OnboardMacroCodec.encode`（与实机 FW `1.26` 46B M1 黄金样本逐字节对齐）、`unreleasedPresses` / `closingReleaseActions` 未松开检测与一键补齐、`OnboardMacroBackupStore`（30 份轮转原子备份）及 `OnboardMacroNameStore`（本地自定义名称持久化与删宏重排）。
+  - **`OnboardMacroTransaction` 事务引擎**：严格遵循 `offset + length <= 1024` 固件限制，禁止盲写无法识别的既有 `0x2C` 宏数据；写入 `0x2D` 前自动备份并停流，经 Flash 稳定轮询回读校验，不一致时自动回滚原始宏库。
+
+### 修复（Fixed）
+- **修复 Codex 任务完成后误报「取消（`cancelled`）」与静默退出卡在「进行中（`working`）」动画**：
+  - 在 `CodexEventAdapter` 与 `HookEventIngestion` 中识别并全程抑制 Codex 内部临时后台线程（`ephemeral: true`、显式 `transcript_path: null` 或无 `transcript_path` 的 `SessionStart`），彻底消除任务 `Stop` 后 `thread/sample` 强行关闭触发的假 `Interrupt` 取消提醒及后台静默退出导致的卡死 `working`。
+  - 为 Codex `Interrupt` 补齐 `hasInvocation && !isTurnTerminal` 与 `turn_id` 匹配门控；拦截终态后的迟到 `PostToolUse` 与 `SubagentStop`。
+  - `AIEventDisplayPolicy` 新增 `workingTimeout`（默认 **10 分钟**，自动夹紧不超过 `activeTimeout`），使异常失联的 `working` 任务及时退出，同时保留 `.awaitingUser` 60 分钟审批提醒窗口。
+
+### 测试（Tests）
+- Debug & Release 离线回归测试升至 **`219/219` 全绿零警告**（`YogoCoreTests` 146 + `YogoHIDTests` 73），覆盖宏编码黄金样本对齐、超容量拒绝、未松开检测、备份轮转、双通道 `0x2D` 写入回滚、Codex 临时线程抑制与 `workingTimeout` 分离策略。
+
 ## [1.4.0] - 2026-12-28
 
 ### 新增（Added）

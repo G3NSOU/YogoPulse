@@ -139,6 +139,15 @@ public final class AppCoordinator {
     public private(set) var onboardDefaultFnBytes: [UInt8] = OnboardKeySlotCatalog.defaultLayerBytes(for: .fn)
     public private(set) var onboardMacroLibrary: OnboardMacroLibrary?
     public private(set) var onboardMacroParseError: String?
+    public private(set) var onboardSessionEntryMacroBytes: [UInt8]?
+    public private(set) var onboardMacroDraftEntries: [OnboardMacroEntry] = []
+    public private(set) var onboardMacroNames: [Int: String] = [:]
+    public private(set) var hasOnboardMacroBackup = false
+    public private(set) var isReadingOnboardMacros = false
+    public private(set) var isWritingOnboardMacro = false
+    public private(set) var onboardMacroActionMessage: String?
+    public var pendingMacroJumpIndex: Int?
+    public var pendingRemapJumpMacroIndex: Int?
     public private(set) var isReadingOnboardKeymap = false
     public private(set) var isWritingOnboardKeymap = false
     public private(set) var onboardKeymapActionMessage: String?
@@ -182,6 +191,7 @@ public final class AppCoordinator {
     private let supportDirectoryURL: URL
     private let onboardDotSlotStore: OnboardDotMatrixSlotStore
     private let onboardBacklightSlotStore: OnboardBacklightSlotStore
+    private let onboardMacroNameStore: OnboardMacroNameStore
     private var onboardDebouncer = OnboardSettingsDebouncer(delay: OnboardSettingsDebouncer.defaultDelaySeconds)
     private var onboardDebounceTask: Task<Void, Never>?
     private var customBacklightSyncTask: Task<Void, Never>?
@@ -256,6 +266,7 @@ public final class AppCoordinator {
         self.supportDirectoryURL = resolvedSupportDir
         self.onboardDotSlotStore = OnboardDotMatrixSlotStore(supportDirectoryURL: resolvedSupportDir)
         self.onboardBacklightSlotStore = OnboardBacklightSlotStore(supportDirectoryURL: resolvedSupportDir)
+        self.onboardMacroNameStore = OnboardMacroNameStore(supportDirectoryURL: resolvedSupportDir)
         self.configurationStore = YogoConfigurationStore(
             fileURL: resolvedSupportDir.appendingPathComponent("config.json")
         )
@@ -371,6 +382,7 @@ public final class AppCoordinator {
         observeSystemWake()
         onboardDotSlots = onboardDotSlotStore.load()
         onboardBacklightSlots = onboardBacklightSlotStore.load()
+        onboardMacroNames = onboardMacroNameStore.load()
         onboardCustomBacklightKeys = selectedOnboardBacklightSlot.keys
         refreshOnboardBackupPresence()
 
@@ -1094,6 +1106,9 @@ public final class AppCoordinator {
         hasOnboardFnBackup = FileManager.default.fileExists(
             atPath: backupsDir.appendingPathComponent(OnboardKeyLayer.fn.latestBackupFileName).path
         )
+        hasOnboardMacroBackup = FileManager.default.fileExists(
+            atPath: backupsDir.appendingPathComponent(OnboardMacroBackupStore.latestFileName).path
+        )
     }
 
     // MARK: - v1.4.0 Onboard Keymap Remapping (Base 0x1A/0x1B, Fn 0x1C/0x1D) & Read-Only Macro (0x2C)
@@ -1429,7 +1444,14 @@ public final class AppCoordinator {
             }
             if let macroRaw = result.2 {
                 do {
-                    onboardMacroLibrary = try OnboardMacroCodec.decode(macroRaw)
+                    let lib = try OnboardMacroCodec.decode(macroRaw)
+                    onboardMacroLibrary = lib
+                    if onboardSessionEntryMacroBytes == nil {
+                        onboardSessionEntryMacroBytes = lib.rawBytes
+                    }
+                    if !hasUnsavedOnboardMacroChanges {
+                        onboardMacroDraftEntries = lib.macros
+                    }
                     onboardMacroParseError = nil
                 } catch {
                     onboardMacroLibrary = nil
@@ -4240,5 +4262,239 @@ public final class AppCoordinator {
         )
         isTriggerKeySuppressionActive = tapActive && !keyCodes.isEmpty
         isBrightnessShortcutActive = tapActive && shortcutConfig.mode != .disabled
+    }
+
+    // MARK: - v1.4.1 Onboard Macro Recording, Editing & 0x2D Transaction Management
+
+    public var onboardMacroDraftByteCount: Int {
+        OnboardMacroCodec.encodedByteCount(for: onboardMacroDraftEntries)
+    }
+
+    public var hasUnsavedOnboardMacroChanges: Bool {
+        let baseline = onboardMacroLibrary?.macros.map(\.actions) ?? []
+        let draft = onboardMacroDraftEntries.map(\.actions)
+        return baseline != draft
+    }
+
+    public var canRestoreOnboardMacrosToSessionEntry: Bool {
+        guard let entry = onboardSessionEntryMacroBytes else { return false }
+        guard let currentEncoded = try? OnboardMacroCodec.encode(onboardMacroDraftEntries) else {
+            return true
+        }
+        return currentEncoded != entry
+    }
+
+    public func onboardMacroDisplayName(for index: Int) -> String {
+        if let custom = onboardMacroNames[index], !custom.isEmpty {
+            return custom
+        }
+        return "宏 #\(index + 1)"
+    }
+
+    public func setOnboardMacroName(_ name: String, forIndex index: Int) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            onboardMacroNames.removeValue(forKey: index)
+        } else {
+            onboardMacroNames[index] = trimmed
+        }
+        try? onboardMacroNameStore.save(onboardMacroNames)
+    }
+
+    public func updateOnboardMacroDraft(_ entries: [OnboardMacroEntry]) {
+        onboardMacroDraftEntries = entries.enumerated().map { idx, item in
+            OnboardMacroEntry(index: idx, offset: item.offset, actions: item.actions)
+        }
+    }
+
+    public func deleteOnboardMacroDraft(at index: Int) {
+        guard onboardMacroDraftEntries.indices.contains(index) else { return }
+        var copy = onboardMacroDraftEntries
+        copy.remove(at: index)
+        updateOnboardMacroDraft(copy)
+        onboardMacroNames = OnboardMacroNameStore.reindexedNames(onboardMacroNames, afterRemoving: index)
+        try? onboardMacroNameStore.save(onboardMacroNames)
+    }
+
+    public func boundSlots(forMacroIndex index: Int) -> [String] {
+        var results: [String] = []
+        let layers: [(label: String, bytes: [UInt8]?)] = [
+            ("Base", onboardBaseDraftBytes ?? onboardBaseLayerBytes),
+            ("Fn", onboardFnDraftBytes ?? onboardFnLayerBytes)
+        ]
+        for layer in layers {
+            guard let bytes = layer.bytes else { continue }
+            for info in OnboardKeySlotCatalog.physicalSlots {
+                guard let code = OnboardKeySlotCatalog.keyCode(at: info.slot, in: bytes) else { continue }
+                switch code {
+                case .macro(let idx, _), .macroRepeat(let idx, _):
+                    if Int(idx) == index {
+                        results.append("\(layer.label) · \(info.displayName)")
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        return results
+    }
+
+    public func refreshOnboardMacros() async {
+        guard availableTransports.contains(selectedTransport) else {
+            onboardMacroActionMessage = "当前未检测到在线的 ATK YOGO 75 PRO，无法读取板载宏。"
+            return
+        }
+        guard !isReadingOnboardMacros, !isWritingOnboardMacro else { return }
+        isReadingOnboardMacros = true
+        onboardMacroActionMessage = "正在读取板载宏（0x2C）与槽位引用…"
+        let transport = selectedTransport
+        let needBase = (onboardBaseLayerBytes == nil)
+        let needFn = (onboardFnLayerBytes == nil)
+        defer { isReadingOnboardMacros = false }
+
+        do {
+            let result = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                let raw = try YogoDeviceReader.readOnboardMacroBlock(transport: transport)
+                let base = needBase ? (try? YogoDeviceReader.readOnboardKeyLayer(transport: transport, layer: .base)) : nil
+                let fn = needFn ? (try? YogoDeviceReader.readOnboardKeyLayer(transport: transport, layer: .fn)) : nil
+                return (raw, base, fn)
+            }
+            if let base = result.1 {
+                onboardBaseLayerBytes = base
+                if onboardBaseDraftBytes == nil { onboardBaseDraftBytes = base }
+            }
+            if let fn = result.2 {
+                onboardFnLayerBytes = fn
+                if onboardFnDraftBytes == nil { onboardFnDraftBytes = fn }
+            }
+            if OnboardMacroCodec.isAllZeroOrEmpty(result.0) {
+                let emptyBytes = try OnboardMacroCodec.encode(macros: [])
+                let emptyLib = try OnboardMacroCodec.decode(emptyBytes)
+                onboardMacroLibrary = emptyLib
+                if onboardSessionEntryMacroBytes == nil {
+                    onboardSessionEntryMacroBytes = emptyBytes
+                }
+                onboardMacroDraftEntries = []
+                onboardMacroParseError = nil
+                onboardMacroActionMessage = "板载宏区为空（8 / 1024 B），可直接新建或录制宏。"
+            } else {
+                do {
+                    let lib = try OnboardMacroCodec.decode(result.0)
+                    onboardMacroLibrary = lib
+                    if onboardSessionEntryMacroBytes == nil {
+                        onboardSessionEntryMacroBytes = lib.rawBytes
+                    }
+                    onboardMacroDraftEntries = lib.macros
+                    onboardMacroParseError = nil
+                    onboardMacroActionMessage = "已读取板载宏 \(lib.macroCount) 条（\(lib.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B）。"
+                } catch {
+                    onboardMacroLibrary = nil
+                    onboardMacroParseError = error.localizedDescription
+                    onboardMacroActionMessage = "宏解析异常（已拒绝当作空宏库）：\(error.localizedDescription)"
+                }
+            }
+            refreshOnboardBackupPresence()
+            await diagnosticsLog.log(onboardMacroActionMessage ?? "读取板载宏完成", category: .lighting, level: .info)
+        } catch {
+            onboardMacroActionMessage = "读取板载宏失败：\(error.localizedDescription)"
+            await diagnosticsLog.log("读取板载宏失败：\(error.localizedDescription)", category: .lighting, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func commitOnboardMacroDraft(allowOverwriteUnrecognized: Bool = false) async {
+        guard availableTransports.contains(selectedTransport) else {
+            onboardMacroActionMessage = "设备离线，无法写入板载宏。"
+            return
+        }
+        guard !isWritingOnboardMacro, !isReadingOnboardMacros else { return }
+
+        let encoded: [UInt8]
+        do {
+            encoded = try OnboardMacroCodec.encode(onboardMacroDraftEntries)
+        } catch {
+            onboardMacroActionMessage = "宏编码失败：\(error.localizedDescription)"
+            return
+        }
+
+        let transport = selectedTransport
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        isWritingOnboardMacro = true
+        onboardMacroActionMessage = "正在备份并写入板载宏（0x2D · \(encoded.count) B）…"
+        defer { isWritingOnboardMacro = false }
+
+        do {
+            let result = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                try YogoDeviceReader.writeOnboardMacroBlock(
+                    transport: transport,
+                    updatedBytes: encoded,
+                    backupDirectory: backupDir,
+                    reason: "yogopulse-macro-manager",
+                    allowOverwriteUnrecognized: allowOverwriteUnrecognized
+                )
+            }
+            onboardMacroLibrary = result.library
+            onboardMacroDraftEntries = result.library.macros
+            onboardMacroParseError = nil
+            refreshOnboardBackupPresence()
+            let msg = "已安全写入并回读校验板载宏 \(result.library.macroCount) 条（\(result.library.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B）。"
+            onboardMacroActionMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .lighting, level: .info)
+        } catch {
+            let msg = "写入板载宏失败：\(error.localizedDescription)"
+            onboardMacroActionMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .lighting, level: .error)
+        }
+        await refreshLogs()
+    }
+
+    public func restoreOnboardMacrosToSessionEntry() async {
+        guard let original = onboardSessionEntryMacroBytes else { return }
+        guard availableTransports.contains(selectedTransport) else {
+            if let lib = try? OnboardMacroCodec.decode(original) {
+                onboardMacroDraftEntries = lib.macros
+                onboardMacroActionMessage = "设备离线，已仅将草稿还原为进入页面时的内容。"
+            }
+            return
+        }
+        await performMacroRestore(bytes: original, label: "进入页面时快照")
+    }
+
+    public func restoreOnboardMacrosFromBackup() async {
+        let backupDir = supportDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        guard let loaded = try? OnboardMacroBackupStore.loadLatestBackup(in: backupDir) else {
+            onboardMacroActionMessage = "未找到可用的板载宏备份文件。"
+            return
+        }
+        await performMacroRestore(bytes: loaded.backup.originalBytes, label: "最近备份")
+    }
+
+    private func performMacroRestore(bytes: [UInt8], label: String) async {
+        guard !isWritingOnboardMacro, !isReadingOnboardMacros else { return }
+        let transport = selectedTransport
+        isWritingOnboardMacro = true
+        onboardMacroActionMessage = "正在从\(label)还原板载宏…"
+        defer { isWritingOnboardMacro = false }
+
+        do {
+            let library = try await lightingEngine.performOnboardKeymapTransaction(transport: transport) {
+                try YogoDeviceReader.restoreOnboardMacroBlock(transport: transport, originalBytes: bytes)
+            }
+            onboardMacroLibrary = library
+            onboardMacroDraftEntries = library.macros
+            onboardMacroParseError = nil
+            refreshOnboardBackupPresence()
+            let msg = "已从\(label)还原并校验板载宏 \(library.macroCount) 条（\(library.totalBytes) / \(OnboardMacroLibrary.maxCapacityBytes) B）。"
+            onboardMacroActionMessage = msg
+            statusMessage = msg
+            await diagnosticsLog.log(msg, category: .lighting, level: .info)
+        } catch {
+            let msg = "从\(label)还原板载宏失败：\(error.localizedDescription)"
+            onboardMacroActionMessage = msg
+            await diagnosticsLog.log(msg, category: .lighting, level: .error)
+        }
+        await refreshLogs()
     }
 }

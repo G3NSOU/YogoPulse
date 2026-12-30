@@ -554,6 +554,33 @@ public enum YogoDeviceReader {
         )
     }
 
+    /// Writes a validated `0x2D` macro library (`AA 55`, `<= 1024B`) inside a caller-locked transaction.
+    public static func writeOnboardMacroBlock(
+        transport: YogoTransport,
+        updatedBytes: [UInt8],
+        backupDirectory: URL,
+        reason: String = "yogopulse-onboard-macro",
+        allowOverwriteUnrecognized: Bool = false
+    ) throws -> OnboardMacroWriteResult {
+        let session = HIDSession(transport: transport)
+        return try OnboardMacroTransaction.apply(
+            session: session,
+            updatedBytes: updatedBytes,
+            backupDirectory: backupDirectory,
+            reason: reason,
+            allowOverwriteUnrecognized: allowOverwriteUnrecognized
+        )
+    }
+
+    /// Restores a backed-up or snapshot `0x2C/0x2D` macro library inside a caller-locked transaction.
+    public static func restoreOnboardMacroBlock(
+        transport: YogoTransport,
+        originalBytes: [UInt8]
+    ) throws -> OnboardMacroLibrary {
+        let session = HIDSession(transport: transport)
+        return try OnboardMacroTransaction.restore(session: session, originalBytes: originalBytes)
+    }
+
     /// Restores a full 384-byte normal layer (`0x1A / 0x1B`) snapshot inside a caller-locked transaction.
     public static func restoreOnboardNormalLayer(
         transport: YogoTransport,
@@ -1058,6 +1085,211 @@ public enum OnboardKeymapTransaction {
         for req in HIDRequest.fragments(command: command, payload: payload, transport: session.transport, startingSequence: 0) {
             try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
         }
+    }
+}
+
+public struct OnboardMacroWriteResult: Equatable, Sendable {
+    public let backupURL: URL
+    public let latestBackupURL: URL
+    public let originalBytes: [UInt8]
+    public let appliedBytes: [UInt8]
+    public let library: OnboardMacroLibrary
+
+    public init(
+        backupURL: URL,
+        latestBackupURL: URL,
+        originalBytes: [UInt8],
+        appliedBytes: [UInt8],
+        library: OnboardMacroLibrary
+    ) {
+        self.backupURL = backupURL
+        self.latestBackupURL = latestBackupURL
+        self.originalBytes = originalBytes
+        self.appliedBytes = appliedBytes
+        self.library = library
+    }
+}
+
+/// Deterministic, mock-testable `0x2C / 0x2D` onboard macro library transaction engine (`<= 1024B`).
+/// Never treats unreadable existing `0x2C` bytes as an empty library; always backs up atomically
+/// before writing `0x2D`, polls Flash read-back, and rolls back automatically on mismatch.
+public enum OnboardMacroTransaction {
+    public static func readMacro(session: HIDTransportSession) throws -> [UInt8] {
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+        return try OnboardKeymapTransaction.readMacroBlock(session: session)
+    }
+
+    public static func apply(
+        session: HIDTransportSession,
+        updatedBytes: [UInt8],
+        backupDirectory: URL,
+        reason: String = "yogopulse-onboard-macro",
+        allowOverwriteUnrecognized: Bool = false,
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        now: Date = Date()
+    ) throws -> OnboardMacroWriteResult {
+        let targetLibrary = try OnboardMacroCodec.decode(updatedBytes)
+        guard updatedBytes.count <= OnboardMacroLibrary.maxCapacityBytes else {
+            throw OnboardMacroError.exceedsMaxCapacity(
+                actual: updatedBytes.count,
+                max: OnboardMacroLibrary.maxCapacityBytes
+            )
+        }
+
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let original = try OnboardKeymapTransaction.readMacroBlock(session: session)
+        let originalDecoded = try? OnboardMacroCodec.decode(original)
+        if originalDecoded == nil && !OnboardMacroCodec.isAllZeroOrEmpty(original) && !allowOverwriteUnrecognized {
+            let preview = original.prefix(8).map { String(format: "%02X", $0) }.joined(separator: " ")
+            throw OnboardMacroError.unrecognizedExistingData("前 \(min(8, original.count)) 字节：\(preview)")
+        }
+
+        let backup = OnboardMacroBackup(
+            createdAt: now,
+            transport: session.transport,
+            firmwareVersion: info.firmwareVersion,
+            originalBytes: original,
+            reason: reason
+        )
+        let saved = try OnboardMacroBackupStore.saveBackup(backup, in: backupDirectory)
+
+        try writeMacroFragments(payload: updatedBytes, on: session)
+
+        let verified = try verifyMacroWithFlashSettle(
+            session: session,
+            expected: updatedBytes,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified {
+            if let rollback = originalDecoded?.rawBytes,
+               rollback.count <= OnboardMacroLibrary.maxCapacityBytes {
+                try? writeMacroFragments(payload: rollback, on: session)
+            }
+            throw OnboardMacroError.readBackMismatch
+        }
+
+        return OnboardMacroWriteResult(
+            backupURL: saved.timestampedURL,
+            latestBackupURL: saved.latestURL,
+            originalBytes: original,
+            appliedBytes: updatedBytes,
+            library: targetLibrary
+        )
+    }
+
+    @discardableResult
+    public static func restore(
+        session: HIDTransportSession,
+        originalBytes: [UInt8],
+        maxVerifyPolls: Int = 6,
+        pollInterval: TimeInterval = 0.05,
+        sleepAction: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) throws -> OnboardMacroLibrary {
+        let library = try OnboardMacroCodec.decode(originalBytes)
+        guard originalBytes.count <= OnboardMacroLibrary.maxCapacityBytes else {
+            throw OnboardMacroError.exceedsMaxCapacity(
+                actual: originalBytes.count,
+                max: OnboardMacroLibrary.maxCapacityBytes
+            )
+        }
+
+        try session.open()
+        defer { session.close() }
+        try session.request(command: 0x10)
+        defer { _ = try? session.request(command: 0x11) }
+
+        let info = try YogoDeviceInfo(payload: session.read(command: 0x12, count: 39))
+        guard info.matchesKeyboard(on: session.transport) else {
+            throw YogoHIDError.mismatchedDevice
+        }
+
+        let before = try? OnboardKeymapTransaction.readMacroBlock(session: session)
+        try writeMacroFragments(payload: originalBytes, on: session)
+
+        let verified = try verifyMacroWithFlashSettle(
+            session: session,
+            expected: originalBytes,
+            maxVerifyPolls: maxVerifyPolls,
+            pollInterval: pollInterval,
+            sleepAction: sleepAction
+        )
+        if !verified {
+            if let before,
+               let rollback = try? OnboardMacroCodec.decode(before).rawBytes,
+               rollback.count <= OnboardMacroLibrary.maxCapacityBytes {
+                try? writeMacroFragments(payload: rollback, on: session)
+            }
+            throw OnboardMacroError.readBackMismatch
+        }
+        return library
+    }
+
+    private static func writeMacroFragments(payload: [UInt8], on session: HIDTransportSession) throws {
+        guard payload.count <= OnboardMacroLibrary.maxCapacityBytes else {
+            throw OnboardMacroError.exceedsMaxCapacity(actual: payload.count, max: OnboardMacroLibrary.maxCapacityBytes)
+        }
+        for req in HIDRequest.fragments(command: 0x2D, payload: payload, transport: session.transport, startingSequence: 0) {
+            guard req.offset + req.length <= OnboardMacroLibrary.maxCapacityBytes else {
+                throw OnboardMacroError.exceedsMaxCapacity(
+                    actual: req.offset + req.length,
+                    max: OnboardMacroLibrary.maxCapacityBytes
+                )
+            }
+            try session.request(command: req.command, offset: req.offset, length: req.length, payload: req.payload)
+        }
+    }
+
+    private static func verifyMacroWithFlashSettle(
+        session: HIDTransportSession,
+        expected: [UInt8],
+        maxVerifyPolls: Int,
+        pollInterval: TimeInterval,
+        sleepAction: (TimeInterval) -> Void
+    ) throws -> Bool {
+        let polls = max(1, maxVerifyPolls)
+        for attempt in 0..<polls {
+            if pollInterval > 0 {
+                sleepAction(pollInterval)
+            }
+            do {
+                let readBack = try OnboardKeymapTransaction.readMacroBlock(session: session)
+                if readBack.count >= expected.count && Array(readBack.prefix(expected.count)) == expected {
+                    return true
+                }
+            } catch {
+                if attempt + 1 < polls, isTransient(error) {
+                    continue
+                }
+                throw error
+            }
+        }
+        return false
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if case YogoHIDError.timeout = error { return true }
+        if case YogoHIDError.sendFailed = error { return true }
+        return false
     }
 }
 

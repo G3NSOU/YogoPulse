@@ -322,3 +322,143 @@ private func makeTempDir() throws -> URL {
     )
     #expect(endAfterStop.emittedEvent == nil)
 }
+
+@Test func codexEphemeralSessionSuppressedEndToEnd() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let ndjsonURL = dir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = dir.appendingPathComponent("hook-run-state.json")
+    let baseDate = Date(timeIntervalSince1970: 1_797_837_000)
+
+    // 1. Ephemeral session started with transcript_path: null suppresses the entire lifecycle.
+    let sStart = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SessionStart","session_id":"ephemeral-1","transcript_path":null}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SessionStart", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate }
+    )
+    #expect(sStart.emittedEvent == nil)
+
+    for (idx, event) in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Interrupt", "SessionEnd"].enumerated() {
+        let res = HookEventIngestion.process(
+            stdinData: Data("{\"hook_event_name\":\"\(event)\",\"session_id\":\"ephemeral-1\",\"turn_id\":\"t-e1\"}".utf8),
+            options: HookEventCLIOptions(source: .codex, eventName: event, outputURL: ndjsonURL, stateURL: stateURL),
+            nowProvider: { baseDate.addingTimeInterval(Double(idx + 1)) }
+        )
+        #expect(res.emittedEvent == nil)
+    }
+
+    // 2. Direct UserPromptSubmit with explicit transcript_path: null (no prior SessionStart) is also suppressed.
+    let nullPrompt = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"ephemeral-2","transcript_path":null,"turn_id":"t-e2"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(10) }
+    )
+    #expect(nullPrompt.emittedEvent == nil)
+
+    // 3. Direct UserPromptSubmit with ephemeral: true is also suppressed.
+    let flagPrompt = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"ephemeral-3","ephemeral":true,"turn_id":"t-e3"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(11) }
+    )
+    #expect(flagPrompt.emittedEvent == nil)
+
+    // 4. Subsequent blank SessionStart without transcript_path also marks session ephemeral.
+    let blankStart = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SessionStart","session_id":"ephemeral-4"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SessionStart", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(12) }
+    )
+    #expect(blankStart.emittedEvent == nil)
+    let afterBlankStart = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"ephemeral-4","turn_id":"t-e4"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(13) }
+    )
+    #expect(afterBlankStart.emittedEvent == nil)
+
+    #expect(!FileManager.default.fileExists(atPath: ndjsonURL.path))
+}
+
+@Test func codexInterruptAfterStopAndLatePostToolUseSuppressed() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let ndjsonURL = dir.appendingPathComponent("ai-events.ndjson")
+    let stateURL = dir.appendingPathComponent("hook-run-state.json")
+    let baseDate = Date(timeIntervalSince1970: 1_797_838_000)
+
+    // Persistent rollout session completes turn 1 via Stop.
+    _ = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SessionStart","session_id":"codex-real","transcript_path":"/Users/u/.codex/sessions/rollout-real.jsonl"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SessionStart", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate }
+    )
+    let p1 = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"codex-real","turn_id":"turn-1"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.1) }
+    )
+    #expect(p1.emittedEvent?.state == .working)
+
+    let stop1 = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Stop","session_id":"codex-real","turn_id":"turn-1"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "Stop", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.2) }
+    )
+    #expect(stop1.emittedEvent?.state == .completed)
+
+    // Post-Stop Interrupt, late PostToolUse, and late SubagentStop must ALL be suppressed.
+    let lateInterrupt = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Interrupt","session_id":"codex-real"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "Interrupt", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.3) }
+    )
+    #expect(lateInterrupt.emittedEvent == nil)
+
+    let latePost = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"PostToolUse","session_id":"codex-real"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "PostToolUse", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.4) }
+    )
+    #expect(latePost.emittedEvent == nil)
+
+    let lateSubStop = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"SubagentStop","session_id":"codex-real"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "SubagentStop", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.5) }
+    )
+    #expect(lateSubStop.emittedEvent == nil)
+
+    // Active turn 2 receiving a mismatched turn Interrupt is ignored, while matching Interrupt cancels cleanly.
+    let p2 = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"codex-real","turn_id":"turn-2"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.6) }
+    )
+    #expect(p2.emittedEvent?.task.identifier == "rollout-real.jsonl:turn-2")
+
+    let staleInterrupt = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Interrupt","session_id":"codex-real","turn_id":"turn-1"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "Interrupt", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.7) }
+    )
+    #expect(staleInterrupt.emittedEvent == nil)
+
+    // Re-open turn-2 (since stale Interrupt closed terminal state per plan, start turn-3 to verify active Interrupt).
+    let p3 = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"codex-real","turn_id":"turn-3"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "UserPromptSubmit", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.8) }
+    )
+    #expect(p3.emittedEvent?.task.identifier == "rollout-real.jsonl:turn-3")
+
+    let activeInterrupt = HookEventIngestion.process(
+        stdinData: Data(#"{"hook_event_name":"Interrupt","session_id":"codex-real","turn_id":"turn-3"}"#.utf8),
+        options: HookEventCLIOptions(source: .codex, eventName: "Interrupt", outputURL: ndjsonURL, stateURL: stateURL),
+        nowProvider: { baseDate.addingTimeInterval(0.9) }
+    )
+    #expect(activeInterrupt.emittedEvent?.task.identifier == "rollout-real.jsonl:turn-3")
+    #expect(activeInterrupt.emittedEvent?.state == .cancelled)
+}

@@ -205,6 +205,8 @@ public enum CodexEventAdapter {
         let hookEventName: String?
         let sessionID: String?
         let transcriptPath: String?
+        let hasExplicitNullTranscriptPath: Bool
+        let ephemeral: Bool?
         let turnID: String?
         let subagentID: String?
         let toolName: String?
@@ -225,6 +227,7 @@ public enum CodexEventAdapter {
             case hook_event_name, hookEventName, event
             case session_id, sessionId, conversation_id, conversationId, thread_id, threadId
             case transcript_path, transcriptPath
+            case ephemeral
             case turn_id, turnId, prompt_id, promptId, generation_id, generationId, run_id, runId
             case subagent_id, subagentId, agent_id, agentId
             case tool_name, toolName, tool_call, toolCall
@@ -249,7 +252,10 @@ public enum CodexEventAdapter {
             sessionID = Self.firstString(in: container, keys: [
                 .session_id, .sessionId, .conversation_id, .conversationId, .thread_id, .threadId
             ])
+            let hasTranscriptKey = container.contains(.transcript_path) || container.contains(.transcriptPath)
             transcriptPath = Self.firstString(in: container, keys: [.transcript_path, .transcriptPath])
+            hasExplicitNullTranscriptPath = hasTranscriptKey && (transcriptPath == nil)
+            ephemeral = try? container.decodeIfPresent(Bool.self, forKey: .ephemeral)
             turnID = Self.firstString(in: container, keys: [
                 .turn_id, .turnId, .prompt_id, .promptId, .generation_id, .generationId, .run_id, .runId
             ])
@@ -450,6 +456,7 @@ public enum CodexEventAdapter {
         let transcriptFilename: String?
         let explicitTurnID: String?
         let isAwaitingStop: Bool
+        let isExplicitlyEphemeral: Bool
     }
 
     internal static func extractHookMetadata(from data: Data, fallbackEventName: String? = nil) -> HookMetadata? {
@@ -470,7 +477,8 @@ public enum CodexEventAdapter {
             rawSessionID: normalized(payload.sessionID),
             transcriptFilename: transcriptFilename,
             explicitTurnID: normalized(payload.turnID),
-            isAwaitingStop: mappedStopState == .awaitingUser
+            isAwaitingStop: mappedStopState == .awaitingUser,
+            isExplicitlyEphemeral: (payload.ephemeral == true) || payload.hasExplicitNullTranscriptPath
         )
     }
 

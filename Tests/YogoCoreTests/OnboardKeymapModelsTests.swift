@@ -310,4 +310,121 @@ struct OnboardKeymapModelsTests {
         #expect(loaded.backup.layerCommand == 0x1C)
         #expect(loaded.backup.originalBytes == fnBytes)
     }
+
+    @Test("OnboardMacroCodec.encode matches real FW 1.26 46B M1 golden sample byte-for-byte")
+    func macroCodecEncodeMatchesGoldenSample() throws {
+        let hex = "aa552e00010000000a00080000001400088214000182140002821900218114002101140002021400010214000802"
+        var golden: [UInt8] = []
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2)
+            golden.append(UInt8(hex[idx..<next], radix: 16)!)
+            idx = next
+        }
+
+        let actions: [OnboardMacroAction] = [
+            .modifierPress(.leftGUI, delayMs: 20),
+            .modifierPress(.leftControl, delayMs: 20),
+            .modifierPress(.leftShift, delayMs: 20),
+            .keyPress(0x21, delayMs: 25),
+            .keyRelease(0x21, delayMs: 20),
+            .modifierRelease(.leftShift, delayMs: 20),
+            .modifierRelease(.leftControl, delayMs: 20),
+            .modifierRelease(.leftGUI, delayMs: 20)
+        ]
+
+        let encoded = try OnboardMacroCodec.encode(macros: [actions])
+        #expect(encoded == golden)
+        #expect(OnboardMacroCodec.encodedByteCount(for: [actions]) == 46)
+    }
+
+    @Test("OnboardMacroCodec handles empty library, multi-macro round-trip, and >1024B rejection")
+    func macroCodecMultiMacroAndCapacityGuard() throws {
+        let empty = try OnboardMacroCodec.encode(macros: [])
+        #expect(empty == [0xAA, 0x55, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00])
+        let decodedEmpty = try OnboardMacroCodec.decode(empty)
+        #expect(decodedEmpty.macroCount == 0 && decodedEmpty.totalBytes == 8)
+
+        let m1: [OnboardMacroAction] = [.modifierPress(.leftGUI, delayMs: 10), .keyPress(0x06, delayMs: 20), .keyRelease(0x06, delayMs: 15), .modifierRelease(.leftGUI, delayMs: 10)]
+        let m2: [OnboardMacroAction] = []
+        let m3: [OnboardMacroAction] = [.modifierPress(.rightShift, delayMs: 12), .keyPress(0x04, delayMs: 18), .keyRelease(0x04, delayMs: 18), .modifierRelease(.rightShift, delayMs: 12)]
+
+        let encoded = try OnboardMacroCodec.encode(macros: [m1, m2, m3])
+        let decoded = try OnboardMacroCodec.decode(encoded)
+        #expect(decoded.macroCount == 3)
+        #expect(decoded.macros.map(\.actions) == [m1, m2, m3])
+
+        // 253 actions = 8 + 2 + 4 + 253*4 = 1026 bytes (> 1024B limit)
+        let tooMany = Array(repeating: OnboardMacroAction.keyPress(0x04, delayMs: 10), count: 253)
+        #expect(throws: OnboardMacroError.exceedsMaxCapacity(actual: 1026, max: 1024)) {
+            try OnboardMacroCodec.encode(macros: [tooMany])
+        }
+    }
+
+    @Test("Unreleased press detection and closing releases prevent stuck keys and modifiers")
+    func macroUnreleasedPressDetectionAndClosing() {
+        let actions: [OnboardMacroAction] = [
+            .modifierPress(.leftGUI, delayMs: 20),
+            .modifierPress(.leftShift, delayMs: 20),
+            .keyPress(0x04, delayMs: 25),
+            .keyRelease(0x04, delayMs: 20)
+        ]
+        let unreleased = OnboardMacroCodec.unreleasedPresses(in: actions)
+        #expect(unreleased.count == 2)
+        #expect(unreleased[0].keyCode == OnboardHIDModifiers.leftShift.rawValue)
+        #expect(unreleased[1].keyCode == OnboardHIDModifiers.leftGUI.rawValue)
+
+        let closings = OnboardMacroCodec.closingReleaseActions(for: actions, delayMs: 15)
+        #expect(closings == [
+            .modifierRelease(.leftShift, delayMs: 15),
+            .modifierRelease(.leftGUI, delayMs: 15)
+        ])
+        #expect(OnboardMacroCodec.unreleasedPresses(in: actions + closings).isEmpty)
+
+        // Verify all 8 left/right macOS modifier virtual key codes map cleanly
+        let expected: [(UInt16, OnboardHIDModifiers)] = [
+            (59, .leftControl), (56, .leftShift), (58, .leftAlt), (55, .leftGUI),
+            (62, .rightControl), (60, .rightShift), (61, .rightAlt), (54, .rightGUI)
+        ]
+        for (vk, bit) in expected {
+            #expect(MacKeyCodeCatalog.modifierBit(forKeyCode: vk) == bit)
+        }
+    }
+
+    @Test("OnboardMacroBackupStore rotates 30 backups and OnboardMacroNameStore persists/reindexes safely")
+    func macroBackupAndNameStores() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yogo-macro-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let baseDate = Date(timeIntervalSince1970: 1_795_000_000)
+        let bytes = try OnboardMacroCodec.encode(macros: [[.keyPress(0x04), .keyRelease(0x04)]])
+        for i in 0..<35 {
+            let backup = OnboardMacroBackup(
+                createdAt: baseDate.addingTimeInterval(Double(i)),
+                transport: .wired,
+                firmwareVersion: "1.26",
+                originalBytes: bytes,
+                reason: "test-\(i)"
+            )
+            _ = try OnboardMacroBackupStore.saveBackup(backup, in: dir)
+        }
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        let timestamped = files.filter {
+            $0.hasPrefix("onboard-macro-") && $0.hasSuffix(".json") && $0 != OnboardMacroBackupStore.latestFileName
+        }
+        #expect(timestamped.count == 30)
+        let loaded = try OnboardMacroBackupStore.loadLatestBackup(in: dir)
+        #expect(loaded.backup.originalBytes == bytes)
+
+        let nameStore = OnboardMacroNameStore(supportDirectoryURL: dir)
+        try nameStore.save([0: "区域截屏", 1: "复制粘贴", 2: "全选复制"])
+        #expect(nameStore.load() == [0: "区域截屏", 1: "复制粘贴", 2: "全选复制"])
+        let reindexed = OnboardMacroNameStore.reindexedNames(nameStore.load(), afterRemoving: 1)
+        #expect(reindexed == [0: "区域截屏", 1: "全选复制"])
+
+        // Corrupt names JSON degrades cleanly to empty dictionary
+        try Data("{corrupt".utf8).write(to: nameStore.fileURL)
+        #expect(nameStore.load().isEmpty)
+    }
 }

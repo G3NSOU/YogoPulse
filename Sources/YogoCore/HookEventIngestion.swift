@@ -33,6 +33,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
     public var activeTurnID: String?
     public var transcriptFilename: String?
     public var pendingUserFeedback: Bool?
+    public var isEphemeral: Bool?
     public var updatedAt: Date
 
     public init(
@@ -42,6 +43,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
         activeTurnID: String? = nil,
         transcriptFilename: String? = nil,
         pendingUserFeedback: Bool? = nil,
+        isEphemeral: Bool? = nil,
         updatedAt: Date
     ) {
         self.runIndex = runIndex
@@ -50,6 +52,7 @@ public struct TurnRunState: Codable, Equatable, Sendable {
         self.activeTurnID = activeTurnID
         self.transcriptFilename = transcriptFilename
         self.pendingUserFeedback = pendingUserFeedback
+        self.isEphemeral = isEphemeral
         self.updatedAt = updatedAt
     }
 }
@@ -562,7 +565,24 @@ public enum HookEventIngestion {
 
             if let filename = metadata.transcriptFilename {
                 next.transcriptFilename = filename
+                next.isEphemeral = false
+            } else if metadata.isExplicitlyEphemeral && next.transcriptFilename == nil {
+                next.isEphemeral = true
+            } else if metadata.eventName == "SessionStart" && next.transcriptFilename == nil {
+                next.isEphemeral = true
             }
+
+            if next.isEphemeral == true {
+                shouldSuppressEvent = true
+                if ["Stop", "Interrupt", "SessionEnd"].contains(metadata.eventName) {
+                    next.isTurnTerminal = true
+                    next.activeTurnID = nil
+                }
+                next.updatedAt = now
+                states[stateKey] = next
+                return
+            }
+
             let prefix = next.transcriptFilename ?? stateSessionKey
             resolvedSessionPrefix = prefix
 
@@ -589,7 +609,7 @@ public enum HookEventIngestion {
                 } else {
                     resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
                 }
-            case "PreToolUse", "PostToolUse", "PermissionRequest", "SubagentStart":
+            case "PreToolUse", "PermissionRequest", "SubagentStart":
                 next.runIndex = max(1, next.runIndex)
                 next.hasInvocation = true
                 next.isTurnTerminal = false
@@ -600,6 +620,20 @@ public enum HookEventIngestion {
                     resolvedTaskIdentifier = "\(prefix):\(turnID)"
                 } else {
                     resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
+                }
+            case "PostToolUse", "SubagentStop":
+                if !next.hasInvocation || next.isTurnTerminal {
+                    shouldSuppressEvent = true
+                } else {
+                    next.runIndex = max(1, next.runIndex)
+                    if let explicitTurnID = metadata.explicitTurnID {
+                        next.activeTurnID = explicitTurnID
+                    }
+                    if let turnID = next.activeTurnID {
+                        resolvedTaskIdentifier = "\(prefix):\(turnID)"
+                    } else {
+                        resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
+                    }
                 }
             case "Stop":
                 next.runIndex = max(1, next.runIndex)
@@ -618,12 +652,23 @@ public enum HookEventIngestion {
                     next.activeTurnID = nil
                 }
             case "Interrupt":
+                let hadNonTerminalRun = next.hasInvocation && !next.isTurnTerminal
+                let turnMismatch: Bool = {
+                    if let explicit = metadata.explicitTurnID, let active = next.activeTurnID {
+                        return explicit != active
+                    }
+                    return false
+                }()
                 next.runIndex = max(1, next.runIndex)
-                let turnID = metadata.explicitTurnID ?? next.activeTurnID
-                if let turnID {
-                    resolvedTaskIdentifier = "\(prefix):\(turnID)"
+                if hadNonTerminalRun && !turnMismatch {
+                    let turnID = metadata.explicitTurnID ?? next.activeTurnID
+                    if let turnID {
+                        resolvedTaskIdentifier = "\(prefix):\(turnID)"
+                    } else {
+                        resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
+                    }
                 } else {
-                    resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
+                    shouldSuppressEvent = true
                 }
                 next.isTurnTerminal = true
                 next.activeTurnID = nil
@@ -642,16 +687,6 @@ public enum HookEventIngestion {
                 }
                 next.isTurnTerminal = true
                 next.activeTurnID = nil
-            case "SubagentStop":
-                next.runIndex = max(1, next.runIndex)
-                next.hasInvocation = true
-                next.isTurnTerminal = false
-                let turnID = metadata.explicitTurnID ?? next.activeTurnID
-                if let turnID {
-                    resolvedTaskIdentifier = "\(prefix):\(turnID)"
-                } else {
-                    resolvedTaskIdentifier = "\(prefix)#hook-run-\(next.runIndex)"
-                }
             default:
                 next.runIndex = max(1, next.runIndex)
                 if let turnID = metadata.explicitTurnID ?? next.activeTurnID {

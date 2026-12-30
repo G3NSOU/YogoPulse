@@ -29,10 +29,12 @@ private final class KeymapLayerMockSession: HIDTransportSession, @unchecked Send
         var defaultBase: [UInt8]
         var defaultFn: [UInt8]
         var macroBlock: [UInt8]
+        var macroWrites: [(offset: Int, length: Int)] = []
         var writeCommands: [UInt8] = []
         var readCommands: [UInt8] = []
         var corruptReadBackRemaining: Int = 0
         var transientReadFailuresRemaining: Int = 0
+        var corruptMacroReadBack = false
     }
 
     let transport: YogoTransport
@@ -68,6 +70,15 @@ private final class KeymapLayerMockSession: HIDTransportSession, @unchecked Send
     var isRemoved: Bool { false }
     var baseLayer: [UInt8] { state.withLock { $0.baseLayer } }
     var fnLayer: [UInt8] { state.withLock { $0.fnLayer } }
+    var macroBlock: [UInt8] {
+        get { state.withLock { $0.macroBlock } }
+        set { state.withLock { $0.macroBlock = newValue } }
+    }
+    var macroWrites: [(offset: Int, length: Int)] { state.withLock { $0.macroWrites } }
+    var corruptMacroReadBack: Bool {
+        get { state.withLock { $0.corruptMacroReadBack } }
+        set { state.withLock { $0.corruptMacroReadBack = newValue } }
+    }
     var writeCommands: [UInt8] { state.withLock { $0.writeCommands } }
 
     func open() throws {}
@@ -142,7 +153,22 @@ private final class KeymapLayerMockSession: HIDTransportSession, @unchecked Send
                 s.readCommands.append(command)
                 let end = min(s.macroBlock.count, offset + length)
                 guard offset < end else { return [] }
-                return Array(s.macroBlock[offset..<end])
+                var data = Array(s.macroBlock[offset..<end])
+                if s.corruptMacroReadBack && !s.macroWrites.isEmpty && offset == 0 && data.count > 10 {
+                    data[data.count - 1] ^= 0xFF
+                }
+                return data
+            case 0x2D:
+                s.writeCommands.append(command)
+                s.macroWrites.append((offset: offset, length: payload.count))
+                let requiredEnd = offset + payload.count
+                if requiredEnd <= OnboardMacroLibrary.maxCapacityBytes {
+                    if s.macroBlock.count < requiredEnd {
+                        s.macroBlock.append(contentsOf: repeatElement(0, count: requiredEnd - s.macroBlock.count))
+                    }
+                    s.macroBlock.replaceSubrange(offset..<requiredEnd, with: payload)
+                }
+                return []
             default:
                 return []
             }
@@ -238,5 +264,119 @@ struct OnboardKeymapLayerTransactionTests {
             #expect(lib.macros[0].actions.prefix(4).allSatisfy { $0.isKeyDown })
             #expect(lib.macros[0].actions.suffix(4).allSatisfy { !$0.isKeyDown })
         }
+    }
+
+    @Test("OnboardMacroTransaction.apply backs up, fragments 0x2D within 1024B, and verifies on wired and wireless")
+    func macroTransactionApplyBothTransports() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yogo-macro-tx-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let m1: [OnboardMacroAction] = [
+            .modifierPress(.leftGUI, delayMs: 20),
+            .keyPress(0x06, delayMs: 25),
+            .keyRelease(0x06, delayMs: 20),
+            .modifierRelease(.leftGUI, delayMs: 20)
+        ]
+        let m2: [OnboardMacroAction] = [
+            .modifierPress(.leftGUI, delayMs: 20),
+            .keyPress(0x19, delayMs: 25),
+            .keyRelease(0x19, delayMs: 20),
+            .modifierRelease(.leftGUI, delayMs: 20)
+        ]
+        let updated = try OnboardMacroCodec.encode(macros: [m1, m2])
+
+        for transport in YogoTransport.allCases {
+            let session = KeymapLayerMockSession(transport: transport)
+            let originalMacro = session.macroBlock
+            let result = try OnboardMacroTransaction.apply(
+                session: session,
+                updatedBytes: updated,
+                backupDirectory: dir,
+                maxVerifyPolls: 2,
+                pollInterval: 0.0,
+                sleepAction: { _ in }
+            )
+            #expect(result.originalBytes == originalMacro)
+            #expect(result.appliedBytes == updated)
+            #expect(result.library.macroCount == 2)
+            #expect(Array(session.macroBlock.prefix(updated.count)) == updated)
+            #expect(session.macroWrites.allSatisfy { $0.offset + $0.length <= OnboardMacroLibrary.maxCapacityBytes })
+            #expect(session.macroWrites.allSatisfy { $0.length <= transport.payloadCapacity })
+            let loadedBackup = try OnboardMacroBackupStore.loadLatestBackup(in: dir)
+            #expect(loadedBackup.backup.originalBytes == originalMacro)
+        }
+    }
+
+    @Test("OnboardMacroTransaction rolls back automatically on mismatch and blocks blind overwrite of unknown data")
+    func macroTransactionRollbackAndUnknownGuard() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yogo-macro-rb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let target = try OnboardMacroCodec.encode(macros: [[.keyPress(0x04), .keyRelease(0x04)]])
+
+        // 1. Mismatch triggers automatic rollback to original golden 46B macro block
+        let rollbackSession = KeymapLayerMockSession(transport: .wireless)
+        let original = rollbackSession.macroBlock
+        rollbackSession.corruptMacroReadBack = true
+        #expect(throws: OnboardMacroError.readBackMismatch) {
+            try OnboardMacroTransaction.apply(
+                session: rollbackSession,
+                updatedBytes: target,
+                backupDirectory: dir,
+                maxVerifyPolls: 2,
+                pollInterval: 0.0,
+                sleepAction: { _ in }
+            )
+        }
+        #expect(rollbackSession.macroBlock == original)
+
+        // 2. Non-zero unrecognized existing 0x2C data rejects blind overwrite unless explicitly allowed
+        let garbageSession = KeymapLayerMockSession(transport: .wired)
+        garbageSession.macroBlock = [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+        do {
+            _ = try OnboardMacroTransaction.apply(
+                session: garbageSession,
+                updatedBytes: target,
+                backupDirectory: dir,
+                allowOverwriteUnrecognized: false,
+                maxVerifyPolls: 1,
+                pollInterval: 0.0,
+                sleepAction: { _ in }
+            )
+            Issue.record("Expected unrecognizedExistingData error")
+        } catch let error as OnboardMacroError {
+            if case .unrecognizedExistingData = error {
+                #expect(Bool(true))
+            } else {
+                Issue.record("Unexpected error: \(error)")
+            }
+        }
+        #expect(garbageSession.macroWrites.isEmpty)
+
+        // 3. Explicit allowOverwriteUnrecognized proceeds safely after backup
+        let forced = try OnboardMacroTransaction.apply(
+            session: garbageSession,
+            updatedBytes: target,
+            backupDirectory: dir,
+            allowOverwriteUnrecognized: true,
+            maxVerifyPolls: 1,
+            pollInterval: 0.0,
+            sleepAction: { _ in }
+        )
+        #expect(forced.library.macroCount == 1)
+        #expect(Array(garbageSession.macroBlock.prefix(target.count)) == target)
+
+        // 4. Restore recovers valid macro library cleanly
+        let restored = try OnboardMacroTransaction.restore(
+            session: garbageSession,
+            originalBytes: original,
+            maxVerifyPolls: 1,
+            pollInterval: 0.0,
+            sleepAction: { _ in }
+        )
+        #expect(restored.totalBytes == 46)
+        #expect(Array(garbageSession.macroBlock.prefix(original.count)) == original)
     }
 }
