@@ -708,4 +708,37 @@ struct AIMonitorServiceTests {
         await h.service.stop()
         await h.engine.stop()
     }
+
+    @Test("AI style hardware preview replaces prior sim- tasks across working, awaitingUser, and completed, then clears cleanly")
+    func aiStyleHardwarePreviewLifecycle() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try await h.startEngine()
+        await h.service.start()
+
+        let baseTime = h.clock.now
+        for (idx, state) in [AITaskState.working, .awaitingUser, .completed].enumerated() {
+            let source: AIEventSource = idx == 0 ? .antigravity : (idx == 1 ? .codex : .custom)
+            _ = await h.service.clearSyntheticTasks(prefix: "sim-")
+            h.clock.advance(by: 0.5)
+            let ev = AIEvent(
+                id: "sim-style-\(source.rawValue)-\(state.rawValue)-\(idx)",
+                task: AITaskID(source: source, identifier: "sim-style-\(source.rawValue)"),
+                state: state,
+                occurredAt: baseTime.addingTimeInterval(Double(idx)),
+                title: "AI 样式实机预览"
+            )
+            let snap = await h.service.injectSyntheticEvent(ev)
+            #expect(snap.visibleTasks.count == 1)
+            #expect(snap.visibleTasks.first?.task.source == source)
+            #expect(snap.visibleTasks.first?.state == state)
+            #expect(snap.visibleTasks.first?.task.identifier.hasPrefix("sim-") == true)
+        }
+
+        let cleared = await h.service.clearSyntheticTasks(prefix: "sim-")
+        #expect(cleared.visibleTasks.isEmpty)
+
+        await h.service.stop()
+        await h.engine.stop()
+    }
 }

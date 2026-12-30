@@ -290,7 +290,7 @@ struct RealisticKeyboardCanvasView: View {
                 // Layer 2: Real-Time 84-Key RGB Backlight Seam Glow
                 // Flattened via compositingGroup and hard-clipped strictly inside the dark CNC key-well opening
                 // so blurred glow/shadows can NEVER bleed onto the anodized silver CNC bezel.
-                if let keys = frame?.keys {
+                if let keys = frame?.keys, keys.contains(where: { !$0.isOff }) {
                     let keyWell = keyWellBounds(size: size)
                     let blurRadius = max(3.4, size.width * 0.0080)
                     ZStack {
@@ -397,9 +397,14 @@ struct RealisticKeyboardCanvasView: View {
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let pt):
-                            hovered = hitTest(pt, size: size, manifest: manifest)
+                            let next = hitTest(pt, size: size, manifest: manifest)
+                            if next != hovered {
+                                hovered = next
+                            }
                         case .ended:
-                            hovered = nil
+                            if hovered != nil {
+                                hovered = nil
+                            }
                         }
                     }
                     .gesture(

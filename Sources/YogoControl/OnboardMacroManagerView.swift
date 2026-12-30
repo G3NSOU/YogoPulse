@@ -97,6 +97,8 @@ struct OnboardMacroManagerView: View {
                 await coordinator.refreshOnboardMacros()
                 clampSelection()
                 syncNameDraft()
+            } else {
+                coordinator.syncOnboardMacroSessionEntryIfClean()
             }
         }
         .onChange(of: coordinator.pendingMacroJumpIndex) { _, jump in

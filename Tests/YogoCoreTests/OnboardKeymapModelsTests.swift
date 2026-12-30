@@ -427,4 +427,54 @@ struct OnboardKeymapModelsTests {
         try Data("{corrupt".utf8).write(to: nameStore.fileURL)
         #expect(nameStore.load().isEmpty)
     }
+
+    @Test("OnboardMacroSyncPolicy prevents false unsaved-changes after write, empty read, and tab switch")
+    func macroSyncPolicyStateTransitions() throws {
+        let emptyBytes = try OnboardMacroCodec.encode(macros: [])
+        let emptyLib = try OnboardMacroCodec.decode(emptyBytes)
+        let macroA = OnboardMacroEntry(index: 0, offset: 0, actions: [.keyPress(0x04), .keyRelease(0x04)])
+        let macroB = OnboardMacroEntry(index: 0, offset: 0, actions: [.keyPress(0x05), .keyRelease(0x05)])
+        let libABytes = try OnboardMacroCodec.encode([macroA])
+        let libA = try OnboardMacroCodec.decode(libABytes)
+
+        // Unloaded baseline with empty draft is clean; non-empty draft is unsaved
+        #expect(!OnboardMacroSyncPolicy.hasUnsavedChanges(baselineActions: nil, draftActions: []))
+        #expect(OnboardMacroSyncPolicy.hasUnsavedChanges(baselineActions: nil, draftActions: [macroA.actions]))
+
+        // First hardware read (existingBaseline == nil, draft == []) syncs to hardware macros
+        let initialSynced = OnboardMacroSyncPolicy.reconciledDraft(
+            existingBaseline: nil,
+            existingDraft: [],
+            hardwareLibrary: libA
+        )
+        #expect(initialSynced.map(\.actions) == libA.macros.map(\.actions))
+        #expect(!OnboardMacroSyncPolicy.hasUnsavedChanges(
+            baselineActions: libA.macros.map(\.actions),
+            draftActions: initialSynced.map(\.actions)
+        ))
+
+        // Reading empty library while already synced stays clean
+        let emptySynced = OnboardMacroSyncPolicy.reconciledDraft(
+            existingBaseline: emptyLib,
+            existingDraft: [],
+            hardwareLibrary: emptyLib
+        )
+        #expect(emptySynced.isEmpty)
+        #expect(!OnboardMacroSyncPolicy.hasUnsavedChanges(
+            baselineActions: emptyLib.macros.map(\.actions),
+            draftActions: emptySynced.map(\.actions)
+        ))
+
+        // Unsaved local edit survives a background hardware read (e.g. entering key remap tab)
+        let preserved = OnboardMacroSyncPolicy.reconciledDraft(
+            existingBaseline: libA,
+            existingDraft: [macroB],
+            hardwareLibrary: libA
+        )
+        #expect(preserved.map(\.actions) == [macroB.actions])
+        #expect(OnboardMacroSyncPolicy.hasUnsavedChanges(
+            baselineActions: libA.macros.map(\.actions),
+            draftActions: preserved.map(\.actions)
+        ))
+    }
 }

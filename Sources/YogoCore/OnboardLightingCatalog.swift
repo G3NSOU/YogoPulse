@@ -388,6 +388,15 @@ public struct OnboardBacklightSlotStore: Sendable {
 /// Pure deterministic software preview renderer simulating all onboard main-backlight
 /// and 6×6 dot-matrix presets on the Lighting Studio canvases (zero HID traffic).
 public enum OnboardEffectPreviewRenderer {
+    /// Returns `true` only when the preview actually varies over time (animated factory dot-matrix presets).
+    /// Static custom mode (`6`), off (`0xFF`), disabled dot matrix, and zero brightness need 0 FPS rendering.
+    public static func requiresAnimation(settings: YogoOnboardSettings) -> Bool {
+        settings.dotMatrixEnabled
+            && settings.dotMatrixMode != 6
+            && settings.dotMatrixMode != 0xFF
+            && settings.dotMatrixBrightness > 0
+    }
+
     public static func frame(
         settings: YogoOnboardSettings,
         customBacklightKeys: [RGBColor],

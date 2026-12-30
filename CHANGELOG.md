@@ -11,14 +11,20 @@
   - **防卡键与 `1024 B` 边界校验**：新增 `OnboardMacroCodec.encode`（与实机 FW `1.26` 46B M1 黄金样本逐字节对齐）、`unreleasedPresses` / `closingReleaseActions` 未松开检测与一键补齐、`OnboardMacroBackupStore`（30 份轮转原子备份）及 `OnboardMacroNameStore`（本地自定义名称持久化与删宏重排）。
   - **`OnboardMacroTransaction` 事务引擎**：严格遵循 `offset + length <= 1024` 固件限制，禁止盲写无法识别的既有 `0x2C` 宏数据；写入 `0x2D` 前自动备份并停流，经 Flash 稳定轮询回读校验，不一致时自动回滚原始宏库。
 
+### 完善与优化（Improved）
+- **AI 样式 1:1 实时「实机预览」开关**：抽出共享样本 `AIStylePreviewSample`，在「AI 与小组件 → AI 样式」来源胶囊右侧提供单个 **「实机预览」** 开关，开启后通过专用 `.manualPreview` 纯点阵图层与左侧 `176×176` 画板像素级实时同步（`keys == nil`，不改背光、不受监控开关影响，切离页签或断连自动关闭）。
+- **「板载改键」与「原厂板载」双页流畅度优化**：拆分轻量 `enginePhase` / `engineHasPendingRecovery` 并增加相等守卫，消除 30 Hz 推流触发主窗口整树重建；`ConsolePage` 滚动偏移夹紧量化至 `0...18pt`；抽离 `OnboardRemapKeyboardStage` / `OnboardLightingHeroStage` 隔离悬停状态并缓存键帽标签；移除巨型 `Menu` / `Picker` 双树 `ViewThatFits`；将整板阴影移至静态底板、短键帽刻字跳过 CoreText 宽测、`DotMatrix6x6View` 改为单次 `Canvas` 绘制；静止点阵 0 FPS 停表、动态降至 16 FPS 并跳过全黑背光 GPU 模糊；节流点阵亮度滑块整数百分比更新。
+- **2D 键盘画板浅色温和中灰无描边主题**：为 `YogoKeyboardCanvasView` 新增 `YogoBoardTheme`，深色模式逐值保持不变，浅色模式采用温和中灰外壳并去除外壳描边，仅靠轻投影与浅灰背景清晰分离。
+
 ### 修复（Fixed）
+- **修复「宏管理」写入键盘后重进仍误报「有未写入改动」**：`clearOnboardRemapSessionCache()` 不再清空共享 `onboardMacroLibrary`；新增 `OnboardMacroSyncPolicy` 确保 `refreshOnboardKeymap` 先判草稿状态再更新基线并正确处理空/全零 `0x2C` 块，重进时自动对齐会话基线快照。
 - **修复 Codex 任务完成后误报「取消（`cancelled`）」与静默退出卡在「进行中（`working`）」动画**：
   - 在 `CodexEventAdapter` 与 `HookEventIngestion` 中识别并全程抑制 Codex 内部临时后台线程（`ephemeral: true`、显式 `transcript_path: null` 或无 `transcript_path` 的 `SessionStart`），彻底消除任务 `Stop` 后 `thread/sample` 强行关闭触发的假 `Interrupt` 取消提醒及后台静默退出导致的卡死 `working`。
   - 为 Codex `Interrupt` 补齐 `hasInvocation && !isTurnTerminal` 与 `turn_id` 匹配门控；拦截终态后的迟到 `PostToolUse` 与 `SubagentStop`。
   - `AIEventDisplayPolicy` 新增 `workingTimeout`（默认 **10 分钟**，自动夹紧不超过 `activeTimeout`），使异常失联的 `working` 任务及时退出，同时保留 `.awaitingUser` 60 分钟审批提醒窗口。
 
 ### 测试（Tests）
-- Debug & Release 离线回归测试升至 **`219/219` 全绿零警告**（`YogoCoreTests` 146 + `YogoHIDTests` 73），覆盖宏编码黄金样本对齐、超容量拒绝、未松开检测、备份轮转、双通道 `0x2D` 写入回滚、Codex 临时线程抑制与 `workingTimeout` 分离策略。
+- Debug & Release 离线回归测试升至 **`223/223` 全绿零警告**（`YogoCoreTests` 149 + `YogoHIDTests` 74），覆盖宏编码黄金样本对齐、超容量拒绝、未松开检测、备份轮转、宏同步策略、`AIStylePreviewSample` 1:1 对齐、原厂动态判定、双通道 `0x2D` 写入回滚、Codex 临时线程抑制与 `workingTimeout` 分离策略。
 
 ## [1.4.0] - 2026-12-28
 

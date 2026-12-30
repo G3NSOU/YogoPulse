@@ -71,6 +71,46 @@ struct AIAndWidgetsView: View {
         .onChange(of: coordinator.inputMethodSnapshot.state) { _, _ in
             previewInputMethodState = nil
         }
+        .onChange(of: previewSource) { _, newSource in
+            guard coordinator.isAIStyleHardwarePreviewActive else { return }
+            Task {
+                await coordinator.startOrUpdateAIStyleHardwarePreview(
+                    source: newSource,
+                    state: previewState,
+                    focusIndex: previewFocusIndex
+                )
+            }
+        }
+        .onChange(of: previewState) { _, newState in
+            guard coordinator.isAIStyleHardwarePreviewActive else { return }
+            Task {
+                await coordinator.startOrUpdateAIStyleHardwarePreview(
+                    source: previewSource,
+                    state: newState,
+                    focusIndex: previewFocusIndex
+                )
+            }
+        }
+        .onChange(of: previewFocusIndex) { _, newIndex in
+            guard coordinator.isAIStyleHardwarePreviewActive else { return }
+            Task {
+                await coordinator.startOrUpdateAIStyleHardwarePreview(
+                    source: previewSource,
+                    state: previewState,
+                    focusIndex: newIndex
+                )
+            }
+        }
+        .onChange(of: previewChannel) { _, newChannel in
+            if newChannel != .aiStyle && coordinator.isAIStyleHardwarePreviewActive {
+                Task { await coordinator.stopAIStyleHardwarePreview() }
+            }
+        }
+        .onDisappear {
+            if coordinator.isAIStyleHardwarePreviewActive {
+                Task { await coordinator.stopAIStyleHardwarePreview() }
+            }
+        }
     }
 
     // MARK: - Section 1: Unified Single Dot-Matrix Preview & Contextual Workbench
@@ -359,7 +399,14 @@ struct AIAndWidgetsView: View {
                     style: .compact
                 )
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+
+                Toggle("实机预览", isOn: hardwareStylePreviewBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(!coordinator.availableTransports.contains(coordinator.selectedTransport))
+                    .help("开启后将左侧 6×6 画板效果 1:1 实时同步到键盘点阵屏预览")
             }
 
             FlowLayout(spacing: 5, lineSpacing: 5) {
@@ -1079,7 +1126,7 @@ struct AIAndWidgetsView: View {
         case .live:
             coordinator.aiSnapshot.visibleTasks.isEmpty ? "实时镜像" : "实时 · \(coordinator.aiSnapshot.visibleTasks.count) 任务"
         case .aiStyle:
-            "30 FPS 模拟"
+            coordinator.isAIStyleHardwarePreviewActive ? "实机预览中" : "30 FPS 模拟"
         case .inputMethod:
             "「\(displayedInputMethodState.label)」"
         }
@@ -1090,7 +1137,7 @@ struct AIAndWidgetsView: View {
         case .live:
             coordinator.aiSnapshot.hasUnacknowledgedAlert ? .orange : (coordinator.aiSnapshot.visibleTasks.isEmpty ? .secondary : .accentColor)
         case .aiStyle:
-            .accentColor
+            coordinator.isAIStyleHardwarePreviewActive ? .green : .accentColor
         case .inputMethod:
             .accentColor
         }
@@ -1121,48 +1168,15 @@ struct AIAndWidgetsView: View {
     }
 
     private func samplePreviewPixels(phase: TimeInterval, style: AILightingStyleConfig) -> [YogoCore.RGBColor]? {
-        let now = Date()
-        let secondSource: AIEventSource = previewSource == .codex ? .antigravity : .codex
-        var tasks: [AIEvent] = [
-            AIEvent(
-                id: "preview-1",
-                task: AITaskID(source: previewSource, identifier: "preview-primary"),
-                state: previewState,
-                occurredAt: now
-            ),
-            AIEvent(
-                id: "preview-2",
-                task: AITaskID(source: secondSource, identifier: "preview-secondary"),
-                state: .working,
-                occurredAt: now.addingTimeInterval(-1)
-            ),
-            AIEvent(
-                id: "preview-3",
-                task: AITaskID(source: .codex, identifier: "preview-third"),
-                state: .working,
-                occurredAt: now.addingTimeInterval(-2)
-            )
-        ]
-        if style.matrixLayout == .cornerBadge {
-            tasks.append(contentsOf: [
-                AIEvent(
-                    id: "preview-4",
-                    task: AITaskID(source: .antigravity, identifier: "preview-fourth"),
-                    state: .awaitingUser,
-                    occurredAt: now.addingTimeInterval(-3)
-                ),
-                AIEvent(
-                    id: "preview-5",
-                    task: AITaskID(source: .custom, identifier: "preview-fifth"),
-                    state: .failed,
-                    occurredAt: now.addingTimeInterval(-4)
-                )
-            ])
-        }
-        let safeFocusIndex = previewFocusIndex % tasks.count
+        let sample = AIStylePreviewSample.build(
+            source: previewSource,
+            state: previewState,
+            focusIndex: previewFocusIndex,
+            layout: style.matrixLayout
+        )
         return AIMultiTaskMatrixRenderer.frame(
-            tasks: tasks,
-            focusedTaskID: tasks[safeFocusIndex].task,
+            tasks: sample.tasks,
+            focusedTaskID: sample.focusedTaskID,
             acknowledgedEventIDs: [:],
             phase: phase,
             style: style
@@ -1214,6 +1228,25 @@ struct AIAndWidgetsView: View {
 
     private var inputMethodBinding: Binding<Bool> {
         Binding(get: { coordinator.enableInputMethodIndicator }, set: { v in Task { await coordinator.setEnableInputMethodIndicator(v) } })
+    }
+
+    private var hardwareStylePreviewBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.isAIStyleHardwarePreviewActive },
+            set: { enabled in
+                Task {
+                    if enabled {
+                        await coordinator.startOrUpdateAIStyleHardwarePreview(
+                            source: previewSource,
+                            state: previewState,
+                            focusIndex: previewFocusIndex
+                        )
+                    } else {
+                        await coordinator.stopAIStyleHardwarePreview()
+                    }
+                }
+            }
+        )
     }
 
     private var inputMethodModeBinding: Binding<InputMethodIndicatorMode> {

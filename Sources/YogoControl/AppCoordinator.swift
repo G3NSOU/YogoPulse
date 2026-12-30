@@ -61,6 +61,7 @@ public final class AppCoordinator {
     public static let sceneAmbientLayerID = "scene.ambient"
     public static let libraryPreviewLayerID = "preview.library"
     public static let keyScannerLayerID = "preview.keyScanner"
+    public static let aiStylePreviewLayerID = "preview.aiStyle"
     public static let brightnessFeedbackLayerID = "widget.dotMatrixBrightness"
 
     public let configurationStore: YogoConfigurationStore
@@ -86,6 +87,8 @@ public final class AppCoordinator {
     public private(set) var rotaryAngleDegrees: Double = 0
     public private(set) var recentTriggeredControl: KeyboardControl?
     public private(set) var engineStatus: LightingEngineStatus
+    public private(set) var enginePhase: LightingEnginePhase = .idle
+    public private(set) var engineHasPendingRecovery = false
     public private(set) var deviceSnapshot: YogoDeviceSnapshot?
     public private(set) var batteryStatus: YogoBatteryStatus?
     public private(set) var isRefreshingBattery = false
@@ -120,6 +123,8 @@ public final class AppCoordinator {
     public var selectedDotSlotIndex: Int = 1
     public private(set) var isLightingStreamingPaused = false
     public var isPausedForOnboardPreview: Bool { isLightingStreamingPaused }
+    public private(set) var isAIStyleHardwarePreviewActive = false
+    private var activeAIStylePreviewParams: (source: AIEventSource, state: AITaskState, focusIndex: Int)?
     public private(set) var isWritingOnboard = false
     public private(set) var onboardActionMessage: String?
     public private(set) var hasOnboardSettingsBackup = false
@@ -337,6 +342,8 @@ public final class AppCoordinator {
             availableTransports: [],
             policy: defaultConfig.preferences.disturbancePolicy
         )
+        self.enginePhase = .idle
+        self.engineHasPendingRecovery = false
         let frontmostID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let resolvedScene = defaultConfig.resolveScene(foregroundBundleID: frontmostID)
         self.activeSceneID = resolvedScene.id
@@ -1264,8 +1271,6 @@ public final class AppCoordinator {
         onboardFnLayerBytes = nil
         onboardBaseDraftBytes = nil
         onboardFnDraftBytes = nil
-        onboardMacroLibrary = nil
-        onboardMacroParseError = nil
         onboardKeymapActionMessage = nil
     }
 
@@ -1443,19 +1448,39 @@ public final class AppCoordinator {
                 }
             }
             if let macroRaw = result.2 {
-                do {
-                    let lib = try OnboardMacroCodec.decode(macroRaw)
-                    onboardMacroLibrary = lib
-                    if onboardSessionEntryMacroBytes == nil {
-                        onboardSessionEntryMacroBytes = lib.rawBytes
+                if OnboardMacroCodec.isAllZeroOrEmpty(macroRaw) {
+                    if let emptyBytes = try? OnboardMacroCodec.encode(macros: []),
+                       let emptyLib = try? OnboardMacroCodec.decode(emptyBytes) {
+                        let nextDraft = OnboardMacroSyncPolicy.reconciledDraft(
+                            existingBaseline: onboardMacroLibrary,
+                            existingDraft: onboardMacroDraftEntries,
+                            hardwareLibrary: emptyLib
+                        )
+                        onboardMacroLibrary = emptyLib
+                        if onboardSessionEntryMacroBytes == nil {
+                            onboardSessionEntryMacroBytes = emptyBytes
+                        }
+                        onboardMacroDraftEntries = nextDraft
+                        onboardMacroParseError = nil
                     }
-                    if !hasUnsavedOnboardMacroChanges {
-                        onboardMacroDraftEntries = lib.macros
+                } else {
+                    do {
+                        let lib = try OnboardMacroCodec.decode(macroRaw)
+                        let nextDraft = OnboardMacroSyncPolicy.reconciledDraft(
+                            existingBaseline: onboardMacroLibrary,
+                            existingDraft: onboardMacroDraftEntries,
+                            hardwareLibrary: lib
+                        )
+                        onboardMacroLibrary = lib
+                        if onboardSessionEntryMacroBytes == nil {
+                            onboardSessionEntryMacroBytes = lib.rawBytes
+                        }
+                        onboardMacroDraftEntries = nextDraft
+                        onboardMacroParseError = nil
+                    } catch {
+                        onboardMacroLibrary = nil
+                        onboardMacroParseError = error.localizedDescription
                     }
-                    onboardMacroParseError = nil
-                } catch {
-                    onboardMacroLibrary = nil
-                    onboardMacroParseError = error.localizedDescription
                 }
             } else {
                 onboardMacroLibrary = nil
@@ -1757,6 +1782,9 @@ public final class AppCoordinator {
         isLightingStreamingPaused = paused
         await lightingEngine.setStreamingPaused(paused)
         if paused {
+            if isAIStyleHardwarePreviewActive {
+                await stopAIStyleHardwarePreview()
+            }
             let msg = "已暂停软件灯效推流并恢复原厂灯效，可随时点击继续恢复。"
             onboardActionMessage = msg
             statusMessage = msg
@@ -2818,6 +2846,13 @@ public final class AppCoordinator {
             )
             await applyAISnapshot(snapshot)
         }
+        if isAIStyleHardwarePreviewActive, let params = activeAIStylePreviewParams {
+            await startOrUpdateAIStyleHardwarePreview(
+                source: params.source,
+                state: params.state,
+                focusIndex: params.focusIndex
+            )
+        }
         statusMessage = "已更新 AI 动效样式（布局：\(style.matrixLayout.label)）。"
         await diagnosticsLog.log(
             "更新 AI 动效样式：layout=\(style.matrixLayout.rawValue), work=\(style.workingAnimation.rawValue), alert=\(style.alertAnimation.rawValue), complete=\(style.completionEffect.rawValue)",
@@ -2986,6 +3021,76 @@ public final class AppCoordinator {
         await refreshLogs()
     }
 
+    public func startOrUpdateAIStyleHardwarePreview(
+        source: AIEventSource,
+        state: AITaskState,
+        focusIndex: Int
+    ) async {
+        guard availableTransports.contains(selectedTransport) else {
+            isAIStyleHardwarePreviewActive = false
+            activeAIStylePreviewParams = nil
+            statusMessage = "当前未检测到在线的 ATK YOGO 75 PRO，无法同步预览到实机。"
+            return
+        }
+        if isLightingStreamingPaused {
+            await setLightingStreamingPaused(false)
+        }
+        let now = Date()
+        let sample = AIStylePreviewSample.build(
+            source: source,
+            state: state,
+            focusIndex: focusIndex,
+            layout: aiLightingStyle.matrixLayout,
+            now: now
+        )
+        guard let animation = try? AIMultiTaskMatrixRenderer.animation(
+            tasks: sample.tasks,
+            focusedTaskID: sample.focusedTaskID,
+            acknowledgedEventIDs: [:],
+            style: aiLightingStyle
+        ) else {
+            await stopAIStyleHardwarePreview()
+            return
+        }
+        let content: LightingContent = animation.keyframes.count == 1
+            ? .staticFrame(animation.keyframes[0].frame)
+            : .animation(animation, framesPerSecond: AIMultiTaskMatrixRenderer.recommendedAnimationFPS(for: aiLightingStyle))
+        let wasActive = isAIStyleHardwarePreviewActive
+        activeAIStylePreviewParams = (source, state, sample.focusedIndex)
+        isAIStyleHardwarePreviewActive = true
+        await lightingEngine.upsertLayer(
+            EngineLayerSpec(
+                id: Self.aiStylePreviewLayerID,
+                priority: .manualPreview,
+                content: content,
+                startedAt: now
+            ),
+            forceRefresh: true
+        )
+        if !wasActive {
+            statusMessage = "已开启 AI 样式实机预览（与左侧画板 1:1 同步）。"
+            await diagnosticsLog.log(
+                "开启 AI 样式实机预览：layout=\(aiLightingStyle.matrixLayout.rawValue), source=\(source.rawValue), state=\(state.rawValue)",
+                category: .app,
+                level: .info,
+                timestamp: now
+            )
+            await refreshLogs()
+        }
+    }
+
+    public func stopAIStyleHardwarePreview() async {
+        let wasActive = isAIStyleHardwarePreviewActive
+        isAIStyleHardwarePreviewActive = false
+        activeAIStylePreviewParams = nil
+        await lightingEngine.removeLayer(id: Self.aiStylePreviewLayerID)
+        if wasActive {
+            statusMessage = "已关闭 AI 样式实机预览。"
+            await diagnosticsLog.log("关闭 AI 样式实机预览", category: .app, level: .info)
+            await refreshLogs()
+        }
+    }
+
     public func injectSimulatedAITask(source: AIEventSource, state: AITaskState) async {
         guard let aiMonitorService else { return }
         let now = Date()
@@ -3039,6 +3144,9 @@ public final class AppCoordinator {
     }
 
     public func clearSimulatedAITasks() async {
+        if isAIStyleHardwarePreviewActive {
+            await stopAIStyleHardwarePreview()
+        }
         guard let aiMonitorService else { return }
         let snapshot = await aiMonitorService.clearSyntheticTasks()
         await applyAISnapshot(snapshot)
@@ -3749,14 +3857,26 @@ public final class AppCoordinator {
 
         let wasSelectedOnline = previousTransports.contains(selectedTransport)
         engineStatus = status
-        availableTransports = status.availableTransports
+        if enginePhase != status.phase {
+            enginePhase = status.phase
+        }
+        if engineHasPendingRecovery != status.hasPendingRecovery {
+            engineHasPendingRecovery = status.hasPendingRecovery
+        }
+        if availableTransports != status.availableTransports {
+            availableTransports = status.availableTransports
+        }
         if status.availableTransports.isEmpty {
             unsupportedATKDevices = DeviceTransportMonitor.detectedUnsupportedATKDevices()
         } else if !unsupportedATKDevices.isEmpty {
             unsupportedATKDevices = []
         }
-        selectedTransport = status.selectedTransport
-        disturbancePolicy = status.policy
+        if selectedTransport != status.selectedTransport {
+            selectedTransport = status.selectedTransport
+        }
+        if disturbancePolicy != status.policy {
+            disturbancePolicy = status.policy
+        }
 
         if transportSetChanged {
             manualTransportOverride = nil
@@ -3771,6 +3891,13 @@ public final class AppCoordinator {
         let isSelectedOnline = status.availableTransports.contains(status.selectedTransport)
         if !isSelectedOnline {
             cancelBatteryPolling(clearCache: true)
+            if isAIStyleHardwarePreviewActive {
+                isAIStyleHardwarePreviewActive = false
+                activeAIStylePreviewParams = nil
+                Task { [weak self] in
+                    await self?.lightingEngine.removeLayer(id: Self.aiStylePreviewLayerID)
+                }
+            }
         } else if !wasSelectedOnline || batteryPollTask == nil {
             scheduleBatteryPolling(initialDelay: Self.batteryAttachDelay)
         }
@@ -4271,9 +4398,15 @@ public final class AppCoordinator {
     }
 
     public var hasUnsavedOnboardMacroChanges: Bool {
-        let baseline = onboardMacroLibrary?.macros.map(\.actions) ?? []
-        let draft = onboardMacroDraftEntries.map(\.actions)
-        return baseline != draft
+        OnboardMacroSyncPolicy.hasUnsavedChanges(
+            baselineActions: onboardMacroLibrary?.macros.map(\.actions),
+            draftActions: onboardMacroDraftEntries.map(\.actions)
+        )
+    }
+
+    public func syncOnboardMacroSessionEntryIfClean() {
+        guard !hasUnsavedOnboardMacroChanges, let raw = onboardMacroLibrary?.rawBytes else { return }
+        onboardSessionEntryMacroBytes = raw
     }
 
     public var canRestoreOnboardMacrosToSessionEntry: Bool {

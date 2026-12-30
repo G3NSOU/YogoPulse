@@ -11,24 +11,47 @@ struct DotMatrix6x6View: View {
     var onTapPixel: ((Int) -> Void)?
 
     var body: some View {
-        VStack(spacing: spacing) {
-            ForEach(0..<6, id: \.self) { row in
-                HStack(spacing: spacing) {
-                    ForEach(0..<6, id: \.self) { col in
-                        let idx = row * 6 + col
-                        let rgb = pixels.flatMap { $0.indices.contains(idx) ? $0[idx] : nil }
-                        let isLit = rgb.map { !$0.isOff } ?? false
-                        RoundedRectangle(cornerRadius: max(1.2, cellSize * 0.24), style: .continuous)
-                            .fill(isLit ? rgb!.swiftUIColor : YogoBoardPalette.dotOff)
-                            .frame(width: cellSize, height: cellSize)
-                            .shadow(color: isLit ? rgb!.swiftUIColor.opacity(0.45) : .clear, radius: isLit ? max(1.5, cellSize * 0.25) : 0)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if interactive { onTapPixel?(idx) }
-                            }
+        let totalSize = cellSize * 6 + spacing * 5
+        let canvas = Canvas(rendersAsynchronously: false) { context, _ in
+            let corner = max(1.2, cellSize * 0.24)
+            let glowRadius = max(1.5, cellSize * 0.25)
+            for row in 0..<6 {
+                for col in 0..<6 {
+                    let idx = row * 6 + col
+                    let rect = CGRect(
+                        x: CGFloat(col) * (cellSize + spacing),
+                        y: CGFloat(row) * (cellSize + spacing),
+                        width: cellSize,
+                        height: cellSize
+                    )
+                    let path = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+                    if let rgb = pixels.flatMap({ $0.indices.contains(idx) ? $0[idx] : nil }), !rgb.isOff {
+                        var glowCtx = context
+                        glowCtx.addFilter(.shadow(color: rgb.swiftUIColor.opacity(0.45), radius: glowRadius))
+                        glowCtx.fill(path, with: .color(rgb.swiftUIColor))
+                    } else {
+                        context.fill(path, with: .color(YogoBoardPalette.dotOff))
                     }
                 }
             }
+        }
+        .frame(width: totalSize, height: totalSize)
+
+        if interactive {
+            canvas
+                .contentShape(Rectangle())
+                .onTapGesture(coordinateSpace: .local) { point in
+                    let step = cellSize + spacing
+                    let col = Int((point.x / step).rounded(.down))
+                    let row = Int((point.y / step).rounded(.down))
+                    guard (0..<6).contains(row), (0..<6).contains(col) else { return }
+                    let localX = point.x - CGFloat(col) * step
+                    let localY = point.y - CGFloat(row) * step
+                    guard localX >= 0, localX <= cellSize, localY >= 0, localY <= cellSize else { return }
+                    onTapPixel?(row * 6 + col)
+                }
+        } else {
+            canvas
         }
     }
 }
@@ -64,6 +87,91 @@ enum YogoBoardPalette {
     static let legendDim = Color.white.opacity(0.28)
     static let screenBezel = Color(red: 0.035, green: 0.038, blue: 0.048)
     static let dotOff = Color(red: 0.125, green: 0.135, blue: 0.165)
+}
+
+private struct YogoBoardTheme {
+    let caseTop: Color
+    let caseBottom: Color
+    let caseStroke: Color?
+    let caseInnerRim: Color?
+    let plateRecess: Color
+    let keyFace: Color
+    let keyFaceModifier: Color
+    let keyEdge: Color
+    let keyTopHighlight: Color
+    let keyTopHighlightDim: Color
+    let legend: Color
+    let legendDim: Color
+    let screenBezel: Color
+    let screenBezelStroke: Color
+    let dotOff: Color
+    let knobSeatFill: Color
+    let knobSeatStroke: Color
+    let knobSeatStrokeActive: Color
+    let badgeOpacity: Double
+    let shadowOpacity: Double
+    let shadowRadius: CGFloat
+    let shadowY: CGFloat
+    let selectedFillOpacity: Double
+    let modifiedFillOpacity: Double
+
+    static func resolved(for colorScheme: ColorScheme) -> YogoBoardTheme {
+        if colorScheme == .light {
+            // Softened medium-dark anodised gray without outer stroke; separated from light background via gentle drop shadow.
+            return YogoBoardTheme(
+                caseTop: Color(red: 0.46, green: 0.48, blue: 0.515),
+                caseBottom: Color(red: 0.40, green: 0.42, blue: 0.455),
+                caseStroke: nil,
+                caseInnerRim: nil,
+                plateRecess: Color.black.opacity(0.14),
+                keyFace: Color(red: 0.55, green: 0.57, blue: 0.605),
+                keyFaceModifier: Color(red: 0.495, green: 0.515, blue: 0.55),
+                keyEdge: Color.white.opacity(0.08),
+                keyTopHighlight: Color.white.opacity(0.07),
+                keyTopHighlightDim: Color.white.opacity(0.035),
+                legend: Color.white.opacity(0.94),
+                legendDim: Color.white.opacity(0.52),
+                screenBezel: Color(red: 0.16, green: 0.17, blue: 0.195),
+                screenBezelStroke: Color.white.opacity(0.16),
+                dotOff: Color(red: 0.26, green: 0.275, blue: 0.31),
+                knobSeatFill: Color.black.opacity(0.08),
+                knobSeatStroke: Color.white.opacity(0.22),
+                knobSeatStrokeActive: Color.white.opacity(0.40),
+                badgeOpacity: 0.82,
+                shadowOpacity: 0.16,
+                shadowRadius: 14,
+                shadowY: 5,
+                selectedFillOpacity: 0.42,
+                modifiedFillOpacity: 0.32
+            )
+        }
+        return YogoBoardTheme(
+            caseTop: YogoBoardPalette.caseTop,
+            caseBottom: YogoBoardPalette.caseBottom,
+            caseStroke: Color.white.opacity(0.13),
+            caseInnerRim: nil,
+            plateRecess: Color.black.opacity(0.32),
+            keyFace: YogoBoardPalette.keyFace,
+            keyFaceModifier: YogoBoardPalette.keyFaceModifier,
+            keyEdge: YogoBoardPalette.keyEdge,
+            keyTopHighlight: Color.white.opacity(0.035),
+            keyTopHighlightDim: Color.white.opacity(0.015),
+            legend: YogoBoardPalette.legend,
+            legendDim: YogoBoardPalette.legendDim,
+            screenBezel: YogoBoardPalette.screenBezel,
+            screenBezelStroke: Color.white.opacity(0.18),
+            dotOff: YogoBoardPalette.dotOff,
+            knobSeatFill: Color.white.opacity(0.04),
+            knobSeatStroke: Color.white.opacity(0.18),
+            knobSeatStrokeActive: Color.white.opacity(0.34),
+            badgeOpacity: 0.52,
+            shadowOpacity: 0.18,
+            shadowRadius: 14,
+            shadowY: 6,
+            selectedFillOpacity: 0.28,
+            modifiedFillOpacity: 0.20
+        )
+    }
 }
 
 // MARK: - Full YOGO 75 PRO Interactive Hardware Canvas
@@ -107,6 +215,7 @@ struct YogoKeyboardCanvasView: View {
     var protectedSlots: Set<Int> = []
     var onSelectSlot: ((Int) -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hovered: YogoBoardElement?
     @State private var lastPainted: YogoBoardElement?
 
@@ -118,13 +227,29 @@ struct YogoKeyboardCanvasView: View {
 
     var body: some View {
         let badgeImage = KeyboardAssetStore.shared.yogo75Badge()
+        let theme = YogoBoardTheme.resolved(for: colorScheme)
         VStack(spacing: 8) {
             Canvas(rendersAsynchronously: false) { context, size in
-                draw(in: &context, size: size, badgeImage: badgeImage)
+                draw(in: &context, size: size, badgeImage: badgeImage, theme: theme)
             }
             .aspectRatio(Self.aspectRatio, contentMode: .fit)
             .frame(maxWidth: maxBoardWidth)
-            .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
+            .background {
+                GeometryReader { proxy in
+                    let u = min(
+                        proxy.size.width / CGFloat(Self.totalWidthUnits),
+                        proxy.size.height / CGFloat(Self.totalHeightUnits)
+                    )
+                    RoundedRectangle(cornerRadius: u * 0.42, style: .continuous)
+                        .fill(theme.caseBottom)
+                        .frame(
+                            width: CGFloat(Self.totalWidthUnits) * u,
+                            height: CGFloat(Self.totalHeightUnits) * u
+                        )
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        .shadow(color: Color.black.opacity(theme.shadowOpacity), radius: theme.shadowRadius, y: theme.shadowY)
+                }
+            }
             .overlay {
                 GeometryReader { proxy in
                     Color.clear
@@ -322,7 +447,7 @@ struct YogoKeyboardCanvasView: View {
         selectedControl == control || highlightedControl == control
     }
 
-    private func draw(in ctx: inout GraphicsContext, size: CGSize, badgeImage: NSImage?) {
+    private func draw(in ctx: inout GraphicsContext, size: CGSize, badgeImage: NSImage?, theme: YogoBoardTheme) {
         let m = Metrics(size: size)
         let u = m.unit
 
@@ -335,15 +460,22 @@ struct YogoKeyboardCanvasView: View {
         )
         let casePath = Path(roundedRect: caseRect, cornerRadius: u * 0.42, style: .continuous)
         ctx.fill(casePath, with: .linearGradient(
-            Gradient(colors: [YogoBoardPalette.caseTop, YogoBoardPalette.caseBottom]),
+            Gradient(colors: [theme.caseTop, theme.caseBottom]),
             startPoint: CGPoint(x: caseRect.midX, y: caseRect.minY),
             endPoint: CGPoint(x: caseRect.midX, y: caseRect.maxY)
         ))
-        ctx.stroke(casePath, with: .color(Color.white.opacity(0.13)), lineWidth: max(0.75, u * 0.025))
+        if let caseStroke = theme.caseStroke {
+            ctx.stroke(casePath, with: .color(caseStroke), lineWidth: max(0.75, u * 0.025))
+        }
+        if let innerRim = theme.caseInnerRim {
+            let rimInset = max(0.75, u * 0.03)
+            let rimPath = Path(roundedRect: caseRect.insetBy(dx: rimInset, dy: rimInset), cornerRadius: max(1, u * 0.42 - rimInset), style: .continuous)
+            ctx.stroke(rimPath, with: .color(innerRim), lineWidth: max(0.6, u * 0.02))
+        }
 
         // Key plate recess behind the 16u block.
         let plate = m.rect(YogoKeyLayout.PhysicalFrame(x: 0, y: 0, width: YogoKeyLayout.mainBlockWidthUnits, height: YogoKeyLayout.mainBlockHeightUnits), inset: -u * 0.06)
-        ctx.fill(Path(roundedRect: plate, cornerRadius: u * 0.16, style: .continuous), with: .color(Color.black.opacity(0.32)))
+        ctx.fill(Path(roundedRect: plate, cornerRadius: u * 0.16, style: .continuous), with: .color(theme.plateRecess))
 
         let keyGap = u * 0.075
         let dimKeys = mode == .controlPicker
@@ -369,24 +501,24 @@ struct YogoKeyboardCanvasView: View {
                 let isModifier = frameU.width > 1.0 || frameU.x >= 15.0 || frameU.y == 0
                 let baseFill: Color = {
                     if isSelectedKey {
-                        return Color.accentColor.opacity(0.28)
+                        return Color.accentColor.opacity(theme.selectedFillOpacity)
                     }
                     if isModifiedKey {
-                        return Color.orange.opacity(0.20)
+                        return Color.orange.opacity(theme.modifiedFillOpacity)
                     }
-                    return (isModifier ? YogoBoardPalette.keyFaceModifier : YogoBoardPalette.keyFace).opacity(dimKeys ? 0.55 : 1)
+                    return (isModifier ? theme.keyFaceModifier : theme.keyFace).opacity(dimKeys ? 0.55 : 1)
                 }()
                 ctx.fill(path, with: .color(baseFill))
                 // Subtle top highlight to read as a keycap.
                 let top = Path(roundedRect: rect.insetBy(dx: u * 0.06, dy: u * 0.05).offsetBy(dx: 0, dy: -u * 0.02), cornerRadius: u * 0.09, style: .continuous)
-                ctx.stroke(top, with: .color(Color.white.opacity(dimKeys ? 0.015 : 0.035)), lineWidth: 0.6)
+                ctx.stroke(top, with: .color(dimKeys ? theme.keyTopHighlightDim : theme.keyTopHighlight), lineWidth: 0.6)
             }
             let strokeColor: Color = {
                 if isSelectedKey { return Color.accentColor }
                 if isModifiedKey { return Color.orange.opacity(0.92) }
                 if isHovered { return Color.white.opacity(0.85) }
                 if lit { return Color.white.opacity(0.28) }
-                return YogoBoardPalette.keyEdge
+                return theme.keyEdge
             }()
             ctx.stroke(path, with: .color(strokeColor), lineWidth: (isSelectedKey || isModifiedKey) ? max(1.3, u * 0.05) : (isHovered ? max(1, u * 0.04) : 0.6))
 
@@ -404,34 +536,40 @@ struct YogoKeyboardCanvasView: View {
             let overrideText = (mode == .onboardKeyRemapper ? slotID.flatMap { keycapLabelOverrides[$0] } : nil)
             if u >= 16, let rawLabel = overrideText ?? YogoKeyLayout.position(for: index)?.label {
                 let label = overrideText ?? Self.v3Legend(for: rawLabel)
-                let textColor: Color = lit ? Color.black.opacity(0.75) : (isSelectedKey ? .white : (dimKeys ? YogoBoardPalette.legendDim : YogoBoardPalette.legend))
+                let textColor: Color = lit ? Color.black.opacity(0.75) : (isSelectedKey ? .white : (dimKeys ? theme.legendDim : theme.legend))
                 let baseSize = legendSize * (label.count >= 4 && frameU.width <= 1.05 ? 0.72 : 0.96)
-                let initial = ctx.resolve(Text(label).font(.system(size: baseSize, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)).foregroundStyle(textColor))
-                let availableWidth = max(4, rect.width - 4)
-                let measured = initial.measure(in: CGSize(width: 200, height: rect.height))
-                if measured.width > availableWidth, measured.width > 0 {
-                    let shrunk = max(5.5, baseSize * (availableWidth / measured.width))
-                    let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)).foregroundStyle(textColor))
-                    ctx.draw(fitted, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+                let font = Font.system(size: baseSize, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)
+                if label.count <= 2 {
+                    let resolved = ctx.resolve(Text(label).font(font).foregroundStyle(textColor))
+                    ctx.draw(resolved, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
                 } else {
-                    ctx.draw(initial, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+                    let initial = ctx.resolve(Text(label).font(font).foregroundStyle(textColor))
+                    let availableWidth = max(4, rect.width - 4)
+                    let measured = initial.measure(in: CGSize(width: 200, height: rect.height))
+                    if measured.width > availableWidth, measured.width > 0 {
+                        let shrunk = max(5.5, baseSize * (availableWidth / measured.width))
+                        let fitted = ctx.resolve(Text(label).font(.system(size: shrunk, weight: isSelectedKey || isModifiedKey ? .semibold : .regular, design: .rounded)).foregroundStyle(textColor))
+                        ctx.draw(fitted, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+                    } else {
+                        ctx.draw(initial, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+                    }
                 }
             }
         }
 
-        drawScreen(in: &ctx, metrics: m)
-        drawKnob(in: &ctx, metrics: m)
+        drawScreen(in: &ctx, metrics: m, theme: theme)
+        drawKnob(in: &ctx, metrics: m, theme: theme)
         drawSideKey(.sideUpper, frame: YogoKeyLayout.sideUpperKeyFrame, in: &ctx, metrics: m)
         drawSideKey(.sideLower, frame: YogoKeyLayout.sideLowerKeyFrame, in: &ctx, metrics: m)
-        drawBranding(in: &ctx, metrics: m, badgeImage: badgeImage)
+        drawBranding(in: &ctx, metrics: m, badgeImage: badgeImage, theme: theme)
     }
 
-    private func drawScreen(in ctx: inout GraphicsContext, metrics m: Metrics) {
+    private func drawScreen(in ctx: inout GraphicsContext, metrics m: Metrics, theme: YogoBoardTheme) {
         let u = m.unit
         let bezel = m.rect(YogoKeyLayout.dotMatrixFrame)
         let bezelPath = Path(roundedRect: bezel, cornerRadius: u * 0.16, style: .continuous)
-        ctx.fill(bezelPath, with: .color(YogoBoardPalette.screenBezel))
-        ctx.stroke(bezelPath, with: .color(Color.white.opacity(0.18)), lineWidth: 0.9)
+        ctx.fill(bezelPath, with: .color(theme.screenBezel))
+        ctx.stroke(bezelPath, with: .color(theme.screenBezelStroke), lineWidth: 0.9)
 
         for i in 0..<36 {
             let r = pixelRect(i, metrics: m)
@@ -442,7 +580,7 @@ struct YogoKeyboardCanvasView: View {
                 glow.addFilter(.shadow(color: rgb.swiftUIColor.opacity(0.6), radius: r.width * 0.35))
                 glow.fill(p, with: .color(rgb.swiftUIColor))
             } else {
-                ctx.fill(p, with: .color(YogoBoardPalette.dotOff))
+                ctx.fill(p, with: .color(theme.dotOff))
             }
             if hovered == .pixel(i) {
                 ctx.stroke(p, with: .color(Color.white.opacity(0.9)), lineWidth: 1)
@@ -472,7 +610,7 @@ struct YogoKeyboardCanvasView: View {
         }
     }
 
-    private func drawKnob(in ctx: inout GraphicsContext, metrics m: Metrics) {
+    private func drawKnob(in ctx: inout GraphicsContext, metrics m: Metrics, theme: YogoBoardTheme) {
         let u = m.unit
         let rect = m.rect(YogoKeyLayout.rotaryEncoderFrame)
         let anyActive = isActive(.rotaryPress) || isActive(.rotaryClockwise) || isActive(.rotaryCounterclockwise)
@@ -480,8 +618,8 @@ struct YogoKeyboardCanvasView: View {
 
         // Outer concentric machined turned-seat recess ring filling the full 1.44u frame (matching V3 hardware).
         let seatPath = Path(ellipseIn: rect)
-        ctx.fill(seatPath, with: .color(Color.white.opacity(0.04)))
-        ctx.stroke(seatPath, with: .color(Color.white.opacity(anyActive ? 0.34 : 0.18)), lineWidth: max(0.75, u * 0.02))
+        ctx.fill(seatPath, with: .color(theme.knobSeatFill))
+        ctx.stroke(seatPath, with: .color(anyActive ? theme.knobSeatStrokeActive : theme.knobSeatStroke), lineWidth: max(0.75, u * 0.02))
 
         // Compact V3 metallic barrel centered inside the concentric turned seat.
         let barrelSize = rect.width * 0.42
@@ -599,11 +737,11 @@ struct YogoKeyboardCanvasView: View {
         height: 0.16275
     )
 
-    private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics, badgeImage: NSImage?) {
+    private func drawBranding(in ctx: inout GraphicsContext, metrics m: Metrics, badgeImage: NSImage?, theme: YogoBoardTheme) {
         guard let badgeImage else { return }
         let badgeRect = m.rect(Self.yogo75BadgeFrame)
         ctx.drawLayer { layerCtx in
-            layerCtx.opacity = 0.52
+            layerCtx.opacity = theme.badgeOpacity
             layerCtx.draw(Image(nsImage: badgeImage), in: badgeRect)
         }
     }

@@ -84,7 +84,7 @@ struct OnboardKeyRemapView: View {
     @State private var selectedLayer: OnboardKeyLayer = .base
     @State private var selectedSlot: Int = 13 // PrtSc
     @State private var showBoardRealistic = false
-    @State private var hoveredStatus: String?
+    @State private var cachedKeycapLabelOverrides: [Int: String] = [:]
     @State private var allowEditProtectedFn = false
     @State private var autoSyncHostTriggers = true
     @State private var isSyncingEditor = false
@@ -123,18 +123,6 @@ struct OnboardKeyRemapView: View {
         coordinator.onboardKeymapConflicts(for: selectedLayer, autoSyncHostTriggers: autoSyncHostTriggers)
     }
 
-    private var keycapLabelOverrides: [Int: String] {
-        var map: [Int: String] = [:]
-        map.reserveCapacity(OnboardKeySlotCatalog.physicalSlots.count)
-        let bytes = draftBytes
-        for info in OnboardKeySlotCatalog.physicalSlots {
-            if let code = OnboardKeySlotCatalog.keyCode(at: info.slot, in: bytes) {
-                map[info.slot] = code.shortCapLabel
-            }
-        }
-        return map
-    }
-
     private var protectedSlots: Set<Int> {
         [OnboardKeySlotCatalog.protectedFnSlot]
     }
@@ -165,6 +153,7 @@ struct OnboardKeyRemapView: View {
             }
         }
         .task {
+            rebuildKeycapLabelOverrides()
             syncEditorFromSelectedSlot()
             if let jumpIdx = coordinator.pendingRemapJumpMacroIndex {
                 selectedMacroIndex = jumpIdx
@@ -192,6 +181,7 @@ struct OnboardKeyRemapView: View {
             syncEditorFromSelectedSlot()
         }
         .onChange(of: selectedLayer) { _, newLayer in
+            rebuildKeycapLabelOverrides()
             syncEditorFromSelectedSlot()
             if isOnline && coordinator.currentOnboardLayerBytes(for: newLayer) == nil && !isBusy {
                 Task { await coordinator.refreshOnboardKeymap(layer: newLayer) }
@@ -203,29 +193,36 @@ struct OnboardKeyRemapView: View {
             }
         }
         .onChange(of: coordinator.onboardBaseLayerBytes) { _, _ in
-            if selectedLayer == .base { syncEditorFromSelectedSlot() }
+            if selectedLayer == .base {
+                rebuildKeycapLabelOverrides()
+                syncEditorFromSelectedSlot()
+            }
         }
         .onChange(of: coordinator.onboardFnLayerBytes) { _, _ in
-            if selectedLayer == .fn { syncEditorFromSelectedSlot() }
+            if selectedLayer == .fn {
+                rebuildKeycapLabelOverrides()
+                syncEditorFromSelectedSlot()
+            }
+        }
+        .onChange(of: coordinator.onboardBaseDraftBytes) { _, _ in
+            if selectedLayer == .base {
+                rebuildKeycapLabelOverrides()
+            }
+        }
+        .onChange(of: coordinator.onboardFnDraftBytes) { _, _ in
+            if selectedLayer == .fn {
+                rebuildKeycapLabelOverrides()
+            }
         }
     }
 
     // MARK: - Top Command Bar
 
     private var toolbarRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                layerSwitcherCluster
-                Spacer(minLength: 10)
-                toolbarActionCluster
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                layerSwitcherCluster
-                HStack {
-                    toolbarActionCluster
-                    Spacer(minLength: 0)
-                }
-            }
+        HStack(spacing: 12) {
+            layerSwitcherCluster
+            Spacer(minLength: 10)
+            toolbarActionCluster
         }
     }
 
@@ -349,73 +346,17 @@ struct OnboardKeyRemapView: View {
             return "点击任意按键、侧键 M1/M2 或旋钮即可实时编辑 · 橙色为待写入改动 · 锁标为受保护 Fn"
         }()
 
-        return VStack(spacing: 8) {
-            Color.clear
-                .aspectRatio(CGFloat(2000.0 / 760.0), contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .overlay {
-                    if showBoardRealistic {
-                        RealisticKeyboardCanvasView(
-                            mode: .onboardKeyRemapper,
-                            frame: nil,
-                            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                            triggers: coordinator.configuration.triggers,
-                            showsStatusLine: false,
-                            statusOverride: hint,
-                            onHoverStatusChange: { hoveredStatus = $0 },
-                            selectedSlot: selectedSlot,
-                            modifiedSlots: Set(modifiedSlots),
-                            onSelectSlot: { selectedSlot = $0 }
-                        )
-                    } else {
-                        YogoKeyboardCanvasView(
-                            mode: .onboardKeyRemapper,
-                            frame: nil,
-                            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                            triggers: coordinator.configuration.triggers,
-                            showsStatusLine: false,
-                            statusOverride: hint,
-                            onHoverStatusChange: { hoveredStatus = $0 },
-                            selectedSlot: selectedSlot,
-                            keycapLabelOverrides: keycapLabelOverrides,
-                            modifiedSlots: Set(modifiedSlots),
-                            protectedSlots: protectedSlots,
-                            onSelectSlot: { selectedSlot = $0 }
-                        )
-                    }
-                }
-
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: showBoardRealistic ? "camera.metering.matrix" : "keyboard")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-                Text(hoveredStatus ?? hint)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 8)
-                CapsuleSegmentedControl(
-                    selection: Binding<Bool>(
-                        get: { showBoardRealistic },
-                        set: { newValue in
-                            hoveredStatus = nil
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                showBoardRealistic = newValue
-                            }
-                        }
-                    ),
-                    options: [
-                        CapsuleSegmentOption(value: false, label: "画板"),
-                        CapsuleSegmentOption(value: true, label: "实景")
-                    ],
-                    style: .compact
-                )
-            }
-            .frame(minHeight: 26)
-            .padding(.horizontal, 4)
-        }
+        return OnboardRemapKeyboardStage(
+            showBoardRealistic: $showBoardRealistic,
+            hint: hint,
+            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+            triggers: coordinator.configuration.triggers,
+            selectedSlot: selectedSlot,
+            keycapLabelOverrides: cachedKeycapLabelOverrides,
+            modifiedSlots: Set(modifiedSlots),
+            protectedSlots: protectedSlots,
+            onSelectSlot: { selectedSlot = $0 }
+        )
     }
 
     // MARK: - Full-Width Primary Slot Editor Card
@@ -530,26 +471,15 @@ struct OnboardKeyRemapView: View {
         draftCode: OnboardKeyCode?,
         isModified: Bool
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 14) {
-                slotTitleBlock(title: title, categoryText: categoryText)
-                Spacer(minLength: 12)
-                comparisonBadges(
-                    factoryText: factoryCode?.displayTitle ?? "未知",
-                    currentText: currentCode?.displayTitle ?? "未读取",
-                    draftText: draftCode?.displayTitle ?? "未知",
-                    isModified: isModified
-                )
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                slotTitleBlock(title: title, categoryText: categoryText)
-                comparisonBadges(
-                    factoryText: factoryCode?.displayTitle ?? "未知",
-                    currentText: currentCode?.displayTitle ?? "未读取",
-                    draftText: draftCode?.displayTitle ?? "未知",
-                    isModified: isModified
-                )
-            }
+        HStack(alignment: .center, spacing: 14) {
+            slotTitleBlock(title: title, categoryText: categoryText)
+            Spacer(minLength: 12)
+            comparisonBadges(
+                factoryText: factoryCode?.displayTitle ?? "未知",
+                currentText: currentCode?.displayTitle ?? "未读取",
+                draftText: draftCode?.displayTitle ?? "未知",
+                isModified: isModified
+            )
         }
     }
 
@@ -629,33 +559,17 @@ struct OnboardKeyRemapView: View {
         text: String,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: systemImage)
-                    .font(.callout)
-                    .foregroundStyle(color)
-                Text(text)
-                    .font(.callout)
-                    .lineSpacing(3)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                trailing()
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: systemImage)
-                        .font(.callout)
-                        .foregroundStyle(color)
-                        .padding(.top, 2)
-                    Text(text)
-                        .font(.callout)
-                        .lineSpacing(3)
-                        .foregroundStyle(.primary.opacity(0.92))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                trailing()
-            }
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.callout)
+                .foregroundStyle(color)
+            Text(text)
+                .font(.callout)
+                .lineSpacing(3)
+                .foregroundStyle(.primary.opacity(0.92))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            trailing()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -761,111 +675,34 @@ struct OnboardKeyRemapView: View {
 
             Divider().opacity(0.24)
 
-            // Row 2: Preset Picker (shows selected preset name) + Special/Function Key Picker (auto-apply, default 未启用)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 20) {
-                    presetPickerRow
-                    specialUsagePickerRow
-                    Spacer(minLength: 0)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    presetPickerRow
-                    specialUsagePickerRow
-                }
+            // Row 2: Single-copy Preset & Special/Function Key Pickers (avoids ViewThatFits double Menu construction)
+            FlowLayout(spacing: 20, lineSpacing: 12) {
+                PresetPickerRow(
+                    selectedPresetID: slotSelectedPresetIDs[selectedSlot],
+                    selectedPreset: selectedPreset,
+                    onClear: { slotSelectedPresetIDs.removeValue(forKey: selectedSlot) },
+                    onSelect: { applyPreset($0) }
+                )
+                SpecialUsagePickerRow(
+                    selectedSpecialUsage: Binding<UInt8?>(
+                        get: { selectedSpecialUsage },
+                        set: { newValue in
+                            guard !isSyncingEditor else { return }
+                            guard let usage = newValue else {
+                                selectedSpecialUsage = nil
+                                return
+                            }
+                            applySpecialUsage(usage)
+                        }
+                    ),
+                    groups: Self.specialUsageGroups
+                )
             }
 
             Text("提示：任意键位、修饰键、常用预设与特殊键调整都会立即更新草稿与上方键盘预览，确认无误后点击右上角「写入键盘」一次性提交。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var presetPickerRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            formLabel("常用预设")
-            Menu {
-                Button("未选择") {
-                    slotSelectedPresetIDs.removeValue(forKey: selectedSlot)
-                }
-                Divider()
-                ForEach(ShortcutPresetCategory.allCases) { category in
-                    Menu(category.title) {
-                        ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
-                            Button {
-                                applyPreset(preset)
-                            } label: {
-                                if slotSelectedPresetIDs[selectedSlot] == preset.id {
-                                    Label("\(preset.title)（\(preset.shortcutText)）", systemImage: "checkmark")
-                                } else {
-                                    Text("\(preset.title)（\(preset.shortcutText)）")
-                                }
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Text(selectedPreset.map { "\($0.title)（\($0.shortcutText)）" } ?? "未选择")
-                    .font(.callout)
-                    .foregroundStyle(selectedPreset == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: 196, alignment: .leading)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .padding(.leading, 10)
-            .padding(.trailing, 24)
-            .frame(minHeight: 26, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
-                    )
-            )
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 9)
-                    .allowsHitTesting(false)
-            }
-            .fixedSize()
-        }
-    }
-
-    private var specialUsagePickerRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text("特殊 / 功能键")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .leading)
-            Picker("特殊或功能键", selection: Binding<UInt8?>(
-                get: { selectedSpecialUsage },
-                set: { newValue in
-                    guard !isSyncingEditor else { return }
-                    guard let usage = newValue else {
-                        selectedSpecialUsage = nil
-                        return
-                    }
-                    applySpecialUsage(usage)
-                }
-            )) {
-                Text("未启用").tag(Optional<UInt8>.none)
-                Divider()
-                ForEach(Self.specialUsageGroups) { group in
-                    Section(group.title) {
-                        ForEach(group.usages, id: \.self) { usage in
-                            Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(Optional(usage))
-                        }
-                    }
-                }
-            }
-            .labelsHidden()
-            .controlSize(.regular)
-            .frame(minWidth: 180, maxWidth: 230)
         }
     }
 
@@ -1388,6 +1225,18 @@ struct OnboardKeyRemapView: View {
         }
     }
 
+    private func rebuildKeycapLabelOverrides() {
+        var map: [Int: String] = [:]
+        map.reserveCapacity(OnboardKeySlotCatalog.physicalSlots.count)
+        let bytes = draftBytes
+        for info in OnboardKeySlotCatalog.physicalSlots {
+            if let code = OnboardKeySlotCatalog.keyCode(at: info.slot, in: bytes) {
+                map[info.slot] = code.shortCapLabel
+            }
+        }
+        cachedKeycapLabelOverrides = map
+    }
+
     private func syncEditorFromSelectedSlot() {
         guard let code = OnboardKeySlotCatalog.keyCode(at: selectedSlot, in: draftBytes) else { return }
         isSyncingEditor = true
@@ -1441,6 +1290,187 @@ struct OnboardKeyRemapView: View {
         case .vendor, .raw:
             selectedSpecialUsage = nil
             selectedConsumerUsage = nil
+        }
+    }
+
+    private struct PresetPickerRow: View {
+        let selectedPresetID: String?
+        let selectedPreset: ShortcutPreset?
+        let onClear: () -> Void
+        let onSelect: (ShortcutPreset) -> Void
+
+        var body: some View {
+            HStack(alignment: .center, spacing: 12) {
+                Text("常用预设")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 88, alignment: .leading)
+                Menu {
+                    Button("未选择", action: onClear)
+                    Divider()
+                    ForEach(ShortcutPresetCategory.allCases) { category in
+                        Menu(category.title) {
+                            ForEach(ShortcutPresetCatalog.presets(in: category)) { preset in
+                                Button {
+                                    onSelect(preset)
+                                } label: {
+                                    if selectedPresetID == preset.id {
+                                        Label("\(preset.title)（\(preset.shortcutText)）", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(preset.title)（\(preset.shortcutText)）")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(selectedPreset.map { "\($0.title)（\($0.shortcutText)）" } ?? "未选择")
+                        .font(.callout)
+                        .foregroundStyle(selectedPreset == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(width: 196, alignment: .leading)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .padding(.leading, 10)
+                .padding(.trailing, 24)
+                .frame(minHeight: 26, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                        )
+                )
+                .overlay(alignment: .trailing) {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 9)
+                        .allowsHitTesting(false)
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private struct SpecialUsagePickerRow: View {
+        @Binding var selectedSpecialUsage: UInt8?
+        let groups: [SpecialUsageGroup]
+
+        var body: some View {
+            HStack(alignment: .center, spacing: 12) {
+                Text("特殊 / 功能键")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 92, alignment: .leading)
+                Picker("特殊或功能键", selection: $selectedSpecialUsage) {
+                    Text("未启用").tag(Optional<UInt8>.none)
+                    Divider()
+                    ForEach(groups) { group in
+                        Section(group.title) {
+                            ForEach(group.usages, id: \.self) { usage in
+                                Text(MacKeyCodeCatalog.hidUsageLabel(for: usage)).tag(Optional(usage))
+                            }
+                        }
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.regular)
+                .frame(minWidth: 180, maxWidth: 230)
+            }
+        }
+    }
+}
+
+/// Isolated keyboard canvas + hover status bar so moving the mouse across keys only re-renders
+/// this lightweight status line instead of rebuilding the slot editor card and large menus.
+private struct OnboardRemapKeyboardStage: View {
+    @Binding var showBoardRealistic: Bool
+    let hint: String
+    let rotaryAngleDegrees: Double
+    let triggers: [ControlTrigger]
+    let selectedSlot: Int
+    let keycapLabelOverrides: [Int: String]
+    let modifiedSlots: Set<Int>
+    let protectedSlots: Set<Int>
+    let onSelectSlot: (Int) -> Void
+
+    @State private var hoveredStatus: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Color.clear
+                .aspectRatio(CGFloat(2000.0 / 760.0), contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    if showBoardRealistic {
+                        RealisticKeyboardCanvasView(
+                            mode: .onboardKeyRemapper,
+                            frame: nil,
+                            rotaryAngleDegrees: rotaryAngleDegrees,
+                            triggers: triggers,
+                            showsStatusLine: false,
+                            statusOverride: hint,
+                            onHoverStatusChange: { next in
+                                if hoveredStatus != next { hoveredStatus = next }
+                            },
+                            selectedSlot: selectedSlot,
+                            modifiedSlots: modifiedSlots,
+                            onSelectSlot: onSelectSlot
+                        )
+                    } else {
+                        YogoKeyboardCanvasView(
+                            mode: .onboardKeyRemapper,
+                            frame: nil,
+                            rotaryAngleDegrees: rotaryAngleDegrees,
+                            triggers: triggers,
+                            showsStatusLine: false,
+                            statusOverride: hint,
+                            onHoverStatusChange: { next in
+                                if hoveredStatus != next { hoveredStatus = next }
+                            },
+                            selectedSlot: selectedSlot,
+                            keycapLabelOverrides: keycapLabelOverrides,
+                            modifiedSlots: modifiedSlots,
+                            protectedSlots: protectedSlots,
+                            onSelectSlot: onSelectSlot
+                        )
+                    }
+                }
+
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: showBoardRealistic ? "camera.metering.matrix" : "keyboard")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                Text(hoveredStatus ?? hint)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                CapsuleSegmentedControl(
+                    selection: Binding<Bool>(
+                        get: { showBoardRealistic },
+                        set: { newValue in
+                            hoveredStatus = nil
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showBoardRealistic = newValue
+                            }
+                        }
+                    ),
+                    options: [
+                        CapsuleSegmentOption(value: false, label: "画板"),
+                        CapsuleSegmentOption(value: true, label: "实景")
+                    ],
+                    style: .compact
+                )
+            }
+            .frame(minHeight: 26)
+            .padding(.horizontal, 4)
         }
     }
 }

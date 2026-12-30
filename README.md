@@ -34,7 +34,7 @@
 - **原生板载改键工作台 & `F16–F20` 自动同步**：支持 Base（`0x1A/0x1B`）/ Fn（`0x1C/0x1D`）双层 **89 个物理槽位**编辑（标准/组合键、多媒体、火力连发、宏绑定与重置/禁用），侧键与旋钮默认升级为 macOS 安全的 **`F16–F20`** 并自动同步主机劫持配置。
 - **原厂灯光全功能接管 & 双模式灯效工作室**：通过 `OnboardSettingsTransaction` 安全管理 `0x14 / 0x15`（64B 全量写前备份、逐字节校验与自动回滚），支持主背光 21 预设分类与 `253` 自定义 200ms 实时同步 / 本地 5 槽、点阵屏 12 预设实拍对齐预览与 `6` 自定义 5 槽（`0x3A / 0x3B`），以及「存入原厂静态槽」双向互通。
 - **板载性能与休眠管理 & 2.4G 自适应 `6–20 FPS`**：支持 NKRO / 6 键无冲、Mac / Win、锁 Win、WASD 互换、低延迟与休眠时长控制；基于 `0x3C / 0x2E` 最小脏区间差分发包（点阵减包 **62%–64%**、背光减包 **78%–82%**），配合闭环打字 400ms 避让与有线优先双模自动切换。
-- **工程质量**：零第三方依赖，Swift 6.4 严格并发，最低 `macOS 15.0+`，Debug & Release 离线测试 **`219/219` 全绿零警告**。历史版本变更请见 **[CHANGELOG.md](CHANGELOG.md)**。
+- **工程质量**：零第三方依赖，Swift 6.4 严格并发，最低 `macOS 15.0+`，Debug & Release 离线测试 **`223/223` 全绿零警告**。历史版本变更请见 **[CHANGELOG.md](CHANGELOG.md)**。
 
 ---
 
@@ -346,7 +346,7 @@ Yogo75Driver/
 ├── CHANGELOG.md                  # Keep a Changelog 版本变更记录
 ├── README.md                     # 本开发者文档（v1.4.1 基线）
 ├── Resources/
-│   ├── Info.plist                # Bundle 元信息与版权署名（v1.4.1 Build 1）
+│   ├── Info.plist                # Bundle 元信息与版权署名（v1.4.1 Build 5）
 │   ├── AppIcon.xcassets / .icns  # G1 液态玻璃应用图标
 │   └── KeyboardAssets/           # V3 正交分层贴图、closeup-bezel 与单图 yogo75-badge.png
 ├── scripts/
@@ -360,8 +360,8 @@ Yogo75Driver/
 │   ├── YogoCLI/                  # yogopulse-cli（event/hooks/battery/onboard-dump/wireless-bench/recover）
 │   └── YogoControl/              # YogoPulse.app（双模式灯效工作室、实景/画板、Metal 长虹玻璃、Hooks 引导）
 └── Tests/
-    ├── YogoCoreTests/            # 139 项离线单测（协议、键位模型/宏解析、自动同步、差分、自适应、适配器）
-    └── YogoHIDTests/             # 73 项集成回归单测（状态机、Base/Fn 与 0x2D 宏事务回滚、电量复用、暂停恢复 · 共 219/219）
+    ├── YogoCoreTests/            # 149 项离线单测（协议、键位模型/宏解析与同步策略、自动同步、差分、自适应、适配器）
+    └── YogoHIDTests/             # 74 项集成回归单测（状态机、Base/Fn 与 0x2D 宏事务回滚、AI 样式预览、电量复用、暂停恢复 · 共 223/223）
 ```
 
 ---
@@ -404,7 +404,7 @@ Yogo75Driver/
 ### 常用命令
 
 ```bash
-# 1. 运行全量离线单元测试（Debug / Release · 219/219）
+# 1. 运行全量离线单元测试（Debug / Release · 223/223）
 swift test
 swift build -c release
 swift test -c release

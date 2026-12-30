@@ -105,11 +105,11 @@ struct MainConsoleView: View {
                     .disabled(
                         coordinator.isBusy
                             || !coordinator.availableTransports.contains(coordinator.selectedTransport)
-                            || coordinator.engineStatus.phase == .active
+                            || coordinator.enginePhase == .active
                     )
                     .help("只读读取设备信息与当前灯效模式")
 
-                    if coordinator.engineStatus.hasPendingRecovery {
+                    if coordinator.engineHasPendingRecovery {
                         Button {
                             Task { await coordinator.recoverOrRestore() }
                         } label: {
@@ -127,7 +127,7 @@ struct MainConsoleView: View {
                         .tint(.orange)
                         .disabled(coordinator.isBusy)
                         .help("开始 / 继续软件灯效推流")
-                    } else if coordinator.engineStatus.phase == .active {
+                    } else if coordinator.enginePhase == .active {
                         Button {
                             Task { await coordinator.setLightingStreamingPaused(true) }
                         } label: {
@@ -246,7 +246,7 @@ struct MainConsoleView: View {
         if let snapshot = coordinator.deviceSnapshot {
             return "固件 \(snapshot.info.firmwareVersion) · 协议 \(snapshot.info.protocolVersion)"
         }
-        switch coordinator.engineStatus.phase {
+        switch coordinator.enginePhase {
         case .idle: return "原厂板载模式"
         case .active: return "软件接管中"
         case .recoveryPending: return "存在待恢复快照"

@@ -432,4 +432,44 @@ struct OnboardStage2Tests {
                 == .probeAndSwitch(target: .wired, retryDelaysSeconds: WiredPreferredTransportPolicy.wiredAttachRetryDelays)
         )
     }
+
+    @Test("OnboardEffectPreviewRenderer.requiresAnimation returns false for static, disabled, custom, and zero-brightness modes")
+    func onboardEffectPreviewRequiresAnimationPolicy() throws {
+        let base = try YogoOnboardSettings(rawBytes: [UInt8](repeating: 0, count: 64))
+
+        let animated = try base.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: true,
+            dotMatrixMode: 5,
+            dotMatrixBrightness: 128
+        ))
+        #expect(OnboardEffectPreviewRenderer.requiresAnimation(settings: animated))
+
+        let customStatic = try base.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: true,
+            dotMatrixMode: 6,
+            dotMatrixBrightness: 128
+        ))
+        #expect(!OnboardEffectPreviewRenderer.requiresAnimation(settings: customStatic))
+
+        let offMode = try base.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: true,
+            dotMatrixMode: 0xFF,
+            dotMatrixBrightness: 128
+        ))
+        #expect(!OnboardEffectPreviewRenderer.requiresAnimation(settings: offMode))
+
+        let disabled = try base.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: false,
+            dotMatrixMode: 5,
+            dotMatrixBrightness: 128
+        ))
+        #expect(!OnboardEffectPreviewRenderer.requiresAnimation(settings: disabled))
+
+        let zeroBrightness = try base.applying(OnboardSettingsPatch(
+            dotMatrixEnabled: true,
+            dotMatrixMode: 5,
+            dotMatrixBrightness: 0
+        ))
+        #expect(!OnboardEffectPreviewRenderer.requiresAnimation(settings: zeroBrightness))
+    }
 }

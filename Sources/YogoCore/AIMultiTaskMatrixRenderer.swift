@@ -890,3 +890,70 @@ public enum AIMultiTaskMatrixRenderer {
         ))
     }
 }
+
+/// Shared synthetic task sample used simultaneously by the AI Style UI preview canvas
+/// and the hardware `.manualPreview` layer so both displays match pixel-for-pixel.
+public struct AIStylePreviewSample: Equatable, Sendable {
+    public let tasks: [AIEvent]
+    public let focusedTaskID: AITaskID
+    public let focusedIndex: Int
+
+    public init(tasks: [AIEvent], focusedTaskID: AITaskID, focusedIndex: Int) {
+        self.tasks = tasks
+        self.focusedTaskID = focusedTaskID
+        self.focusedIndex = focusedIndex
+    }
+
+    public static func build(
+        source: AIEventSource,
+        state: AITaskState,
+        focusIndex: Int,
+        layout: AIMatrixLayoutStyle,
+        now: Date = Date()
+    ) -> AIStylePreviewSample {
+        let secondSource: AIEventSource = source == .codex ? .antigravity : .codex
+        var tasks: [AIEvent] = [
+            AIEvent(
+                id: "preview-1",
+                task: AITaskID(source: source, identifier: "preview-primary"),
+                state: state,
+                occurredAt: now
+            ),
+            AIEvent(
+                id: "preview-2",
+                task: AITaskID(source: secondSource, identifier: "preview-secondary"),
+                state: .working,
+                occurredAt: now.addingTimeInterval(-1)
+            ),
+            AIEvent(
+                id: "preview-3",
+                task: AITaskID(source: .codex, identifier: "preview-third"),
+                state: .working,
+                occurredAt: now.addingTimeInterval(-2)
+            )
+        ]
+        if layout == .cornerBadge {
+            tasks.append(contentsOf: [
+                AIEvent(
+                    id: "preview-4",
+                    task: AITaskID(source: .antigravity, identifier: "preview-fourth"),
+                    state: .awaitingUser,
+                    occurredAt: now.addingTimeInterval(-3)
+                ),
+                AIEvent(
+                    id: "preview-5",
+                    task: AITaskID(source: .custom, identifier: "preview-fifth"),
+                    state: .failed,
+                    occurredAt: now.addingTimeInterval(-4)
+                )
+            ])
+        }
+        let count = tasks.count
+        let safeIndex = ((focusIndex % count) + count) % count
+        return AIStylePreviewSample(
+            tasks: tasks,
+            focusedTaskID: tasks[safeIndex].task,
+            focusedIndex: safeIndex
+        )
+    }
+}

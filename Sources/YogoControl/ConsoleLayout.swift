@@ -44,9 +44,12 @@ struct ConsolePage<Content: View>: View {
         }
         .scrollIndicators(.automatic)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
-            max(0, geo.contentOffset.y + geo.contentInsets.top)
+            let raw = max(0, geo.contentOffset.y + geo.contentInsets.top)
+            return min(18, (raw / 2).rounded() * 2)
         } action: { _, newOffset in
-            scrollDepth = newOffset
+            if scrollDepth != newOffset {
+                scrollDepth = newOffset
+            }
         }
 
         if #available(macOS 26.0, *) {

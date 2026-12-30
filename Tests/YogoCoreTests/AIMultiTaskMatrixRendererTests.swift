@@ -575,4 +575,41 @@ struct AIMultiTaskMatrixRendererTests {
         #expect(pixels[4 * 6 + 4] != white)
         #expect(pixels[5 * 6 + 4] == style.failedColor)
     }
+
+    @Test func aiStylePreviewSampleMatchesCanvasAndAnimationFirstFrameExactly() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_766_300_200)
+        for layout in AIMatrixLayoutStyle.allCases {
+            var style = AILightingStyleConfig.default
+            style.matrixLayout = layout
+            let expectedCount = (layout == .cornerBadge) ? 5 : 3
+            let sample = AIStylePreviewSample.build(
+                source: .codex,
+                state: .working,
+                focusIndex: expectedCount + 1,
+                layout: layout,
+                now: fixedNow
+            )
+            #expect(sample.tasks.count == expectedCount)
+            #expect(sample.focusedIndex == 1)
+            #expect(sample.focusedTaskID == sample.tasks[1].task)
+
+            let directFrame = try #require(AIMultiTaskMatrixRenderer.frame(
+                tasks: sample.tasks,
+                focusedTaskID: sample.focusedTaskID,
+                acknowledgedEventIDs: [:],
+                phase: 0.0,
+                style: style
+            ))
+            let builtAnimation = try AIMultiTaskMatrixRenderer.animation(
+                tasks: sample.tasks,
+                focusedTaskID: sample.focusedTaskID,
+                acknowledgedEventIDs: [:],
+                style: style
+            )
+            let animation = try #require(builtAnimation)
+            let firstKeyframe = try #require(animation.keyframes.first)
+            #expect(firstKeyframe.frame.pixels == directFrame.pixels)
+            #expect(firstKeyframe.frame.keys == nil)
+        }
+    }
 }

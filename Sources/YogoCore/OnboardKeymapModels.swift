@@ -964,6 +964,31 @@ public struct OnboardMacroLibrary: Codable, Equatable, Sendable {
     }
 }
 
+/// Shared pure policy for keeping onboard macro baseline/draft synchronized across tab switches.
+public enum OnboardMacroSyncPolicy {
+    public static func hasUnsavedChanges(
+        baselineActions: [[OnboardMacroAction]]?,
+        draftActions: [[OnboardMacroAction]]
+    ) -> Bool {
+        guard let baselineActions else {
+            return !draftActions.isEmpty
+        }
+        return baselineActions != draftActions
+    }
+
+    public static func reconciledDraft(
+        existingBaseline: OnboardMacroLibrary?,
+        existingDraft: [OnboardMacroEntry],
+        hardwareLibrary: OnboardMacroLibrary
+    ) -> [OnboardMacroEntry] {
+        let hadUnsaved = hasUnsavedChanges(
+            baselineActions: existingBaseline?.macros.map(\.actions),
+            draftActions: existingDraft.map(\.actions)
+        )
+        return hadUnsaved ? existingDraft : hardwareLibrary.macros
+    }
+}
+
 public enum OnboardMacroCodec {
     public static func decode(_ bytes: [UInt8]) throws -> OnboardMacroLibrary {
         guard !bytes.isEmpty else {

@@ -36,7 +36,6 @@ struct OnboardLightingStudioView: View {
 
     @State private var showBoardRealistic = false
     @State private var showPixelRealistic = false
-    @State private var hoveredBoardStatus: String? = nil
 
     // Backlight custom 253 painting state
     @State private var keyTool: Tool = .brush
@@ -96,7 +95,7 @@ struct OnboardLightingStudioView: View {
 
     @ViewBuilder
     private var statusBanner: some View {
-        let streaming = coordinator.engineStatus.phase == .active
+        let streaming = coordinator.enginePhase == .active
         let hasRead = coordinator.onboardSettingsDraft != nil || coordinator.deviceSnapshot?.onboardSettings != nil
         if streaming || coordinator.isPausedForOnboardPreview || !hasRead || coordinator.hasPendingOnboardSave || coordinator.onboardActionMessage != nil {
             HStack(spacing: 10) {
@@ -173,88 +172,29 @@ struct OnboardLightingStudioView: View {
             return "原厂背光「\(activeBacklightInfo.name)」由键盘硬件渲染（仅 253 自定义支持画板编辑）；点阵实时预览「\(activeDotInfo.name)」"
         }()
 
-        return TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-            let phase = timeline.date.timeIntervalSinceReferenceDate
-            let previewFrame = OnboardEffectPreviewRenderer.frame(
-                settings: effectiveSettings,
-                customBacklightKeys: coordinator.onboardCustomBacklightKeys,
-                customDotPixels: coordinator.selectedOnboardDotSlot.pixels,
-                phase: phase
-            )
-
-            VStack(spacing: 8) {
-                Color.clear
-                    .aspectRatio(CGFloat(2000.0 / 760.0), contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .overlay {
-                        if showBoardRealistic {
-                            RealisticKeyboardCanvasView(
-                                mode: .liveMirror,
-                                frame: previewFrame,
-                                rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                                triggers: coordinator.configuration.triggers,
-                                showsStatusLine: false,
-                                statusOverride: hint,
-                                onTapDotMatrix: {
-                                    withAnimation(.easeInOut(duration: 0.16)) {
-                                        showPixelRealistic.toggle()
-                                    }
-                                },
-                                onHoverStatusChange: { hoveredBoardStatus = $0 }
-                            )
-                        } else {
-                            YogoKeyboardCanvasView(
-                                mode: canPaintKeys ? .keyPainter : .liveMirror,
-                                frame: previewFrame,
-                                rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
-                                triggers: coordinator.configuration.triggers,
-                                showsStatusLine: false,
-                                statusOverride: hint,
-                                onTapKey: { keyIndex in
-                                    guard canPaintKeys else { return }
-                                    applyKeyTool(to: keyIndex)
-                                },
-                                onTapPixel: { pixelIndex in
-                                    guard activeDotInfo.isCustom else { return }
-                                    applyDotTool(to: pixelIndex)
-                                },
-                                onHoverStatusChange: { hoveredBoardStatus = $0 }
-                            )
-                        }
-                    }
-
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: showBoardRealistic ? "camera.metering.matrix" : (canPaintKeys ? "hand.point.up.left" : "sparkles"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14)
-                    Text(hoveredBoardStatus ?? hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 8)
-                    CapsuleSegmentedControl(
-                        selection: Binding<Bool>(
-                            get: { showBoardRealistic },
-                            set: { newValue in
-                                hoveredBoardStatus = nil
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    showBoardRealistic = newValue
-                                }
-                            }
-                        ),
-                        options: [
-                            CapsuleSegmentOption(value: false, label: "画板"),
-                            CapsuleSegmentOption(value: true, label: "实景")
-                        ],
-                        style: .compact
-                    )
+        return OnboardLightingHeroStage(
+            showBoardRealistic: $showBoardRealistic,
+            canPaintKeys: canPaintKeys,
+            hint: hint,
+            settings: effectiveSettings,
+            customBacklightKeys: coordinator.onboardCustomBacklightKeys,
+            customDotPixels: coordinator.selectedOnboardDotSlot.pixels,
+            rotaryAngleDegrees: coordinator.rotaryAngleDegrees,
+            triggers: coordinator.configuration.triggers,
+            onTogglePixelRealistic: {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showPixelRealistic.toggle()
                 }
-                .frame(height: 24)
-                .padding(.horizontal, 4)
+            },
+            onTapKey: { keyIndex in
+                guard canPaintKeys else { return }
+                applyKeyTool(to: keyIndex)
+            },
+            onTapPixel: { pixelIndex in
+                guard activeDotInfo.isCustom else { return }
+                applyDotTool(to: pixelIndex)
             }
-        }
+        )
     }
 
     // MARK: - Left Card: Main Backlight (84 keys · 22+1 modes)
@@ -617,42 +557,28 @@ struct OnboardLightingStudioView: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 11) {
-                // Embedded 176×176 dot-matrix preview (fixed square.grid.3x3 header icon above)
-                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-                    let pixels = OnboardEffectPreviewRenderer.renderDotMatrixPixels(
-                        settings: s,
-                        customPixels: coordinator.selectedOnboardDotSlot.pixels,
-                        phase: timeline.date.timeIntervalSinceReferenceDate
-                    )
-                    HStack {
-                        Spacer(minLength: 0)
-                        Group {
-                            if showPixelRealistic {
-                                FlutedGlassDotMatrixView(pixels: pixels, size: 176, showsHint: false)
-                            } else {
-                                DotMatrix6x6View(
-                                    pixels: pixels,
-                                    cellSize: 22,
-                                    spacing: 4.5,
-                                    interactive: modeInfo.isCustom,
-                                    onTapPixel: { idx in
-                                        guard modeInfo.isCustom else { return }
-                                        applyDotTool(to: idx)
-                                    }
-                                )
-                                .padding(10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .fill(YogoBoardPalette.screenBezel)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-                                        )
-                                )
-                            }
+                // Embedded 176×176 dot-matrix preview (fixed square.grid.3x3 header icon above; 0 FPS when static)
+                Group {
+                    if OnboardEffectPreviewRenderer.requiresAnimation(settings: s) {
+                        TimelineView(.animation(minimumInterval: 1.0 / 16.0)) { timeline in
+                            dotMatrixPreviewBox(
+                                pixels: OnboardEffectPreviewRenderer.renderDotMatrixPixels(
+                                    settings: s,
+                                    customPixels: coordinator.selectedOnboardDotSlot.pixels,
+                                    phase: timeline.date.timeIntervalSinceReferenceDate
+                                ),
+                                interactive: modeInfo.isCustom
+                            )
                         }
-                        .frame(width: 176, height: 176)
-                        Spacer(minLength: 0)
+                    } else {
+                        dotMatrixPreviewBox(
+                            pixels: OnboardEffectPreviewRenderer.renderDotMatrixPixels(
+                                settings: s,
+                                customPixels: coordinator.selectedOnboardDotSlot.pixels,
+                                phase: 0
+                            ),
+                            interactive: modeInfo.isCustom
+                        )
                     }
                 }
 
@@ -696,6 +622,9 @@ struct OnboardLightingStudioView: View {
                                 get: { shownBrightness },
                                 set: { val in
                                     let snappedPercent = val.rounded()
+                                    if isDraggingDotBrightness && snappedPercent == dragDotBrightnessPercent {
+                                        return
+                                    }
                                     dragDotBrightnessPercent = snappedPercent
                                     let raw = YogoOnboardSettings.rawDotMatrixBrightness(fromPercent: Int(snappedPercent))
                                     if isDraggingDotBrightness {
@@ -972,6 +901,39 @@ struct OnboardLightingStudioView: View {
         }
     }
 
+    private func dotMatrixPreviewBox(pixels: [YogoCore.RGBColor], interactive: Bool) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            Group {
+                if showPixelRealistic {
+                    FlutedGlassDotMatrixView(pixels: pixels, size: 176, showsHint: false)
+                } else {
+                    DotMatrix6x6View(
+                        pixels: pixels,
+                        cellSize: 22,
+                        spacing: 4.5,
+                        interactive: interactive,
+                        onTapPixel: { idx in
+                            guard interactive else { return }
+                            applyDotTool(to: idx)
+                        }
+                    )
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(YogoBoardPalette.screenBezel)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                            )
+                    )
+                }
+            }
+            .frame(width: 176, height: 176)
+            Spacer(minLength: 0)
+        }
+    }
+
     private func applyDotTool(to index: Int) {
         guard (0..<36).contains(index) else { return }
         var pixels = coordinator.selectedOnboardDotSlot.pixels
@@ -993,4 +955,117 @@ struct OnboardLightingStudioView: View {
         }
     }
 
+}
+
+/// Isolated hero keyboard stage: keeps hover status local, runs TimelineView at 0 FPS
+/// when dot matrix is static, and passes `keys: nil` outside custom mode 253 to skip full-board blur.
+private struct OnboardLightingHeroStage: View {
+    @Binding var showBoardRealistic: Bool
+    let canPaintKeys: Bool
+    let hint: String
+    let settings: YogoOnboardSettings
+    let customBacklightKeys: [YogoCore.RGBColor]
+    let customDotPixels: [YogoCore.RGBColor]
+    let rotaryAngleDegrees: Double
+    let triggers: [ControlTrigger]
+    let onTogglePixelRealistic: () -> Void
+    let onTapKey: (Int) -> Void
+    let onTapPixel: (Int) -> Void
+
+    @State private var hoveredBoardStatus: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                if OnboardEffectPreviewRenderer.requiresAnimation(settings: settings) {
+                    TimelineView(.animation(minimumInterval: 1.0 / 16.0)) { timeline in
+                        boardCanvas(phase: timeline.date.timeIntervalSinceReferenceDate)
+                    }
+                } else {
+                    boardCanvas(phase: 0)
+                }
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: showBoardRealistic ? "camera.metering.matrix" : (canPaintKeys ? "hand.point.up.left" : "sparkles"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                Text(hoveredBoardStatus ?? hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                CapsuleSegmentedControl(
+                    selection: Binding<Bool>(
+                        get: { showBoardRealistic },
+                        set: { newValue in
+                            hoveredBoardStatus = nil
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showBoardRealistic = newValue
+                            }
+                        }
+                    ),
+                    options: [
+                        CapsuleSegmentOption(value: false, label: "画板"),
+                        CapsuleSegmentOption(value: true, label: "实景")
+                    ],
+                    style: .compact
+                )
+            }
+            .frame(height: 24)
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func boardCanvas(phase: TimeInterval) -> some View {
+        let keys: [YogoCore.RGBColor]? = (settings.backlightEnabled && settings.backlightMode == 253)
+            ? OnboardEffectPreviewRenderer.renderBacklightKeys(
+                settings: settings,
+                customKeys: customBacklightKeys,
+                phase: phase
+            )
+            : nil
+        let pixels = OnboardEffectPreviewRenderer.renderDotMatrixPixels(
+            settings: settings,
+            customPixels: customDotPixels,
+            phase: phase
+        )
+        let previewFrame = try? LightingFrame(pixels: pixels, keys: keys)
+
+        return Color.clear
+            .aspectRatio(CGFloat(2000.0 / 760.0), contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if showBoardRealistic {
+                    RealisticKeyboardCanvasView(
+                        mode: .liveMirror,
+                        frame: previewFrame,
+                        rotaryAngleDegrees: rotaryAngleDegrees,
+                        triggers: triggers,
+                        showsStatusLine: false,
+                        statusOverride: hint,
+                        onTapDotMatrix: onTogglePixelRealistic,
+                        onHoverStatusChange: { next in
+                            if hoveredBoardStatus != next { hoveredBoardStatus = next }
+                        }
+                    )
+                } else {
+                    YogoKeyboardCanvasView(
+                        mode: canPaintKeys ? .keyPainter : .liveMirror,
+                        frame: previewFrame,
+                        rotaryAngleDegrees: rotaryAngleDegrees,
+                        triggers: triggers,
+                        showsStatusLine: false,
+                        statusOverride: hint,
+                        onTapKey: onTapKey,
+                        onTapPixel: onTapPixel,
+                        onHoverStatusChange: { next in
+                            if hoveredBoardStatus != next { hoveredBoardStatus = next }
+                        }
+                    )
+                }
+            }
+    }
 }
